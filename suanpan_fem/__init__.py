@@ -31,7 +31,9 @@ components:
 ``results``
     Read suanPan VTK visualisation output back into FreeCAD result objects.
 ``tasks``
-    Implement the FreeCAD FEM solver task lifecycle.
+    Validate the model, write the input deck and import the results.
+``runner``
+    Execute suanPan with ``QProcess`` and keep the FreeCAD GUI responsive.
 ``solver``
     Provide the ``Fem::Solver_suanPan`` solver proxy and factory.
 """
@@ -40,6 +42,6 @@ __title__ = "FreeCAD FEM suanPan solver"
 __author__ = "The suanPan developers"
 __url__ = "https://github.com/TLCFEM/suanPan-freecad"
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 __all__ = ["__version__"]

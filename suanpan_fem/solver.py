@@ -17,10 +17,8 @@
 
 from __future__ import annotations
 
-from femsolver import run, solverbase
+from femsolver import solverbase
 from femtools import femutils
-
-from . import tasks
 
 ANALYSIS_TYPES = ["static"]
 
@@ -70,17 +68,6 @@ class Proxy(solverbase.Proxy, _SolverProperties):
     def onDocumentRestored(self, obj):
         self.on_restore_of_document(obj)
 
-    def createMachine(self, obj, directory, testmode=False):
-        return run.Machine(
-            solver=obj,
-            directory=directory,
-            check=tasks.Check(),
-            prepare=tasks.Prepare(),
-            solve=tasks.Solve(),
-            results=tasks.Results(),
-            testmode=testmode,
-        )
-
     def isSupported(self, equation):
         return False
 
@@ -94,6 +81,11 @@ class Proxy(solverbase.Proxy, _SolverProperties):
 class ViewProxy(solverbase.ViewProxy):
     """View provider proxy for the suanPan solver."""
 
+    def setEdit(self, vobj, mode=0):
+        # The solver runs from the Run command and has no legacy Machine task
+        # panel to show when the object is double-clicked.
+        return False
+
 
 def makeSolver(doc, name="Solver_suanPan"):
     """Create a suanPan solver object in *doc*."""
@@ -105,3 +97,10 @@ def create(doc, name="Solver_suanPan"):
     """Backwards compatible alias for :func:`makeSolver`."""
 
     return makeSolver(doc, name)
+
+
+from . import runner as _runner  # noqa: E402
+
+# Loading the solver (new document or restored proxy) is also the moment to
+# teach FreeCAD's generic Run command about the non-blocking suanPan runner.
+_runner.install()

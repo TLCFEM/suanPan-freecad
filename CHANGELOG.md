@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-25
+
+### Fixed
+
+- Running the solver from the GUI froze FreeCAD before `model.supan` was even
+  written.  The plugin used the legacy `femsolver.run.Machine` lifecycle, which
+  blocks the GUI thread in `join()` while the worker thread calls
+  `Document.recompute()` and creates result objects with view providers; the
+  worker then waits forever for the blocked GUI thread.  suanPan now runs
+  through `QProcess`, so validation, input writing and result import stay on
+  the main thread and only the process wait is handled by the event loop.
+- The generic FEM **Run Solver** command now uses the same non-blocking path
+  for `Fem::Solver_suanPan` instead of the legacy machine thread.
+
+### Changed
+
+- The `Check`, `Prepare`, `Solve` and `Results` machine tasks were replaced by
+  plain helpers in `suanpan_fem/tasks.py`; the solver proxy no longer creates a
+  machine and its view proxy no longer opens the legacy solver panel.
+- Working directories still honour the FEM *General* preferences (temporary,
+  beside the document or custom) and the solver `WorkingDirectory` property.
+
 ## [0.1.1] - 2026-12-25
 
 ### Fixed

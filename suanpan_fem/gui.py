@@ -134,7 +134,7 @@ class RunSolverCommand:
         return _selected_suanpan_solver() is not None
 
     def Activated(self):
-        from femsolver import run
+        from . import runner
 
         solver_object = _selected_suanpan_solver()
         if solver_object is None:
@@ -145,7 +145,7 @@ class RunSolverCommand:
             )
             return
         _activate_parent_analysis(solver_object)
-        run.run_fem_solver(solver_object)
+        runner.run_solver(solver_object)
 
 
 class suanPanWorkbench(FreeCADGui.Workbench):

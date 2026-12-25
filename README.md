@@ -15,7 +15,8 @@ element, material and constraint types.
 ## Features
 
 - Solver object `Fem::Solver_suanPan`, created through the FreeCAD FEM solver
-  framework (`femsolver.run.Machine`).
+  framework and executed with `QProcess` so the GUI stays responsive while
+  suanPan runs.
 - Bulk elements `C3D4`, `C3D8` and `C3D20` with the FreeCAD-to-Abaqus node
   ordering conversion required by suanPan.
 - Isotropic `Elastic3D` materials from `Fem::MaterialSolid` (`YoungsModulus`,
@@ -132,8 +133,9 @@ the `Solver_suanPan` solver object, but no results.  To run the analysis:
 5. Expand `Analysis` and select `Solver_suanPan`.
 6. Click the **Run Solver** toolbar button, or use **Solve → Run solver**
    (keyboard shortcut `S`, then `R`).
-7. FreeCAD runs the check, prepare, solve and result-import tasks.  When it
-   finishes, a result object named `suanPan_static_Results` appears in the tree.
+7. FreeCAD validates the model, writes the input deck and starts suanPan.  The
+   GUI stays responsive; when suanPan finishes, the VTK results are imported
+   and a result object named `suanPan_static_Results` appears in the tree.
 8. Double-click the result object, or right-click it and choose **Show result**,
    to inspect displacements and stresses with the FEM result toolbar.
 9. Save the document to keep the imported results.  When a result already
@@ -153,8 +155,7 @@ VTK-enabled and rerun the analysis.
 
 ```python
 import FreeCAD as App
-from femsolver import run
-from suanpan_fem import solver
+from suanpan_fem import runner, solver
 
 document = App.newDocument("analysis")
 # ... create a Fem::FemMesh, Fem::MaterialSolid, constraints and an analysis ...
@@ -162,10 +163,15 @@ solver_object = solver.makeSolver(document)
 analysis.addObject(solver_object)
 document.recompute()
 
-run.run_fem_solver(solver_object, working_dir="/tmp/suanpan-run")
+runner.run_solver(solver_object, working_dir="/tmp/suanpan-run")
 ```
 
-The `Results` task creates a `Fem::FemResultObjectPython` and a
+`run_solver` blocks until suanPan has finished when `FreeCAD.GuiUp` is false
+(headless `freecadcmd` sessions) and returns immediately in the GUI, where the
+results are imported from the process `finished` signal.  Calling
+`femsolver.run.run_fem_solver` also works once the plugin has been loaded.
+
+The result importer creates a `Fem::FemResultObjectPython` and a
 `Fem::MeshResult` object, fills the standard displacement and stress
 properties, and adds the result to the analysis.
 
@@ -194,7 +200,8 @@ result object.
 | `suanpan_fem/loads.py` | Convert fixed, force and pressure constraints into nodal data. |
 | `suanpan_fem/writer.py` | Write the suanPan input deck. |
 | `suanpan_fem/results.py` | Read VTK output and create FreeCAD result objects. |
-| `suanpan_fem/tasks.py` | Implement the FreeCAD `Check`, `Prepare`, `Solve` and `Results` tasks. |
+| `suanpan_fem/tasks.py` | Validate the analysis, write the input deck and import results. |
+| `suanpan_fem/runner.py` | Execute suanPan with `QProcess` without blocking the GUI. |
 | `suanpan_fem/solver.py` | Solver proxy, view proxy and factory. |
 | `suanpan_fem/gui.py` | Minimal workbench and commands. |
 | `examples/` | Runnable headless examples. |

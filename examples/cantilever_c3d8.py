@@ -42,7 +42,6 @@ from pathlib import Path
 import Fem
 import FreeCAD as App
 import ObjectsFem
-from femsolver import run
 
 # Make the plugin importable both from a checkout and from a FreeCAD Mod
 # directory without requiring an installation step.
@@ -50,7 +49,7 @@ _PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 if str(_PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_ROOT))
 
-from suanpan_fem import solver  # noqa: E402
+from suanpan_fem import runner, solver  # noqa: E402
 from suanpan_fem.mesh import add_volume_in_abaqus_order  # noqa: E402
 
 LENGTH = 100.0
@@ -186,7 +185,7 @@ def main(arguments: list[str] | None = None) -> int:
     print(f"Solver object: {solver_object.Name}")
     print(f"Analysis: {analysis.Name}")
 
-    run.run_fem_solver(solver_object, working_dir=str(working_directory))
+    runner.run_solver(solver_object, working_dir=str(working_directory))
 
     results = [obj for obj in document.Objects if obj.isDerivedFrom("Fem::FemResultObject")]
     if not results:

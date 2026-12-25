@@ -11,7 +11,7 @@
     <name>suanPan</name>
     <description>FreeCAD FEM solver backend for the suanPan finite element framework</description>
     <icon>Resources/icons/suanPan.svg</icon>
-    <version>0.1.1</version>
+    <version>0.1.2</version>
     <date>2026-12-25</date>
     <maintainer>The suanPan developers</maintainer>
     <author>The suanPan developers</author>

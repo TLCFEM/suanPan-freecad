@@ -30,4 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Selecting a suanPan solver now activates its parent FEM analysis, so the
   standard **Run Solver** command becomes available.  The **Run suanPan**
   command is only enabled when a suanPan solver is selected.
+- Compatibility with FreeCAD releases where
+  `membertools.get_mesh_to_solve` returns the mesh object directly instead of
+  an `(object, message)` tuple.
 - FreeCAD Addon Manager metadata, workbench icon and GitHub Actions CI.

@@ -42,6 +42,21 @@ _SUPPORTED_CONSTRAINTS = (
 )
 
 
+def _mesh_to_solve(analysis):
+    """Return ``(mesh_object, message)`` across FreeCAD API versions.
+
+    FreeCAD 1.1 returns a tuple from ``membertools.get_mesh_to_solve`` while
+    older releases return the mesh object directly.
+    """
+
+    result = membertools.get_mesh_to_solve(analysis)
+    if isinstance(result, tuple):
+        return result
+    if result is None:
+        return None, "FEM: no mesh object found in analysis."
+    return result, ""
+
+
 class Check(run.Check):
     """Validate that the model can be processed by the suanPan backend."""
 
@@ -65,7 +80,7 @@ class Check(run.Check):
             return
 
     def _check_bulk_elements(self):
-        mesh_object, message = membertools.get_mesh_to_solve(self.analysis)
+        mesh_object, message = _mesh_to_solve(self.analysis)
         if mesh_object is None:
             self.report.error(message)
             self.fail()
@@ -125,7 +140,7 @@ class Prepare(run.Prepare):
         document = self.analysis.Document
         document.recompute()
 
-        mesh_object, message = membertools.get_mesh_to_solve(self.analysis)
+        mesh_object, message = _mesh_to_solve(self.analysis)
         if mesh_object is None:
             raise PluginError(message)
 
@@ -220,7 +235,7 @@ class Results(run.Results):
             self._purge_results()
 
         self.pushStatus("Importing suanPan results...\n")
-        mesh_object, message = membertools.get_mesh_to_solve(self.analysis)
+        mesh_object, message = _mesh_to_solve(self.analysis)
         if mesh_object is None:
             self.report.error(message)
             self.fail()

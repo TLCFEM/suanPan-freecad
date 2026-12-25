@@ -3,6 +3,7 @@ __pycache__/
 .ruff_cache/
 .venv/
 *.FCStd
+!examples/cantilever_c3d8.FCStd
 *.FCStd[0-9]*
 *.FCBak
 .DS_Store

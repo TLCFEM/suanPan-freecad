@@ -23,7 +23,8 @@ The example builds a 40-element C3D8 mesh of a 100 x 10 x 10 mm cantilever,
 fixes the face at ``x = 0``, applies 1000 N in ``-z`` at ``x = 100`` and runs
 the complete FreeCAD FEM task lifecycle.  The resulting FreeCAD result object
 contains displacements and stresses read from suanPan's VTK visualisation
-output.
+output.  A precomputed document is committed as
+``examples/cantilever_c3d8.FCStd``.
 """
 
 from __future__ import annotations
@@ -156,7 +157,7 @@ def main() -> int:
     print(f"Maximum displacement: {stats[7]:.6g} mm")
     print(f"Maximum von Mises stress: {stats[9]:.6g} MPa")
 
-    saved = working_directory / "cantilever.FCStd"
+    saved = working_directory / "cantilever_c3d8.FCStd"
     document.saveAs(str(saved))
     print(f"Saved document: {saved}")
     return 0

@@ -20,4 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stress, maximum shear and result statistics.
 - Minimal suanPan workbench with commands to create and run the solver.
 - Headless cantilever example and pure-Python node-ordering unit tests.
+- Precomputed `examples/cantilever_c3d8.FCStd` document with the imported
+  cantilever results.
 - FreeCAD Addon Manager metadata, workbench icon and GitHub Actions CI.

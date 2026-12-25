@@ -97,9 +97,11 @@ freecadcmd examples/cantilever_c3d8.py
 
 The script prints the working directory, the maximum displacement and the
 maximum von Mises stress, and saves the resulting document next to the solver
-output.  The 40-element C3D8 mesh gives a tip displacement of approximately
-`1.33 mm` (the Euler-Bernoulli beam solution is `1.90 mm`; the difference is
-the shear locking of fully integrated C3D8 elements on a coarse mesh).
+output.  A precomputed document with the imported results is committed as
+[`examples/cantilever_c3d8.FCStd`](examples/cantilever_c3d8.FCStd).  The
+40-element C3D8 mesh gives a tip displacement of approximately `1.33 mm` (the
+Euler-Bernoulli beam solution is `1.90 mm`; the difference is the shear locking
+of fully integrated C3D8 elements on a coarse mesh).
 
 ## Using the solver from Python
 

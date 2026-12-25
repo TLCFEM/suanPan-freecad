@@ -53,11 +53,25 @@ class ElementMappingTest(unittest.TestCase):
 
     def test_known_c3d8_order(self):
         freecad_order = [1, 2, 3, 4, 5, 6, 7, 8]
-        self.assertEqual(C3D8.to_abaqus(freecad_order), [8, 5, 6, 7, 4, 1, 2, 3])
-        self.assertEqual(C3D8.to_freecad([1, 2, 3, 4, 5, 6, 7, 8]), [6, 7, 8, 5, 2, 3, 4, 1])
+        # Matches the ``hexa8`` order in FreeCAD's ``FemMesh.cpp``.
+        self.assertEqual(C3D8.to_abaqus(freecad_order), [6, 7, 8, 5, 2, 3, 4, 1])
+        self.assertEqual(C3D8.to_freecad(freecad_order), [8, 5, 6, 7, 4, 1, 2, 3])
+
+    def test_known_c3d20_order(self):
+        freecad_order = list(range(1, 21))
+        # Matches the ``hexa20`` order in FreeCAD's ``FemMesh.cpp``.
+        self.assertEqual(
+            C3D20.to_abaqus(freecad_order),
+            [6, 7, 8, 5, 2, 3, 4, 1, 14, 15, 16, 13, 10, 11, 12, 9, 18, 19, 20, 17],
+        )
+        self.assertEqual(
+            C3D20.to_freecad(freecad_order),
+            [8, 5, 6, 7, 4, 1, 2, 3, 16, 13, 14, 15, 12, 9, 10, 11, 20, 17, 18, 19],
+        )
 
     def test_known_c3d4_order(self):
         self.assertEqual(C3D4.to_abaqus([1, 2, 3, 4]), [2, 1, 3, 4])
+        self.assertEqual(C3D4.to_freecad([1, 2, 3, 4]), [2, 1, 3, 4])
 
     def test_c3d20_uses_fully_integrated_scheme(self):
         self.assertEqual(C3D20.name, "C3D20")

@@ -35,7 +35,8 @@ flat face loaded uniformly and is a reasonable approximation for other faces.
 - FreeCAD 1.1 or newer, with the FEM workbench and VTK support.
 - A suanPan binary built with `SUANPAN_VTK` support.
 
-The plugin has been tested with FreeCAD 1.1.3 and suanPan 4.4.1.
+The plugin has been tested with FreeCAD 1.1.3 and FreeCAD 26.3.0, and with
+suanPan 4.4.1.
 
 ## Installation
 
@@ -46,7 +47,8 @@ location of that directory depends on the FreeCAD version; print it with:
 freecadcmd -c "import FreeCAD, pathlib; print(pathlib.Path(FreeCAD.getUserAppDataDir()) / 'Mod')"
 ```
 
-Then create the link, for example on Linux with FreeCAD 1.1:
+Then create the link, for example on Linux with FreeCAD 1.1 (FreeCAD 26.3 uses
+`v26-3` in place of `v1-1`):
 
 ```bash
 git clone git@github.com:TLCFEM/suanPan-freecad.git
@@ -74,9 +76,11 @@ The plugin searches for the suanPan executable in this order:
 2. the solver object's `BinaryPath` property,
 3. the FreeCAD preference `Mod/Fem/suanPan/BinaryPath`,
 4. `suanPan`, `suanpan` or `sp` on `PATH`,
-5. common build directories in the plugin directory and its parent.
+5. common build directories in the plugin directory, its parent and a sibling
+   `suanPan` checkout.
 
-For development inside a suanPan checkout, the last rule finds
+For development inside a suanPan checkout, or in a workspace with sibling
+`suanPan` and `suanPan-freecad` directories, the last rule finds
 `build/Release/suanPan` automatically.  In an installed FreeCAD the easiest
 options are:
 

@@ -21,7 +21,8 @@ The search order is deliberately explicit:
 2. ``BinaryPath`` on the solver object, if set.
 3. The FreeCAD preference ``Mod/Fem/suanPan/BinaryPath``.
 4. ``suanPan``, ``suanpan``, ``sp`` or their ``.exe`` variants on ``PATH``.
-5. Common build locations in the plugin directory and its parent.
+5. Common build locations in the plugin directory, its parent and a sibling
+   ``suanPan`` checkout.
 """
 
 from __future__ import annotations
@@ -89,19 +90,21 @@ class BinaryLocator:
                 yield found
 
         # ``binary.py`` lives in ``<plugin>/suanpan_fem``.  Check the plugin
-        # directory itself and its parent, which covers both a standalone
-        # plugin checkout and the ``freecad/`` directory of a suanPan checkout.
+        # directory, its parent and a sibling ``suanPan`` checkout.  This covers
+        # a standalone plugin checkout, a plugin inside a suanPan checkout and
+        # the common ``suanPan``/``suanPan-freecad`` sibling layout.
         source = Path(__file__).resolve()
         for repository in (source.parents[1], source.parents[2]):
-            for relative in (
-                "build/suanPan",
-                "build/Release/suanPan",
-                "build/Debug/suanPan",
-                "build/RelWithDebInfo/suanPan",
-                "build/dist/bin/suanPan",
-                "build/bin/suanPan",
-            ):
-                yield str(repository / relative)
+            for directory in (repository, repository / "suanPan"):
+                for relative in (
+                    "build/suanPan",
+                    "build/Release/suanPan",
+                    "build/Debug/suanPan",
+                    "build/RelWithDebInfo/suanPan",
+                    "build/dist/bin/suanPan",
+                    "build/bin/suanPan",
+                ):
+                    yield str(directory / relative)
 
     @staticmethod
     def _is_executable(candidate: str) -> bool:

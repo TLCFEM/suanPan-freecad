@@ -29,10 +29,10 @@ from dataclasses import dataclass
 from .errors import UnsupportedElementError
 
 
-# A mapping is stored from the point of view of the FreeCAD internal order.
-# ``freecad_to_abaqus[i]`` is the one-based index in the Abaqus order of the
-# node at one-based FreeCAD index ``i + 1``.  ``abaqus_to_freecad`` is its
-# inverse and is used when constructing a FreeCAD mesh from Abaqus data.
+# Both permutations are one-based.  ``abaqus_to_freecad[j]`` is the FreeCAD
+# index of the node that Abaqus/suanPan calls node ``j + 1``, and
+# ``freecad_to_abaqus`` is its inverse.  The Abaqus side is the node order used
+# by ``FemMesh.cpp`` (``elemOrderMap``) for the CalculiX ``C3D*`` elements.
 @dataclass(frozen=True)
 class ElementMapping:
     """A supported bulk element type and its node ordering."""
@@ -50,7 +50,7 @@ class ElementMapping:
             raise UnsupportedElementError(
                 f"{self.name} requires {self.node_count} nodes, got {len(freecad_nodes)}"
             )
-        return [freecad_nodes[index - 1] for index in self.freecad_to_abaqus]
+        return [freecad_nodes[index - 1] for index in self.abaqus_to_freecad]
 
     def to_freecad(self, abaqus_nodes: list[int] | tuple[int, ...]) -> list[int]:
         """Return *abaqus_nodes* in FreeCAD internal order."""
@@ -59,7 +59,7 @@ class ElementMapping:
             raise UnsupportedElementError(
                 f"{self.name} requires {self.node_count} nodes, got {len(abaqus_nodes)}"
             )
-        return [abaqus_nodes[index - 1] for index in self.abaqus_to_freecad]
+        return [abaqus_nodes[index - 1] for index in self.freecad_to_abaqus]
 
 
 C3D4 = ElementMapping(
@@ -81,7 +81,7 @@ C3D20 = ElementMapping(
     node_count=20,
     abaqus_to_freecad=(6, 7, 8, 5, 2, 3, 4, 1, 14, 15, 16, 13, 10, 11, 12, 9, 18, 19, 20, 17),
     freecad_to_abaqus=(8, 5, 6, 7, 4, 1, 2, 3, 16, 13, 14, 15, 12, 9, 10, 11, 20, 17, 18, 19),
-    # suanPan defaults C3D20 to a reduced 2x2x2 scheme.  The fully integrated
+    # suanPan defaults C3D20 to a reduced 2x2x2 scheme.  The fourteen-point
     # Irons scheme is more robust for the simple static models supported here.
     options="false",
 )

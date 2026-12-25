@@ -5,6 +5,41 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-25
+
+### Fixed
+
+- Compatibility with FreeCAD 26.3, where `membertools.get_mesh_to_solve`
+  raises `FreeCAD.Base.FreeCADError` instead of returning an `(object,
+  message)` tuple.  Missing or duplicate meshes are now reported as solver
+  errors.
+- The Abaqus/FreeCAD node permutations were inconsistent with FreeCAD's own
+  CalculiX exporter (`FemMesh.cpp`): `C3D8` connectivity came out as a rotated
+  variant and the mid-side nodes of `C3D20` were wrong.  The generated
+  connectivity now matches the exporter for both element types.
+- The `YZ` and `XZ` stress components were swapped.  suanPan stores the stress
+  in Voigt order `(XX, YY, ZZ, XY, YZ, ZX)`.
+- The headless example no longer runs the solver when the module is imported.
+
+### Added
+
+- Validation against FreeCAD 26.3.0 and the bundled CalculiX 2.23, including a
+  pressure sign comparison and a `C3D20` displacement-only run.
+- `C3D20` node-ordering unit test and explicit regression values for `C3D8`.
+
+### Changed
+
+- VTK is imported lazily so a FreeCAD build without VTK can still create and
+  prepare the analysis and reports a clear error only when importing results.
+- Result import validates that every VTK array has one value per point and
+  uses a tolerance based on the coordinate magnitude (the VTK points are
+  written as `Float32`).
+- `Solve` reports a clean error if the executable cannot be started, and the
+  subprocess output is decoded as UTF-8.
+- A static analysis without any fixed node is rejected during preparation.
+- Executable discovery also checks a sibling `suanPan` checkout.
+- The README now documents validation against FreeCAD 26.3.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

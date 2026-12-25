@@ -55,6 +55,11 @@ class LoadCollector:
 
     def collect(self) -> LoadCase:
         fixed_nodes = self._collect_fixed_nodes()
+        if not fixed_nodes:
+            raise InputError(
+                "The analysis has no fixed nodes; a static analysis requires at "
+                "least one fixed constraint with a valid reference"
+            )
         loads = self._collect_forces()
         self._add_pressure_loads(loads)
 
@@ -105,6 +110,9 @@ class LoadCollector:
             if magnitude == 0.0:
                 continue
 
+            # FreeCAD defines a positive pressure as acting into the referenced
+            # face, i.e. opposite the outward face normal.  ``Reversed`` flips
+            # it, which matches the CalculiX writer's ``rev`` factor.
             sign = 1.0 if constraint.Reversed else -1.0
             for reference in constraint.References:
                 feature, element_names = reference

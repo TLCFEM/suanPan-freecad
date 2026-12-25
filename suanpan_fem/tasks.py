@@ -45,11 +45,15 @@ _SUPPORTED_CONSTRAINTS = (
 def _mesh_to_solve(analysis):
     """Return ``(mesh_object, message)`` across FreeCAD API versions.
 
-    FreeCAD 1.1 returns a tuple from ``membertools.get_mesh_to_solve`` while
-    older releases return the mesh object directly.
+    FreeCAD 26.3 raises ``FreeCAD.Base.FreeCADError`` when the analysis does
+    not contain exactly one mesh.  Older releases returned either the mesh
+    object directly or an ``(object, message)`` tuple.
     """
 
-    result = membertools.get_mesh_to_solve(analysis)
+    try:
+        result = membertools.get_mesh_to_solve(analysis)
+    except Exception as error:  # no stable cross-version exception class
+        return None, str(error) or "FEM: no mesh object found in analysis."
     if isinstance(result, tuple):
         return result
     if result is None:
@@ -185,13 +189,20 @@ class Solve(run.Solve):
             return
 
         command = [str(binary), "-nc", "-f", f"{_INPUT_FILE_NAME}.supan"]
-        self._process = subprocess.Popen(
-            command,
-            cwd=self.directory,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        try:
+            self._process = subprocess.Popen(
+                command,
+                cwd=self.directory,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except OSError as error:
+            self.report.error(f"Could not start suanPan: {error}")
+            self.fail()
+            return
         self.signalAbort.add(self._process.terminate)
         try:
             output, _ = self._process.communicate()

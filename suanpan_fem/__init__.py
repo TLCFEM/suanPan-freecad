@@ -40,6 +40,6 @@ __title__ = "FreeCAD FEM suanPan solver"
 __author__ = "The suanPan developers"
 __url__ = "https://github.com/TLCFEM/suanPan-freecad"
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = ["__version__"]

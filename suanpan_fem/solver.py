@@ -51,10 +51,10 @@ class _SolverProperties:
             obj.BinaryPath = ""
 
     def on_restore_of_document(self, obj):
+        self.add_attributes(obj)
         previous = obj.AnalysisType
         obj.AnalysisType = ANALYSIS_TYPES
         obj.AnalysisType = previous if previous in ANALYSIS_TYPES else ANALYSIS_TYPES[0]
-        self.add_attributes(obj)
 
 
 class Proxy(solverbase.Proxy, _SolverProperties):

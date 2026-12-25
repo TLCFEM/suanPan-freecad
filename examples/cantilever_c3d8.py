@@ -205,8 +205,22 @@ def main(arguments: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ in {"__main__", Path(__file__).stem}:
-    # ``freecadcmd`` executes a script with ``__name__`` set to the file stem.
+def _executed_as_script() -> bool:
+    """Tell a direct ``freecadcmd`` run apart from a plain import.
+
+    ``freecadcmd`` imports the script under its file stem instead of setting
+    ``__name__`` to ``"__main__"``, so compare the module path with the script
+    argument it was given.
+    """
+
+    if __name__ == "__main__":
+        return True
+    if __name__ != Path(__file__).stem:
+        return False
+    return len(sys.argv) > 1 and Path(sys.argv[1]).resolve() == Path(__file__).resolve()
+
+
+if _executed_as_script():
     # Flush explicitly because FreeCAD may terminate the embedded interpreter
     # before standard output is flushed.
     _exit_code = main()

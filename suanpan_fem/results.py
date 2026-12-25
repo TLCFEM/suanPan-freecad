@@ -24,9 +24,7 @@ from pathlib import Path
 import FreeCAD
 import numpy as np
 import ObjectsFem
-import vtk
 from femresult import resulttools
-from vtk.util.numpy_support import vtk_to_numpy
 
 from .errors import ResultError
 
@@ -56,6 +54,15 @@ def find_latest_result_file(directory: Path, recorder_tag: int, variable: str) -
 
 def read_vtk_data(path: Path) -> VtkData:
     """Read all unstructured-grid blocks of a ``.vtm`` file."""
+
+    try:
+        import vtk
+        from vtk.util.numpy_support import vtk_to_numpy
+    except ImportError as error:
+        raise ResultError(
+            "Reading suanPan results requires VTK; use a FreeCAD build with "
+            "the FEM/VTK support or a suanPan build without VTK output"
+        ) from error
 
     reader = vtk.vtkXMLMultiBlockDataReader()
     reader.SetFileName(str(path))
@@ -97,10 +104,18 @@ def read_vtk_data(path: Path) -> VtkData:
     if not points:
         raise ResultError(f"No points found in {path}")
 
-    return VtkData(
-        points=np.vstack(points),
-        arrays={name: np.vstack(values) for name, values in arrays.items()},
-    )
+    point_array = np.vstack(points)
+    result: dict[str, np.ndarray] = {}
+    for name, values in arrays.items():
+        stacked = np.vstack(values)
+        if len(stacked) != len(point_array):
+            raise ResultError(
+                f"Array {name!r} in {path.name} has {len(stacked)} values but "
+                f"{len(point_array)} points"
+            )
+        result[name] = stacked
+
+    return VtkData(points=point_array, arrays=result)
 
 
 class _CoordinateMatcher:
@@ -141,8 +156,11 @@ def _tolerance(points: np.ndarray, node_coordinates: dict[int, np.ndarray]) -> f
     if coordinates.size == 0:
         return 1e-6
     combined = np.vstack((coordinates, points[:, :3]))
-    diagonal = float(np.linalg.norm(combined.max(axis=0) - combined.min(axis=0)))
-    return max(1e-6, diagonal * 1e-6)
+    span = float(np.linalg.norm(combined.max(axis=0) - combined.min(axis=0)))
+    scale = max(span, float(np.abs(combined).max()))
+    # suanPan writes VTK point coordinates as Float32.  Include the absolute
+    # coordinate magnitude so that models far from the origin still match.
+    return max(1e-9, scale * 1e-6)
 
 
 def _map_arrays(
@@ -255,19 +273,20 @@ class ResultImporter:
         result.Mesh = result_mesh
         result.NodeNumbers = list(node_ids)
         result.Time = 1.0
-        result.ResultType = "Sabs" if stress_by_node is not None else "Uabs"
 
         result.DisplacementVectors = [
             FreeCAD.Vector(*displacement_by_node[node_id].tolist()) for node_id in node_ids
         ]
 
+        # suanPan stores the stress in Voigt order (11, 22, 33, 12, 23, 31),
+        # so components 4 and 5 are the YZ and XZ shears, not XZ and YZ.
         components = {
             "NodeStressXX": 0,
             "NodeStressYY": 1,
             "NodeStressZZ": 2,
             "NodeStressXY": 3,
-            "NodeStressXZ": 4,
-            "NodeStressYZ": 5,
+            "NodeStressYZ": 4,
+            "NodeStressXZ": 5,
         }
         if stress_by_node is not None:
             for property_name, component in components.items():

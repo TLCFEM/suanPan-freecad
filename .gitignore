@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.venv/
+*.FCStd
+*.FCStd[0-9]*
+*.FCBak
+.DS_Store

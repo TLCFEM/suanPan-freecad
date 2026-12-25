@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-25
+
+### Added
+
+- FreeCAD FEM solver object `Fem::Solver_suanPan` implemented on top of the
+  `femsolver.run.Machine` task lifecycle.
+- Input generation for static linear-elastic solid analyses with `C3D4`,
+  `C3D8` and `C3D20` elements.
+- FreeCAD-to-Abaqus node-ordering conversion for the supported solid elements.
+- Isotropic `Elastic3D` materials, including multiple materials per analysis.
+- Fixed constraints, nodal forces and pressure loads.
+- VTK result import with displacement, stress tensor, von Mises, principal
+  stress, maximum shear and result statistics.
+- Minimal suanPan workbench with commands to create and run the solver.
+- Headless cantilever example and pure-Python node-ordering unit tests.
+- FreeCAD Addon Manager metadata, workbench icon and GitHub Actions CI.

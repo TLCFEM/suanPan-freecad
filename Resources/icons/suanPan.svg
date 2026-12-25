@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (C) 2017-2027 Theodore Chang
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="suanPan">
+  <rect width="64" height="64" rx="12" fill="#1f3b57"/>
+  <g fill="none" stroke="#f4a261" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M14 24 32 14l18 10v18L32 52 14 42Z"/>
+    <path d="m14 24 18 10 18-10"/>
+    <path d="M32 34v18"/>
+  </g>
+  <g fill="#ffffff">
+    <circle cx="14" cy="24" r="3"/>
+    <circle cx="32" cy="14" r="3"/>
+    <circle cx="50" cy="24" r="3"/>
+    <circle cx="50" cy="42" r="3"/>
+    <circle cx="32" cy="52" r="3"/>
+    <circle cx="14" cy="42" r="3"/>
+    <circle cx="32" cy="34" r="3"/>
+  </g>
+</svg>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  Copyright (C) 2017-2027 Theodore Chang
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+-->
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+    <name>suanPan</name>
+    <description>FreeCAD FEM solver backend for the suanPan finite element framework</description>
+    <icon>Resources/icons/suanPan.svg</icon>
+    <version>0.1.0</version>
+    <date>2026-12-25</date>
+    <maintainer>The suanPan developers</maintainer>
+    <author>The suanPan developers</author>
+    <license file="LICENSE">GPL-3.0-or-later</license>
+    <url type="repository" branch="main">https://github.com/TLCFEM/suanPan-freecad</url>
+    <url type="bugtracker">https://github.com/TLCFEM/suanPan-freecad/issues</url>
+    <url type="readme">https://github.com/TLCFEM/suanPan-freecad/blob/main/README.md</url>
+
+    <content>
+        <workbench>
+            <name>suanPan</name>
+            <subdirectory>./</subdirectory>
+            <classname>suanPanWorkbench</classname>
+            <freecadmin>1.1.0</freecadmin>
+            <depend type="python">vtk</depend>
+        </workbench>
+    </content>
+</package>

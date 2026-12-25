@@ -17,7 +17,7 @@
 
 Run headlessly with::
 
-    freecadcmd freecad/examples/cantilever_c3d8.py
+    freecadcmd examples/cantilever_c3d8.py
 
 The example builds a 40-element C3D8 mesh of a 100 x 10 x 10 mm cantilever,
 fixes the face at ``x = 0``, applies 1000 N in ``-z`` at ``x = 100`` and runs
@@ -25,6 +25,12 @@ the complete FreeCAD FEM task lifecycle.  The resulting FreeCAD result object
 contains displacements and stresses read from suanPan's VTK visualisation
 output.  A precomputed document is committed as
 ``examples/cantilever_c3d8.FCStd``.
+
+To only build the analysis and save it without running suanPan, pass
+``--model-only`` and optionally an output path::
+
+    freecadcmd examples/cantilever_c3d8.py --pass --model-only
+    freecadcmd examples/cantilever_c3d8.py --pass --model-only /tmp/cantilever.FCStd
 """
 
 from __future__ import annotations
@@ -133,10 +139,46 @@ def build_analysis(document, box, mesh_object):
     return analysis, solver_object
 
 
-def main() -> int:
-    document = App.newDocument("suanpan_cantilever")
+def build_document(document_name: str = "suanpan_cantilever"):
+    """Create the complete analysis document without running the solver."""
+
+    document = App.newDocument(document_name)
     box, mesh_object = build_mesh(document)
     analysis, solver_object = build_analysis(document, box, mesh_object)
+    return document, box, mesh_object, analysis, solver_object
+
+
+def save_model_only(arguments: list[str]) -> int:
+    """Save the uncomputed analysis document and return an exit code."""
+
+    if len(arguments) > 1:
+        print("Usage: cantilever_c3d8.py --model-only [OUTPUT.FCStd]", file=sys.stderr)
+        return 2
+
+    target = (
+        Path(arguments[0])
+        if arguments
+        else Path(__file__).with_name("cantilever_c3d8_uncomputed.FCStd")
+    ).resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    document, *_ = build_document()
+    document.saveAs(str(target))
+    print(f"Saved uncomputed document: {target}")
+    return 0
+
+
+def main(arguments: list[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if arguments is None else arguments)
+    # ``freecadcmd`` keeps its own arguments in ``sys.argv``; anything after
+    # ``--pass`` is intended for the executed script.
+    if "--pass" in arguments:
+        arguments = arguments[arguments.index("--pass") + 1 :]
+    if "--model-only" in arguments:
+        arguments.remove("--model-only")
+        return save_model_only(arguments)
+
+    document, box, mesh_object, analysis, solver_object = build_document()
 
     working_directory = Path(tempfile.gettempdir()) / "suanpan_fem_cantilever"
     working_directory.mkdir(parents=True, exist_ok=True)

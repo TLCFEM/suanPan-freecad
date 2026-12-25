@@ -21,5 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Minimal suanPan workbench with commands to create and run the solver.
 - Headless cantilever example and pure-Python node-ordering unit tests.
 - Precomputed `examples/cantilever_c3d8.FCStd` document with the imported
-  cantilever results.
+  cantilever results, plus an uncomputed
+  `examples/cantilever_c3d8_uncomputed.FCStd` for running the analysis from the
+  FreeCAD GUI.
+- `--model-only` option for the headless cantilever example to regenerate the
+  uncomputed document.
 - FreeCAD Addon Manager metadata, workbench icon and GitHub Actions CI.

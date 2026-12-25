@@ -98,10 +98,44 @@ freecadcmd examples/cantilever_c3d8.py
 The script prints the working directory, the maximum displacement and the
 maximum von Mises stress, and saves the resulting document next to the solver
 output.  A precomputed document with the imported results is committed as
-[`examples/cantilever_c3d8.FCStd`](examples/cantilever_c3d8.FCStd).  The
-40-element C3D8 mesh gives a tip displacement of approximately `1.33 mm` (the
-Euler-Bernoulli beam solution is `1.90 mm`; the difference is the shear locking
-of fully integrated C3D8 elements on a coarse mesh).
+[`examples/cantilever_c3d8.FCStd`](examples/cantilever_c3d8.FCStd).  The same
+model without a result object is committed as
+[`examples/cantilever_c3d8_uncomputed.FCStd`](examples/cantilever_c3d8_uncomputed.FCStd);
+regenerate it with:
+
+```bash
+freecadcmd examples/cantilever_c3d8.py --pass --model-only
+```
+
+The 40-element C3D8 mesh gives a tip displacement of approximately `1.33 mm`
+(the Euler-Bernoulli beam solution is `1.90 mm`; the difference is the shear
+locking of fully integrated C3D8 elements on a coarse mesh).
+
+## Running the analysis in the FreeCAD GUI
+
+The uncomputed document contains the geometry, mesh, material, constraints and
+the `Solver_suanPan` solver object, but no results.  To run the analysis:
+
+1. Install the plugin as described in [Installation](#installation), and make
+   sure the `suanPan` executable is discoverable.  For example, start FreeCAD
+   with `SUANPAN_BINARY=/path/to/suanPan`, put `suanPan` on `PATH`, or set the
+   `BinaryPath` property of `Solver_suanPan` in the Data tab.
+2. Open `examples/cantilever_c3d8_uncomputed.FCStd`.
+3. Switch to the **FEM** workbench.
+4. In the model tree, expand `Analysis` and select `Solver_suanPan`.
+5. Click the **Run Solver** toolbar button, or use **Solve → Run solver**
+   (keyboard shortcut `S`, then `R`).
+6. FreeCAD runs the check, prepare, solve and result-import tasks.  When it
+   finishes, a result object named `suanPan_static_Results` appears in the tree.
+7. Double-click the result object, or right-click it and choose **Show result**,
+   to inspect displacements and stresses with the FEM result toolbar.
+8. Save the document to keep the imported results.  When a result already
+   exists, enable the FEM preference **Keep results on re-run** if you want to
+   preserve it.
+
+The result import needs a suanPan build with VTK visualisation support.  If the
+solver reports that no results were written, check that the selected binary is
+VTK-enabled and rerun the analysis.
 
 ## Using the solver from Python
 

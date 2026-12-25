@@ -73,7 +73,7 @@ The plugin searches for the suanPan executable in this order:
 1. the `SUANPAN_BINARY` environment variable,
 2. the solver object's `BinaryPath` property,
 3. the FreeCAD preference `Mod/Fem/suanPan/BinaryPath`,
-4. `suanPan` on `PATH`,
+4. `suanPan`, `suanpan` or `sp` on `PATH`,
 5. common build directories in the plugin directory and its parent.
 
 For development inside a suanPan checkout, the last rule finds

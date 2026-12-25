@@ -20,7 +20,7 @@ The search order is deliberately explicit:
 1. ``SUANPAN_BINARY`` environment variable.
 2. ``BinaryPath`` on the solver object, if set.
 3. The FreeCAD preference ``Mod/Fem/suanPan/BinaryPath``.
-4. ``suanPan``/``suanPan.exe`` on ``PATH``.
+4. ``suanPan``, ``suanpan``, ``sp`` or their ``.exe`` variants on ``PATH``.
 5. Common build locations in the plugin directory and its parent.
 """
 
@@ -34,7 +34,14 @@ import FreeCAD
 
 PREFERENCE_PATH = "User parameter:BaseApp/Preferences/Mod/Fem/suanPan"
 PREFERENCE_BINARY_PATH = "BinaryPath"
-BINARY_NAMES = ("suanPan", "suanpan", "suanPan.exe", "suanpan.exe")
+BINARY_NAMES = (
+    "suanPan",
+    "suanpan",
+    "sp",
+    "suanPan.exe",
+    "suanpan.exe",
+    "sp.exe",
+)
 
 
 class BinaryLocator:

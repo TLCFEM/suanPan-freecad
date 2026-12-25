@@ -26,4 +26,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   FreeCAD GUI.
 - `--model-only` option for the headless cantilever example to regenerate the
   uncomputed document.
+- Automatic discovery of the `suanpan` and `sp` executable aliases on `PATH`.
 - FreeCAD Addon Manager metadata, workbench icon and GitHub Actions CI.

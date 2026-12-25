@@ -27,4 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `--model-only` option for the headless cantilever example to regenerate the
   uncomputed document.
 - Automatic discovery of the `suanpan` and `sp` executable aliases on `PATH`.
+- Selecting a suanPan solver now activates its parent FEM analysis, so the
+  standard **Run Solver** command becomes available.  The **Run suanPan**
+  command is only enabled when a suanPan solver is selected.
 - FreeCAD Addon Manager metadata, workbench icon and GitHub Actions CI.

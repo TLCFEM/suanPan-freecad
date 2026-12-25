@@ -42,6 +42,51 @@ def _active_analysis(document):
     return None
 
 
+def _parent_analysis(obj):
+    for parent in obj.InList:
+        if parent.isDerivedFrom("Fem::FemAnalysis"):
+            return parent
+    return None
+
+
+def _selected_suanpan_solver():
+    for obj in FreeCADGui.Selection.getSelection():
+        if getattr(getattr(obj, "Proxy", None), "Type", None) == "Fem::Solver_suanPan":
+            return obj
+    return None
+
+
+def _activate_parent_analysis(solver_object):
+    """Make the analysis containing *solver_object* the active FEM analysis."""
+
+    analysis = _parent_analysis(solver_object)
+    if analysis is None:
+        return
+    try:
+        import FemGui
+
+        FemGui.setActiveAnalysis(analysis)
+    except Exception:
+        pass
+
+
+class _SolverSelectionObserver:
+    """Keep the parent analysis active when a suanPan solver is selected."""
+
+    def addSelection(self, document, object_name, subelement, position):
+        doc = FreeCAD.getDocument(document)
+        if doc is None:
+            return
+        obj = doc.getObject(object_name)
+        if obj is None:
+            return
+        if getattr(getattr(obj, "Proxy", None), "Type", None) == "Fem::Solver_suanPan":
+            _activate_parent_analysis(obj)
+
+
+_SELECTION_OBSERVER = _SolverSelectionObserver()
+
+
 class CreateSolverCommand:
     """Create a suanPan solver and add it to the active analysis."""
 
@@ -86,20 +131,12 @@ class RunSolverCommand:
         }
 
     def IsActive(self):
-        return bool(FreeCADGui.Selection.getSelection())
+        return _selected_suanpan_solver() is not None
 
     def Activated(self):
         from femsolver import run
 
-        selection = FreeCADGui.Selection.getSelection()
-        solver_object = next(
-            (
-                obj
-                for obj in selection
-                if getattr(getattr(obj, "Proxy", None), "Type", None) == "Fem::Solver_suanPan"
-            ),
-            None,
-        )
+        solver_object = _selected_suanpan_solver()
         if solver_object is None:
             QtGui.QMessageBox.warning(
                 FreeCADGui.getMainWindow(),
@@ -107,6 +144,7 @@ class RunSolverCommand:
                 "Select a suanPan solver object first.",
             )
             return
+        _activate_parent_analysis(solver_object)
         run.run_fem_solver(solver_object)
 
 
@@ -135,3 +173,4 @@ def register():
     FreeCADGui.addCommand("suanPan_CreateSolver", CreateSolverCommand())
     FreeCADGui.addCommand("suanPan_Run", RunSolverCommand())
     FreeCADGui.addWorkbench(suanPanWorkbench())
+    FreeCADGui.Selection.addObserver(_SELECTION_OBSERVER)

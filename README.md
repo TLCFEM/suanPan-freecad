@@ -122,16 +122,24 @@ the `Solver_suanPan` solver object, but no results.  To run the analysis:
    `BinaryPath` property of `Solver_suanPan` in the Data tab.
 2. Open `examples/cantilever_c3d8_uncomputed.FCStd`.
 3. Switch to the **FEM** workbench.
-4. In the model tree, expand `Analysis` and select `Solver_suanPan`.
-5. Click the **Run Solver** toolbar button, or use **Solve → Run solver**
+4. **Double-click `Analysis`** in the model tree to make it the active analysis.
+   `Run Solver` is disabled while no analysis is active.  Selecting
+   `Solver_suanPan` also activates its parent analysis automatically.
+5. Expand `Analysis` and select `Solver_suanPan`.
+6. Click the **Run Solver** toolbar button, or use **Solve → Run solver**
    (keyboard shortcut `S`, then `R`).
-6. FreeCAD runs the check, prepare, solve and result-import tasks.  When it
+7. FreeCAD runs the check, prepare, solve and result-import tasks.  When it
    finishes, a result object named `suanPan_static_Results` appears in the tree.
-7. Double-click the result object, or right-click it and choose **Show result**,
+8. Double-click the result object, or right-click it and choose **Show result**,
    to inspect displacements and stresses with the FEM result toolbar.
-8. Save the document to keep the imported results.  When a result already
+9. Save the document to keep the imported results.  When a result already
    exists, enable the FEM preference **Keep results on re-run** if you want to
    preserve it.
+
+Alternatively, switch to the **suanPan** workbench instead of the FEM
+workbench, select `Solver_suanPan` and click **Run suanPan**.  This command
+activates the parent analysis automatically and does not require a separate
+double-click.
 
 The result import needs a suanPan build with VTK visualisation support.  If the
 solver reports that no results were written, check that the selected binary is

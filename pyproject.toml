@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "suanpan-fem"
+version = "0.1.0"
+description = "suanPan solver integration for FreeCAD FEM"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { file = "LICENSE" }
+authors = [{ name = "TLCFEM" }]
+dependencies = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+vtk = ["vtk"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["suanpan_fem"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["suanpan_fem", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "C4",
+    "RUF",
+    "ANN",
+    "D",
+    "N",
+    "PT",
+]
+ignore = [
+    "ANN401", # dynamically typed values are inherent to the field model
+    "D105",   # magic methods are documented by their dataclass usage
+    "D107",   # __init__ documentation is carried by the class
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D", "ANN"]
+"suanpan_fem/Init.py" = ["D", "F"]
+"suanpan_fem/InitGui.py" = ["D", "F"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

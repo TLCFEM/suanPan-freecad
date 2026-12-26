@@ -1,0 +1,203 @@
+"""Backend and execution interfaces shared by GUI and headless workflows."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from ..diagnostics import Diagnostic
+from ..model import CompilationResult
+from ..results.model import MappedResult, NormalizedDataset
+
+__all__ = [
+    "BackendCapabilities",
+    "BackendStatus",
+    "DatasetReader",
+    "OutputInventory",
+    "PreparedRun",
+    "RunCallbacks",
+    "RunHandle",
+    "RunManifest",
+    "RunState",
+    "RunWorkspace",
+    "SolverBackend",
+]
+
+
+class RunState(StrEnum):
+    """Lifecycle state of one solver run."""
+
+    IDLE = "idle"
+    PREPARING = "preparing"
+    RUNNING = "running"
+    COLLECTING = "collecting"
+    MAPPING = "mapping"
+    PUBLISHING = "publishing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+RunManifest = Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class BackendCapabilities:
+    """Capabilities reported by a backend after probing its executable."""
+
+    name: str
+    executable: str
+    version: str
+    vtk: bool
+    supported_cell_types: tuple[int, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RunWorkspace:
+    """Unique directory layout owned by one run."""
+
+    directory: Path
+    input_path: Path
+    manifest_path: Path
+    log_path: Path
+    results_directory: Path
+
+    @classmethod
+    def create(cls, parent: Path, run_id: str) -> RunWorkspace:
+        """Create a new run workspace below *parent* without reusing existing files."""
+        directory = parent / f"run-{run_id}"
+        suffix = 1
+        while directory.exists():
+            directory = parent / f"run-{run_id}_{suffix:03d}"
+            suffix += 1
+        results = directory / "results"
+        results.mkdir(parents=True, exist_ok=False)
+        return cls(
+            directory=directory,
+            input_path=directory / "model.supan",
+            manifest_path=directory / "manifest.json",
+            log_path=directory / "solver.log",
+            results_directory=results,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedRun:
+    """A compiled model written into a run workspace and ready to execute."""
+
+    workspace: RunWorkspace
+    compilation: CompilationResult
+    command_line: tuple[str, ...]
+
+
+@dataclass(slots=True)
+class RunCallbacks:
+    """Progress hooks invoked while a run executes."""
+
+    on_output: Callable[[str], None] | None = None
+    on_state: Callable[[RunState], None] | None = None
+
+    def output(self, text: str) -> None:
+        """Forward one decoded output chunk."""
+        if self.on_output is not None:
+            self.on_output(text)
+
+    def state(self, state: RunState) -> None:
+        """Forward a lifecycle transition."""
+        if self.on_state is not None:
+            self.on_state(state)
+
+
+@dataclass(slots=True)
+class RunHandle:
+    """Attached to a running backend process."""
+
+    workspace: RunWorkspace
+    command_line: tuple[str, ...]
+    prepared: PreparedRun | None = None
+    process: object | None = None
+    reader: object | None = None
+    exit_code: int | None = None
+    cancelled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OutputInventory:
+    """Artifacts discovered after a run, including referenced leaf datasets."""
+
+    root: Path
+    artifacts: tuple[Path, ...]
+    leaf_files: tuple[Path, ...] = ()
+    unclaimed: tuple[Path, ...] = ()
+    missing: tuple[Path, ...] = ()
+    log_path: Path | None = None
+    exit_code: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BackendStatus:
+    """Host-independent status snapshot for display and logging."""
+
+    state: RunState
+    executable: str | None = None
+    version: str | None = None
+    run_directory: str | None = None
+    input_path: str | None = None
+    command_line: tuple[str, ...] = ()
+    process_id: int | None = None
+    elapsed: float = 0.0
+    analysis_time: float | None = None
+    log_tail: tuple[str, ...] = ()
+    diagnostics: tuple[Diagnostic, ...] = ()
+
+
+class SolverBackend(Protocol):
+    """Backend contract for preparation, execution, and artifact collection."""
+
+    def inspect(self) -> BackendCapabilities:
+        """Probe and return the backend's capabilities."""
+
+    def prepare(self, compilation: CompilationResult, workspace: RunWorkspace) -> PreparedRun:
+        """Write the input deck and manifest into *workspace*."""
+
+    def start(self, prepared: PreparedRun, callbacks: RunCallbacks) -> RunHandle:
+        """Start the solver process and return a handle."""
+
+    def wait(self, handle: RunHandle) -> int:
+        """Wait for the process to finish and return the exit code."""
+
+    def cancel(self, handle: RunHandle) -> None:
+        """Request cancellation of a running process."""
+
+    def collect_outputs(self, handle: RunHandle) -> OutputInventory:
+        """Collect the artifacts produced by the completed run."""
+
+
+class DatasetReader(Protocol):
+    """Reads an output inventory into normalized datasets."""
+
+    def read(self, inventory: OutputInventory) -> tuple[NormalizedDataset, ...]:
+        """Read every referenced dataset."""
+
+
+class ResultMapper(Protocol):
+    """Maps normalized datasets onto the source mesh."""
+
+    def map(self, datasets: tuple[NormalizedDataset, ...], manifest: RunManifest) -> MappedResult:
+        """Return mapped fields and diagnostics."""
+
+
+@dataclass(frozen=True, slots=True)
+class RunResult:
+    """Completed outcome of one analysis run."""
+
+    compilation: CompilationResult
+    inventory: OutputInventory
+    mapped: MappedResult | None
+    diagnostics: tuple[Diagnostic, ...] = ()
+    published: object | None = None
+    extra: Mapping[str, object] = field(default_factory=dict)

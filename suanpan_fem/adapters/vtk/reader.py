@@ -18,6 +18,11 @@ class VtkXmlReader:
         """Read each path and return one normalized dataset per file."""
         return read_paths(paths)
 
+    def read(self, inventory: object) -> tuple[NormalizedDataset, ...]:
+        """Read every top-level artifact in an output inventory."""
+        artifacts = getattr(inventory, "artifacts", ())
+        return read_paths(tuple(artifacts))
+
 
 def read_paths(paths: Sequence[Path | str]) -> tuple[NormalizedDataset, ...]:
     """Read VTM and VTU files, resolving multiblock hierarchies."""

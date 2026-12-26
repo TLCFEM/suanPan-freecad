@@ -15,6 +15,8 @@ __all__ = [
     "MappedValue",
     "NormalizedBlock",
     "NormalizedDataset",
+    "RecoveredField",
+    "RecoveredResult",
 ]
 
 
@@ -94,3 +96,32 @@ class MappedResult:
     node_count: int
     cell_count: int
     diagnostics: tuple[Diagnostic, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveredField:
+    """One validated result field ready for host publication."""
+
+    key: str
+    association: str
+    components: tuple[str, ...]
+    values: Mapping[str, tuple[float, ...]]
+    grouping: str
+    recovery: str
+    dimension: str = ""
+    frame: str = "global"
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveredResult:
+    """A complete, validated result with fields keyed by framework identity."""
+
+    fields: Mapping[str, RecoveredField]
+    node_count: int
+    cell_count: int
+    fingerprint: str
+    diagnostics: tuple[Diagnostic, ...] = ()
+
+    def field(self, key: str) -> RecoveredField:
+        """Return a recovered field by logical key."""
+        return self.fields[key]

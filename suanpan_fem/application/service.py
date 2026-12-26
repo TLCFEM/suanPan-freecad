@@ -1,0 +1,224 @@
+"""Use-case orchestration for compiling, executing, importing, and publishing runs."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..framework.compiler import compile_snapshot
+from ..framework.diagnostics import Diagnostic, DiagnosticBag
+from ..framework.execution.protocol import (
+    DatasetReader,
+    OutputInventory,
+    PreparedRun,
+    RunCallbacks,
+    RunHandle,
+    RunState,
+    RunWorkspace,
+    SolverBackend,
+)
+from ..framework.model import CompilationResult, DocumentSnapshot
+from ..framework.results.mapping import map_datasets
+from ..framework.results.model import MappedResult, RecoveredResult
+from ..framework.results.recovery import recover
+
+__all__ = ["ActiveRun", "AnalysisService", "RunOutcome"]
+
+if TYPE_CHECKING:
+    from ..catalog.registry import CapabilityCatalog
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveRun:
+    """A prepared run whose solver process has been started."""
+
+    prepared: PreparedRun
+    handle: RunHandle
+
+    @property
+    def workspace(self) -> RunWorkspace:
+        """Return the active run workspace."""
+        return self.prepared.workspace
+
+    @property
+    def process(self) -> object | None:
+        """Return the underlying process object when available."""
+        return self.handle.process
+
+
+@dataclass(frozen=True, slots=True)
+class RunOutcome:
+    """Result of one orchestrated run, successful or not."""
+
+    compilation: CompilationResult
+    inventory: OutputInventory
+    mapped: MappedResult | None
+    recovered: RecoveredResult | None
+    diagnostics: tuple[Diagnostic, ...] = ()
+    published: object | None = None
+    extra: Mapping[str, object] = field(default_factory=dict)
+
+    @property
+    def succeeded(self) -> bool:
+        """Return whether every stage completed without an error diagnostic."""
+        from ..framework.diagnostics import Severity
+
+        return not any(item.severity is Severity.ERROR for item in self.diagnostics)
+
+
+class AnalysisService:
+    """Coordinate the backend, reader, mapper, and optional publisher."""
+
+    def __init__(
+        self,
+        catalog: CapabilityCatalog,
+        backend: SolverBackend,
+        reader: DatasetReader,
+        publisher: object | None = None,
+    ) -> None:
+        self.catalog = catalog
+        self.backend = backend
+        self.reader = reader
+        self.publisher = publisher
+
+    def compile(self, snapshot: DocumentSnapshot) -> CompilationResult:
+        """Compile a snapshot without touching the filesystem."""
+        return compile_snapshot(snapshot, self.catalog)
+
+    def prepare(
+        self,
+        snapshot: DocumentSnapshot,
+        parent_directory: Path,
+        run_id: str,
+        compilation: CompilationResult | None = None,
+    ) -> PreparedRun:
+        """Compile if needed and write a new run workspace."""
+        result = compilation or self.compile(snapshot)
+        workspace = RunWorkspace.create(Path(parent_directory), run_id)
+        return self.backend.prepare(result, workspace)
+
+    def begin(
+        self,
+        snapshot: DocumentSnapshot,
+        parent_directory: Path,
+        run_id: str,
+        callbacks: RunCallbacks | None = None,
+        compilation: CompilationResult | None = None,
+    ) -> ActiveRun:
+        """Prepare and start a run without waiting for completion."""
+        hooks = callbacks or RunCallbacks()
+        prepared = self.prepare(snapshot, parent_directory, run_id, compilation)
+        handle = self.backend.start(prepared, hooks)
+        return ActiveRun(prepared=prepared, handle=handle)
+
+    def complete(self, active: ActiveRun, callbacks: RunCallbacks | None = None) -> RunOutcome:
+        """Wait for an active run, then collect, map, and optionally publish."""
+        hooks = callbacks or RunCallbacks()
+        code = self.backend.wait(active.handle)
+        if active.handle.cancelled:
+            hooks.state(RunState.CANCELLED)
+        elif code != 0:
+            hooks.state(RunState.FAILED)
+        inventory = self.backend.collect_outputs(active.handle)
+        return self._finalize(active.prepared.compilation, active.handle, inventory, hooks)
+
+    def run_blocking(
+        self,
+        snapshot: DocumentSnapshot,
+        parent_directory: Path,
+        run_id: str,
+        callbacks: RunCallbacks | None = None,
+    ) -> RunOutcome:
+        """Compile, run, import, and optionally publish in one blocking call."""
+        active = self.begin(snapshot, parent_directory, run_id, callbacks)
+        return self.complete(active, callbacks)
+
+    # ---------------------------------------------------------------------------------------------
+    # internals
+
+    def _finalize(
+        self,
+        compilation: CompilationResult,
+        handle: RunHandle,
+        inventory: OutputInventory,
+        callbacks: RunCallbacks,
+    ) -> RunOutcome:
+        bag = DiagnosticBag()
+        if handle.cancelled:
+            bag.error("run.cancelled", "the solver run was cancelled")
+        elif inventory.exit_code not in (0, None):
+            bag.error(
+                "run.exit",
+                f"the solver exited with code {inventory.exit_code}; see {inventory.log_path}",
+            )
+        if inventory.missing:
+            names = ", ".join(str(item) for item in inventory.missing)
+            bag.error("run.missing", f"expected result artifacts are missing: {names}")
+        if not inventory.artifacts:
+            bag.error("run.artifacts", "the solver produced no result artifacts")
+
+        if bag.has_errors():
+            return RunOutcome(
+                compilation=compilation,
+                inventory=inventory,
+                mapped=None,
+                recovered=None,
+                diagnostics=bag.items,
+            )
+
+        if not handle.workspace.manifest_path.is_file():
+            bag.error("run.manifest", "the run manifest is missing")
+            return RunOutcome(
+                compilation=compilation,
+                inventory=inventory,
+                mapped=None,
+                recovered=None,
+                diagnostics=bag.items,
+            )
+        manifest = json.loads(handle.workspace.manifest_path.read_text(encoding="utf-8"))
+
+        callbacks.state(RunState.COLLECTING)
+        try:
+            datasets = self.reader.read(inventory)
+        except Exception as error:
+            bag.error("run.reader", f"could not read result datasets: {error}")
+            return RunOutcome(
+                compilation=compilation,
+                inventory=inventory,
+                mapped=None,
+                recovered=None,
+                diagnostics=bag.items,
+            )
+
+        callbacks.state(RunState.MAPPING)
+        mapped, mapping_diagnostics = map_datasets(datasets, manifest, self.catalog)
+        bag.extend(mapping_diagnostics)
+        recovered = recover(mapped, manifest, self.catalog)
+        bag.extend(recovered.diagnostics)
+        if bag.has_errors():
+            return RunOutcome(
+                compilation=compilation,
+                inventory=inventory,
+                mapped=mapped,
+                recovered=recovered,
+                diagnostics=bag.items,
+            )
+
+        published = None
+        if self.publisher is not None:
+            callbacks.state(RunState.PUBLISHING)
+            publish = getattr(self.publisher, "publish", None)
+            if publish is not None:
+                published = publish(recovered, handle.workspace)
+        callbacks.state(RunState.COMPLETED)
+        return RunOutcome(
+            compilation=compilation,
+            inventory=inventory,
+            mapped=mapped,
+            recovered=recovered,
+            diagnostics=bag.items,
+            published=published,
+        )

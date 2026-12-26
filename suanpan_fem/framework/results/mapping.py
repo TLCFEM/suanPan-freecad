@@ -1,0 +1,405 @@
+"""Map normalized VTK datasets onto the source mesh using the run manifest."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
+
+from ..diagnostics import Diagnostic, DiagnosticBag
+from .model import (
+    FieldArray,
+    MappedField,
+    MappedResult,
+    MappedValue,
+    NormalizedDataset,
+)
+
+__all__ = ["map_datasets"]
+
+if TYPE_CHECKING:
+    from ...catalog.registry import CapabilityCatalog
+
+
+@dataclass(frozen=True, slots=True)
+class _NodeEntry:
+    tag: int
+    framework_id: str
+    coordinates: tuple[float, float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class _CellEntry:
+    tag: int
+    framework_id: str
+    topology: str
+    connectivity: tuple[int, ...]
+
+
+class _CoordinateIndex:
+    def __init__(self, entries: Sequence[_NodeEntry], tolerance: float) -> None:
+        self._tolerance = tolerance
+        self._buckets: dict[tuple[int, int, int], list[_NodeEntry]] = {}
+        for entry in entries:
+            self._buckets.setdefault(self._key(entry.coordinates), []).append(entry)
+
+    def _key(self, point: tuple[float, float, float]) -> tuple[int, int, int]:
+        return (
+            round(point[0] / self._tolerance),
+            round(point[1] / self._tolerance),
+            round(point[2] / self._tolerance),
+        )
+
+    def match(self, point: tuple[float, float, float]) -> _NodeEntry | None:
+        cx, cy, cz = self._key(point)
+        matches: dict[str, _NodeEntry] = {}
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for entry in self._buckets.get((cx + dx, cy + dy, cz + dz), ()):
+                        if _distance(entry.coordinates, point) <= self._tolerance:
+                            matches[entry.framework_id] = entry
+        if len(matches) == 1:
+            return next(iter(matches.values()))
+        return None
+
+
+def map_datasets(
+    datasets: tuple[NormalizedDataset, ...],
+    manifest: Mapping[str, object],
+    catalog: CapabilityCatalog,
+) -> tuple[MappedResult, tuple[Diagnostic, ...]]:
+    """Map every point and cell of *datasets* onto the manifest's source mesh."""
+    bag = DiagnosticBag()
+    node_entries = _node_entries(manifest)
+    cell_entries = _cell_entries(manifest)
+    tolerance = _coordinate_tolerance(node_entries)
+    index = _CoordinateIndex(node_entries, tolerance)
+    cells_by_nodes: dict[frozenset[int], list[_CellEntry]] = {}
+    for cell in cell_entries:
+        cells_by_nodes.setdefault(frozenset(cell.connectivity), []).append(cell)
+    framework_by_tag = {entry.tag: entry.framework_id for entry in node_entries}
+
+    dataset_maps: dict[str, _DatasetMap] = {}
+    for dataset in datasets:
+        dataset_maps[dataset.path] = _map_dataset(
+            dataset, index, cells_by_nodes, catalog, framework_by_tag, bag
+        )
+
+    fields: dict[str, MappedField] = {}
+    output_declarations = _list_of_dicts(manifest.get("outputs"))
+    for declaration in output_declarations:
+        key = str(declaration["key"])
+        array_name = str(declaration["vtk_array_name"])
+        association = str(declaration["association"])
+        components = tuple(str(item) for item in _sequence(declaration["components"]))
+        source_indices = tuple(
+            int(item) for item in _sequence(declaration["source_component_indices"])
+        )
+        grouping = str(declaration["grouping"])
+        recovery = str(declaration["recovery"])
+        relative_path = str(declaration.get("relative_path", ""))
+        if association != "PointData":
+            bag.error(
+                "map.output.association",
+                f"output {key!r} declares unsupported association {association!r}",
+            )
+            continue
+        matching = [dataset for dataset in datasets if _path_matches(dataset.path, relative_path)]
+        if not matching:
+            bag.error(
+                "map.output.dataset",
+                f"output {key!r} expects {relative_path!r} but no dataset with that path was read",
+            )
+            continue
+        values: dict[str, list[tuple[tuple[float, ...], str]]] = {}
+        expected_nodes: set[str] = set()
+        for dataset in matching:
+            mapping = dataset_maps[dataset.path]
+            expected_nodes.update(mapping.expected_nodes)
+            for block in dataset.blocks:
+                if not block.cells:
+                    continue
+                field = block.point_fields.get(array_name)
+                if field is None:
+                    bag.error(
+                        "map.output.missing",
+                        f"block {block.block_id!r} of {dataset.path!r} has no PointData array "
+                        f"{array_name!r} for output {key!r}",
+                    )
+                    continue
+                if field.association != "PointData":
+                    bag.error(
+                        "map.output.association",
+                        f"block {block.block_id!r} array {array_name!r} is not PointData",
+                    )
+                    continue
+                entries = mapping.block_points.get(block.block_id, ())
+                if len(field.values) != len(entries):
+                    bag.error(
+                        "map.output.tuples",
+                        f"block {block.block_id!r} array {array_name!r} has "
+                        f"{len(field.values)} tuples but the block has {len(entries)} points",
+                    )
+                    continue
+                for entry, raw in zip(entries, field.values, strict=True):
+                    if not entry.framework_id:
+                        continue
+                    recovered = _recover(raw, source_indices, len(components))
+                    values.setdefault(entry.framework_id, []).append((recovered, block.block_id))
+
+        missing = sorted(expected_nodes - set(values))
+        if missing:
+            bag.error(
+                "map.output.coverage",
+                f"output {key!r} is missing values for {len(missing)} source nodes",
+            )
+
+        collected: dict[str, MappedValue] = {}
+        averaged = 0
+        for framework_id, candidates in values.items():
+            distinct = _distinct(candidates)
+            if len(distinct) > 1:
+                averaged += 1
+            merged = _average(distinct)
+            collected[framework_id] = MappedValue(
+                value=merged,
+                blocks=tuple(dict.fromkeys(block for _, block in candidates)),
+            )
+        if averaged:
+            bag.warning(
+                "map.output.averaged",
+                f"output {key!r} averaged discontinuous grouped values at {averaged} nodes; "
+                "publish a grouped result mesh to preserve the discontinuity",
+            )
+        fields[key] = MappedField(
+            key=key,
+            association=association,
+            components=components,
+            values=collected,
+            grouping=grouping,
+            recovery=recovery,
+        )
+
+    result = MappedResult(
+        fields=fields,
+        node_count=len({entry.framework_id for entry in node_entries}),
+        cell_count=len(cell_entries),
+        diagnostics=bag.items,
+    )
+    return result, bag.items
+
+
+@dataclass(frozen=True, slots=True)
+class _DatasetMap:
+    block_points: Mapping[str, tuple[_NodeEntry, ...]]
+    expected_nodes: frozenset[str]
+
+
+def _map_dataset(
+    dataset: NormalizedDataset,
+    index: _CoordinateIndex,
+    cells_by_nodes: Mapping[frozenset[int], list[_CellEntry]],
+    catalog: CapabilityCatalog,
+    framework_by_tag: Mapping[int, str],
+    bag: DiagnosticBag,
+) -> _DatasetMap:
+    block_points: dict[str, tuple[_NodeEntry, ...]] = {}
+    mapped_cells: set[str] = set()
+    expected_nodes: set[str] = set()
+    for block in dataset.blocks:
+        if not block.cells:
+            continue
+        entries: list[_NodeEntry] = []
+        for position, point in enumerate(block.points):
+            entry = index.match(point)
+            if entry is None:
+                bag.error(
+                    "map.point.unmatched",
+                    f"block {block.block_id!r} point {position} at {point} does not map "
+                    "to a unique source node",
+                )
+                entries.append(_NodeEntry(-1, "", point))
+                continue
+            entries.append(entry)
+        block_points[block.block_id] = tuple(entries)
+        for cell in block.cells:
+            tags = []
+            for local in cell.point_indices:
+                if local < 0 or local >= len(entries):
+                    bag.error(
+                        "map.cell.index",
+                        f"block {block.block_id!r} cell references out-of-range point {local}",
+                    )
+                    tags = []
+                    break
+                tags.append(entries[local].tag)
+            if not tags:
+                continue
+            candidates = cells_by_nodes.get(frozenset(tags), [])
+            candidates = [
+                candidate
+                for candidate in candidates
+                if cell.vtk_cell_type in catalog.topology(candidate.topology).vtk_cell_types
+            ]
+            if len(candidates) != 1:
+                bag.error(
+                    "map.cell.unmatched",
+                    f"block {block.block_id!r} cell with {len(tags)} nodes and VTK type "
+                    f"{cell.vtk_cell_type} maps to {len(candidates)} source cells",
+                )
+                continue
+            source = candidates[0]
+            if source.framework_id in mapped_cells:
+                bag.error(
+                    "map.cell.duplicate",
+                    f"source cell {source.framework_id!r} appears in more than one block",
+                )
+                continue
+            mapped_cells.add(source.framework_id)
+            for tag in tags:
+                expected_nodes.add(framework_by_tag.get(tag, ""))
+    missing_cells = {cell.framework_id for cell in _all_cells(cells_by_nodes)} - mapped_cells
+    if missing_cells:
+        bag.error(
+            "map.cell.coverage",
+            f"{len(missing_cells)} source cells were not present in {dataset.path!r}",
+        )
+    return _DatasetMap(
+        block_points=block_points,
+        expected_nodes=frozenset(node for node in expected_nodes if node),
+    )
+
+
+def _all_cells(
+    cells_by_nodes: Mapping[frozenset[int], list[_CellEntry]],
+) -> list[_CellEntry]:
+    return [cell for cells in cells_by_nodes.values() for cell in cells]
+
+
+def _path_matches(path: str, relative: str) -> bool:
+    if not relative:
+        return True
+    normalized = path.replace("\\", "/")
+    expected = relative.replace("\\", "/").lstrip("./")
+    return normalized.endswith(expected)
+
+
+# --------------------------------------------------------------------------------------------------
+# manifest helpers
+
+
+def _node_entries(manifest: Mapping[str, object]) -> tuple[_NodeEntry, ...]:
+    entries = []
+    for item in _list_of_dicts(manifest.get("nodes")):
+        coordinates = _sequence(item["coordinates"])
+        entries.append(
+            _NodeEntry(
+                tag=int(cast(int, item["tag"])),
+                framework_id=str(item["framework_id"]),
+                coordinates=(
+                    float(coordinates[0]),
+                    float(coordinates[1]),
+                    float(coordinates[2]),
+                ),
+            )
+        )
+    return tuple(entries)
+
+
+def _cell_entries(manifest: Mapping[str, object]) -> tuple[_CellEntry, ...]:
+    entries = []
+    for item in _list_of_dicts(manifest.get("cells")):
+        entries.append(
+            _CellEntry(
+                tag=int(cast(int, item["tag"])),
+                framework_id=str(item["framework_id"]),
+                topology=str(item["topology"]),
+                connectivity=tuple(int(tag) for tag in _sequence(item["connectivity"])),
+            )
+        )
+    return tuple(entries)
+
+
+def _framework_id_of(entries: Sequence[_NodeEntry], tag: int) -> str:
+    for entry in entries:
+        if entry.tag == tag:
+            return entry.framework_id
+    return ""
+
+
+def _coordinate_tolerance(entries: Sequence[_NodeEntry]) -> float:
+    if not entries:
+        return 1.0e-12
+    xs = [entry.coordinates[0] for entry in entries]
+    ys = [entry.coordinates[1] for entry in entries]
+    zs = [entry.coordinates[2] for entry in entries]
+    extent = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+    return max(extent * 1.0e-8, 1.0e-12)
+
+
+def _distance(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+
+
+def _list_of_dicts(value: object) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        return []
+    return [dict(cast(Mapping[str, object], item)) for item in value]
+
+
+def _sequence(value: object) -> Sequence[object]:
+    if isinstance(value, tuple | list):
+        return value
+    return ()
+
+
+def _point_field(fields: Mapping[str, FieldArray], name: str) -> FieldArray | None:
+    field = fields.get(name)
+    if field is not None:
+        return field
+    # Fall back to the single six-component array when the exporter renamed it.
+    candidates = [
+        item
+        for item in fields.values()
+        if item.association == "PointData" and item.component_count == 6
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+# --------------------------------------------------------------------------------------------------
+# recovery
+
+
+def _recover(
+    raw: tuple[float, ...], source_indices: tuple[int, ...], component_count: int
+) -> tuple[float, ...]:
+    return tuple(
+        raw[source_indices[index]] if source_indices[index] < len(raw) else 0.0
+        for index in range(component_count)
+    )
+
+
+def _distinct(candidates: list[tuple[tuple[float, ...], str]]) -> list[tuple[float, ...]]:
+    distinct: list[tuple[float, ...]] = []
+    for value, _ in candidates:
+        if not any(_values_close(value, existing) for existing in distinct):
+            distinct.append(value)
+    return distinct
+
+
+def _average(values: list[tuple[float, ...]]) -> tuple[float, ...]:
+    if not values:
+        return ()
+    count = len(values)
+    return tuple(sum(value[index] for value in values) / count for index in range(len(values[0])))
+
+
+def _values_close(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    if len(a) != len(b):
+        return False
+    return all(
+        math.isclose(left, right, rel_tol=1.0e-9, abs_tol=1.0e-12)
+        for left, right in zip(a, b, strict=True)
+    )

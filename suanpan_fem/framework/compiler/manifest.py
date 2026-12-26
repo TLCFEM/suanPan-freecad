@@ -1,0 +1,224 @@
+"""Versioned run-manifest construction."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING
+
+from ..fields import CommandEntity
+from ..identity import OriginRef
+from ..model import CompiledOutput, ResolvedModel, source_mesh_fingerprint
+from ..units import DIMENSIONLESS, LENGTH, PRESSURE, Quantity
+
+__all__ = ["MANIFEST_SCHEMA_VERSION", "build_manifest"]
+
+if TYPE_CHECKING:
+    from ...catalog.registry import CapabilityCatalog
+
+MANIFEST_SCHEMA_VERSION = 1
+PLUGIN_VERSION = "0.1.0"
+
+
+def build_manifest(
+    model: ResolvedModel,
+    commands: tuple[CommandEntity, ...],
+    outputs: tuple[CompiledOutput, ...],
+    controls: Mapping[str, object],
+    allocations: tuple[tuple[str, str, int], ...],
+    deck: str,
+    catalog: CapabilityCatalog,
+    *,
+    input_filename: str = "model.supan",
+) -> dict[str, object]:
+    """Build the complete, JSON-serializable run manifest."""
+    tag_of = _tag_lookup(allocations)
+    snapshot = model.snapshot
+    mesh = snapshot.mesh
+    cell_by_key = {cell.key: cell for cell in mesh.cells}
+
+    nodes = [
+        {
+            "tag": tag_of("node", node.key),
+            "framework_id": node.key,
+            "host_index": node.host_index,
+            "coordinates": [node.coordinates[0], node.coordinates[1], node.coordinates[2]],
+            "origin": _origin(node.origin),
+        }
+        for node in mesh.nodes
+    ]
+
+    cells = []
+    for cell in model.cells:
+        record = cell_by_key[cell.cell_id]
+        connectivity = [tag_of("node", node_id) for node_id in record.node_ids]
+        cells.append(
+            {
+                "tag": tag_of("element", cell.cell_id),
+                "framework_id": cell.cell_id,
+                "host_index": record.host_index,
+                "topology": cell.topology_key,
+                "formulation": cell.formulation_key,
+                "material": cell.material_id,
+                "section": cell.section_id,
+                "connectivity": connectivity,
+                "origin": _origin(record.origin),
+            }
+        )
+
+    material_entries = [
+        {
+            "id": material.id,
+            "source_id": material.source_id,
+            "law": material.law_key,
+            "realization": material.realization_key,
+            "dimension": material.material_dimension,
+            "parameters": {
+                key: _serialize_value(value) for key, value in material.parameters.items()
+            },
+            "cells": list(material.cell_ids),
+        }
+        for material in model.materials
+    ]
+
+    section_entries = [
+        {
+            "id": section.id,
+            "family": section.section_key,
+            "parameters": {
+                key: _serialize_value(value) for key, value in section.parameters.items()
+            },
+            "is_default": section.is_default,
+            "cells": list(section.cell_ids),
+        }
+        for section in model.sections
+    ]
+
+    output_entries = []
+    for output in outputs:
+        declaration = catalog.output(output.key)
+        output_entries.append(
+            {
+                "key": output.key,
+                "solver_token": output.solver_token,
+                "vtk_array_name": output.vtk_array_name,
+                "association": output.association,
+                "components": list(output.components),
+                "storage_components": declaration.storage_components,
+                "source_component_indices": list(declaration.source_component_indices),
+                "frame": declaration.frame,
+                "dimension": str(declaration.dimension),
+                "grouping": output.grouping,
+                "relative_path": output.relative_path,
+                "recovery": output.recovery,
+            }
+        )
+
+    topology_keys = sorted({cell.topology_key for cell in model.cells})
+    vtk_cell_types = {key: list(catalog.topology(key).vtk_cell_types) for key in topology_keys}
+
+    return {
+        "manifest_schema_version": MANIFEST_SCHEMA_VERSION,
+        "plugin": {"name": "suanpan-fem", "version": PLUGIN_VERSION},
+        "host": {
+            "document": snapshot.document.document,
+            "label": snapshot.document.label,
+            "version": snapshot.document.host_version,
+        },
+        "solver": {
+            "name": snapshot.solver.name,
+            "executable": snapshot.solver.executable,
+            "version": "unknown",
+        },
+        "catalog": {"fingerprint": catalog.fingerprint()},
+        "input": {
+            "filename": input_filename,
+            "encoding": "utf-8",
+            "sha256": hashlib.sha256(deck.encode("utf-8")).hexdigest(),
+            "bytes": len(deck.encode("utf-8")),
+            "commands": len(commands),
+        },
+        "analysis": {
+            "procedure": snapshot.analysis.procedure,
+            "dimension": model.dimension,
+            "controls": {key: _serialize_value(value) for key, value in controls.items()},
+        },
+        "units": {
+            "system": "SI",
+            "length": "m",
+            "force": "N",
+            "stress": "Pa",
+            "density": "kg/m^3",
+        },
+        "source_mesh": {
+            "fingerprint": source_mesh_fingerprint(model),
+            "nodes": len(mesh.nodes),
+            "cells": len(mesh.cells),
+            "node_sets": {key: list(value) for key, value in mesh.node_sets.items()},
+            "cell_sets": {key: list(value) for key, value in mesh.cell_sets.items()},
+        },
+        "nodes": nodes,
+        "cells": cells,
+        "materials": material_entries,
+        "sections": section_entries,
+        "outputs": output_entries,
+        "vtk": {
+            "cell_types": vtk_cell_types,
+            "connectivity": "vtk-standard",
+            "geometry": "undeformed",
+            "geometry_scale": 0.0,
+            "coordinates": "m",
+            "array_association": "PointData",
+            "storage_components": 6,
+        },
+        "artifacts": {
+            "expected": [output.relative_path for output in outputs],
+            "inventory": [],
+        },
+        "completion": {"status": "compiled"},
+    }
+
+
+def _tag_lookup(
+    allocations: tuple[tuple[str, str, int], ...],
+) -> Callable[[str, str], int]:
+    table = {(namespace, key): tag for namespace, key, tag in allocations}
+
+    def lookup(namespace: str, key: str) -> int:
+        return table[(namespace, key)]
+
+    return lookup
+
+
+def _origin(origin: OriginRef) -> dict[str, object]:
+    return {
+        "document": origin.document,
+        "object_id": origin.object_id,
+        "label": origin.label,
+        "object_type": origin.object_type,
+        "subelement": origin.subelement,
+    }
+
+
+def _serialize_value(value: object) -> object:
+    if isinstance(value, Quantity):
+        return {
+            "value": value.value,
+            "dimension": _dimension_name(value),
+            "si": True,
+        }
+    if isinstance(value, Mapping):
+        return {str(key): _serialize_value(item) for key, item in value.items()}
+    if isinstance(value, tuple | list):
+        return [_serialize_value(item) for item in value]
+    return value
+
+
+def _dimension_name(value: Quantity) -> str:
+    if value.dimension == LENGTH:
+        return "m"
+    if value.dimension == PRESSURE:
+        return "Pa"
+    if value.dimension == DIMENSIONLESS:
+        return "1"
+    return str(value.dimension)

@@ -1,0 +1,96 @@
+"""Normalized VTK dataset records and mapped result containers."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from ..diagnostics import Diagnostic
+
+__all__ = [
+    "DatasetCell",
+    "FieldArray",
+    "MappedField",
+    "MappedResult",
+    "MappedValue",
+    "NormalizedBlock",
+    "NormalizedDataset",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class FieldArray:
+    """A raw data array from a VTK dataset with association and component metadata."""
+
+    name: str
+    association: str
+    components: tuple[str, ...]
+    values: tuple[tuple[float, ...], ...]
+    source: str | None = None
+
+    @property
+    def component_count(self) -> int:
+        """Return the number of stored components per tuple."""
+        return len(self.components)
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetCell:
+    """A VTK cell as a standard cell type plus local point indices."""
+
+    vtk_cell_type: int
+    point_indices: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NormalizedBlock:
+    """One unstructured-grid block normalized from a VTK multiblock dataset."""
+
+    block_id: str
+    block_name: str | None
+    points: tuple[tuple[float, float, float], ...]
+    cells: tuple[DatasetCell, ...]
+    point_fields: Mapping[str, FieldArray] = field(default_factory=dict)
+    cell_fields: Mapping[str, FieldArray] = field(default_factory=dict)
+    field_metadata: Mapping[str, object] = field(default_factory=dict)
+    block_metadata: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class NormalizedDataset:
+    """A normalized VTK file preserving block hierarchy and provenance."""
+
+    path: str
+    blocks: tuple[NormalizedBlock, ...]
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class MappedValue:
+    """A per-node or per-cell recovered value with its source blocks."""
+
+    value: tuple[float, ...]
+    blocks: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class MappedField:
+    """One recovered field indexed by framework node or cell identity."""
+
+    key: str
+    association: str
+    components: tuple[str, ...]
+    values: Mapping[str, MappedValue]
+    grouping: str
+    recovery: str
+    unavailability: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MappedResult:
+    """A complete recovered result ready for host publication."""
+
+    fields: Mapping[str, MappedField]
+    node_count: int
+    cell_count: int
+    diagnostics: tuple[Diagnostic, ...] = ()

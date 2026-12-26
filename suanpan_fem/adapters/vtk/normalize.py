@@ -1,0 +1,84 @@
+"""Normalize VTK objects into framework dataset records."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from ...framework.results.model import (
+    DatasetCell,
+    FieldArray,
+    NormalizedBlock,
+    NormalizedDataset,
+)
+
+__all__ = ["normalize_block", "normalize_dataset"]
+
+
+def normalize_dataset(
+    path: str,
+    blocks: tuple[NormalizedBlock, ...],
+    metadata: Mapping[str, object] | None = None,
+) -> NormalizedDataset:
+    """Build a normalized dataset record."""
+    return NormalizedDataset(path=path, blocks=blocks, metadata=dict(metadata or {}))
+
+
+def normalize_block(grid: object, block_id: str, block_name: str | None) -> NormalizedBlock:
+    """Convert a ``vtkUnstructuredGrid`` into a normalized block.
+
+    The function uses only the public VTK Python methods, so VTK is imported by the caller rather
+    than by this module.
+    """
+    points = tuple(
+        tuple(float(value) for value in grid.GetPoint(index))
+        for index in range(grid.GetNumberOfPoints())
+    )
+    cells: list[DatasetCell] = []
+    for index in range(grid.GetNumberOfCells()):
+        cell = grid.GetCell(index)
+        point_ids = cell.GetPointIds()
+        cells.append(
+            DatasetCell(
+                vtk_cell_type=int(cell.GetCellType()),
+                point_indices=tuple(
+                    int(point_ids.GetId(position)) for position in range(point_ids.GetNumberOfIds())
+                ),
+            )
+        )
+    point_fields = _fields(grid.GetPointData(), "PointData", len(points))
+    cell_fields = _fields(grid.GetCellData(), "CellData", len(cells))
+    return NormalizedBlock(
+        block_id=block_id,
+        block_name=block_name,
+        points=points,
+        cells=tuple(cells),
+        point_fields=point_fields,
+        cell_fields=cell_fields,
+        block_metadata={"vtk_class": grid.GetClassName()},
+    )
+
+
+def _fields(data: object, association: str, tuple_count: int) -> dict[str, FieldArray]:
+    fields: dict[str, FieldArray] = {}
+    for index in range(data.GetNumberOfArrays()):
+        array = data.GetArray(index)
+        if array is None:
+            continue
+        name = array.GetName() or f"{association.lower()}_{index}"
+        components = array.GetNumberOfComponents()
+        values = tuple(
+            tuple(
+                float(array.GetComponent(tuple_index, component)) for component in range(components)
+            )
+            for tuple_index in range(array.GetNumberOfTuples())
+        )
+        if len(values) != tuple_count:
+            raise ValueError(f"array {name!r} has {len(values)} tuples, expected {tuple_count}")
+        fields[name] = FieldArray(
+            name=name,
+            association=association,
+            components=tuple(str(index) if components > 1 else name for index in range(components)),
+            values=values,
+            source=array.GetClassName(),
+        )
+    return fields

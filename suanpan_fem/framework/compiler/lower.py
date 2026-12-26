@@ -1,0 +1,641 @@
+"""Lower resolved supports, loads, analysis, and outputs into generic commands."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from ..diagnostics import Diagnostic, DiagnosticBag
+from ..fields import CommandDefinition, CommandEntity, TagRef
+from ..identity import OriginRef
+from ..model import (
+    CompiledOutput,
+    LoadCondition,
+    ResolvedModel,
+    SupportCondition,
+    SurfaceLoad,
+    Vector3,
+    format_number,
+)
+from ..units import FORCE, LENGTH, Quantity
+
+__all__ = ["LoweredModel", "facet_nodal_forces", "lower"]
+
+if TYPE_CHECKING:
+    from ...catalog.analysis import ControlDefinition
+    from ...catalog.registry import CapabilityCatalog
+    from ...catalog.topology import FacetDefinition, TopologyDefinition
+
+Emit = Callable[[CommandDefinition, Mapping[str, object], OriginRef | None], None]
+
+
+@dataclass(frozen=True, slots=True)
+class LoweredModel:
+    """Commands and result-export metadata produced by the lowering stage."""
+
+    commands: tuple[CommandEntity, ...]
+    definitions: Mapping[str, CommandDefinition]
+    outputs: tuple[CompiledOutput, ...]
+    controls: Mapping[str, object] = field(default_factory=dict)
+    diagnostics: tuple[Diagnostic, ...] = ()
+
+
+def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
+    """Lower the resolved model into deterministic command entities."""
+    bag = DiagnosticBag()
+    commands: list[CommandEntity] = []
+    definitions: dict[str, CommandDefinition] = {}
+
+    def emit(
+        definition: CommandDefinition,
+        values: Mapping[str, object],
+        origin: OriginRef | None = None,
+    ) -> None:
+        definitions[definition.key] = definition
+        commands.append(
+            CommandEntity(
+                definition_key=definition.key,
+                values=tuple(values.items()),
+                origin=origin,
+            )
+        )
+
+    _emit_mesh_commands(model, catalog, emit, bag)
+    _emit_material_commands(model, catalog, emit, bag)
+    _emit_element_commands(model, catalog, emit, bag)
+    _emit_support_commands(model, catalog, emit, bag)
+    _emit_load_commands(model, catalog, emit, bag)
+    controls = _emit_analysis_commands(model, catalog, emit, bag)
+    outputs = _emit_output_commands(model, catalog, emit)
+    declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
+    if declaration is not None:
+        emit(declaration.exit_command, {})
+
+    return LoweredModel(
+        commands=tuple(commands),
+        definitions=definitions,
+        outputs=outputs,
+        controls=controls,
+        diagnostics=bag.items,
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+# mesh, materials, and elements
+
+
+def _emit_mesh_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    node_command = catalog.command("node")
+
+    for node in model.snapshot.mesh.nodes:
+        x, y, z = node.coordinates
+        if not all(value == value for value in (x, y, z)):
+            bag.error(
+                "lower.node.coordinates",
+                f"node {node.key!r} has a non-finite coordinate",
+                node.origin,
+            )
+            continue
+        emit(
+            node_command,
+            {
+                "tag": TagRef("node", node.key),
+                "x": Quantity(x, LENGTH),
+                "y": Quantity(y, LENGTH),
+                "z": Quantity(z, LENGTH),
+            },
+            node.origin,
+        )
+
+
+def _emit_material_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    for material in model.materials:
+        law = catalog.material(material.law_key)
+        command = law.realizations[material.realization_key]
+        parameters = material.parameters
+        values: dict[str, object] = {"tag": TagRef("material", material.id)}
+        for declaration in command.fields[1:]:
+            if declaration.key in parameters:
+                values[declaration.key] = parameters[declaration.key]
+            elif declaration.key == "plane_type" and material.material_dimension == 2:
+                values[declaration.key] = parameters.get("plane_type", 0)
+        missing = [
+            declaration.key
+            for declaration in command.fields[1:]
+            if declaration.required and declaration.key not in values
+        ]
+        if missing:
+            bag.error(
+                "lower.material.missing",
+                f"material {material.id!r} is missing parameters {missing}",
+            )
+            continue
+        emit(command, values)
+
+
+def _emit_element_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    mesh_cells = {cell.key: cell for cell in model.snapshot.mesh.cells}
+    for cell in model.cells:
+        formulation = catalog.formulation(cell.formulation_key)
+        topology = catalog.topology(cell.topology_key)
+        record = mesh_cells.get(cell.cell_id)
+        if record is None:
+            bag.error(
+                "lower.element.unknown",
+                f"resolved cell {cell.cell_id!r} is absent from the mesh snapshot",
+            )
+            continue
+        if len(record.node_ids) != topology.node_count:
+            bag.error(
+                "lower.element.connectivity",
+                f"cell {cell.cell_id!r} has {len(record.node_ids)} nodes but topology "
+                f"{topology.key!r} requires {topology.node_count}",
+                record.origin,
+            )
+            continue
+        identity = tuple(range(topology.node_count))
+        solver_connectivity = topology.connectivity_to_solver(identity)
+        node_keys = [record.node_ids[index] for index in solver_connectivity]
+        values: dict[str, object] = {
+            "tag": TagRef("element", cell.cell_id),
+            "nodes": tuple(TagRef("node", key) for key in node_keys),
+            "material": TagRef("material", cell.material_id),
+        }
+        if "thickness" in formulation.command.field_names:
+            thickness = cell.section_parameters.get("thickness")
+            if thickness is None:
+                bag.error(
+                    "lower.element.section",
+                    f"cell {cell.cell_id!r} requires a section thickness",
+                    record.origin,
+                )
+            else:
+                values["thickness"] = thickness
+        emit(formulation.command, values, record.origin)
+
+
+# --------------------------------------------------------------------------------------------------
+# supports
+
+
+class _ConstraintLedger:
+    """Track constrained degrees of freedom for conflict detection."""
+
+    def __init__(self) -> None:
+        self._fixed: set[tuple[str, str]] = set()
+        self._prescribed: dict[tuple[str, str], float] = {}
+
+    def fix(self, node: str, dof: str, origin: OriginRef, bag: DiagnosticBag) -> bool:
+        """Record a fixed degree of freedom."""
+        key = (node, dof)
+        if key in self._prescribed:
+            bag.error(
+                "lower.support.conflict",
+                f"node {node!r} degree of freedom {dof!r} is both fixed and prescribed",
+                origin,
+            )
+            return False
+        self._fixed.add(key)
+        return True
+
+    def prescribe(
+        self, node: str, dof: str, value: float, origin: OriginRef, bag: DiagnosticBag
+    ) -> bool:
+        """Record a prescribed degree of freedom, rejecting conflicts."""
+        key = (node, dof)
+        if key in self._fixed:
+            bag.error(
+                "lower.support.conflict",
+                f"node {node!r} degree of freedom {dof!r} is both fixed and prescribed",
+                origin,
+            )
+            return False
+        existing = self._prescribed.get(key)
+        if existing is not None and existing != value:
+            bag.error(
+                "lower.support.value_conflict",
+                f"node {node!r} degree of freedom {dof!r} has conflicting prescribed values "
+                f"{format_number(existing)} and {format_number(value)}",
+                origin,
+            )
+            return False
+        self._prescribed[key] = value
+        return True
+
+
+def _emit_support_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    ledger = _ConstraintLedger()
+    fixed_definition = catalog.condition("fixed").command
+    displacement_definition = catalog.condition("prescribed_displacement").command
+
+    for support in model.snapshot.supports:
+        if support.kind == "fixed":
+            _emit_fixed(model, catalog, support, fixed_definition, ledger, emit, bag)
+        elif support.kind == "prescribed_displacement":
+            _emit_prescribed(model, catalog, support, displacement_definition, ledger, emit, bag)
+        else:
+            bag.error(
+                "lower.support.unsupported",
+                f"unsupported support kind {support.kind!r}",
+                support.origin,
+            )
+
+
+def _emit_fixed(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    support: SupportCondition,
+    definition: CommandDefinition,
+    ledger: _ConstraintLedger,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    constrained = {dof.dof for dof in support.dofs}
+    existing_nodes = _existing_nodes(model, support.node_ids, support.origin, bag)
+    if not existing_nodes:
+        return
+
+    if _is_complete_fix(support, constrained):
+        for node in existing_nodes:
+            for dof in constrained:
+                ledger.fix(node, dof, support.origin, bag)
+        emit(
+            definition,
+            {
+                "tag": TagRef("constraint", f"{support.id.key}:E"),
+                "dof": "E",
+                "nodes": tuple(TagRef("node", node) for node in existing_nodes),
+            },
+            support.origin,
+        )
+        return
+
+    for dof in sorted(constrained):
+        selected = [node for node in existing_nodes if ledger.fix(node, dof, support.origin, bag)]
+        if not selected:
+            continue
+        try:
+            token = catalog.dof_token(dof)
+        except KeyError:
+            bag.error(
+                "lower.support.dof",
+                f"unsupported degree of freedom {dof!r}",
+                support.origin,
+            )
+            continue
+        emit(
+            definition,
+            {
+                "tag": TagRef("constraint", f"{support.id.key}:{dof}"),
+                "dof": token,
+                "nodes": tuple(TagRef("node", node) for node in selected),
+            },
+            support.origin,
+        )
+
+
+def _is_complete_fix(support: SupportCondition, constrained: set[str]) -> bool:
+    if not constrained:
+        return False
+    if support.active_dofs:
+        return set(support.active_dofs).issubset(constrained)
+    return constrained == {"UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ"}
+
+
+def _emit_prescribed(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    support: SupportCondition,
+    definition: CommandDefinition,
+    ledger: _ConstraintLedger,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    existing_nodes = _existing_nodes(model, support.node_ids, support.origin, bag)
+    for dof in support.dofs:
+        try:
+            token = catalog.dof_token(dof.dof)
+        except KeyError:
+            bag.error(
+                "lower.support.dof",
+                f"unsupported degree of freedom {dof.dof!r}",
+                support.origin,
+            )
+            continue
+        selected = [
+            node
+            for node in existing_nodes
+            if ledger.prescribe(node, dof.dof, dof.value, support.origin, bag)
+        ]
+        if not selected:
+            continue
+        emit(
+            definition,
+            {
+                "tag": TagRef("load", f"{support.id.key}:{dof.dof}"),
+                "amplitude": 0,
+                "magnitude": Quantity(dof.value, LENGTH),
+                "dof": token,
+                "nodes": tuple(TagRef("node", node) for node in selected),
+            },
+            support.origin,
+        )
+
+
+def _existing_nodes(
+    model: ResolvedModel,
+    node_ids: tuple[str, ...],
+    origin: OriginRef,
+    bag: DiagnosticBag,
+) -> list[str]:
+    known = {node.key for node in model.snapshot.mesh.nodes}
+    existing: list[str] = []
+    seen: set[str] = set()
+    for node in node_ids:
+        if node not in known:
+            bag.error(
+                "lower.support.node",
+                f"condition references unknown node {node!r}",
+                origin,
+            )
+            continue
+        if node not in seen:
+            existing.append(node)
+            seen.add(node)
+    return existing
+
+
+# --------------------------------------------------------------------------------------------------
+# loads
+
+
+def _emit_load_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    forces: dict[tuple[str, int], float] = {}
+    for condition in model.snapshot.loads:
+        _accumulate_condition(model, catalog, condition, forces, bag)
+
+    definition = catalog.condition("nodal_force").command
+    node_lookup = {node.key: node for node in model.snapshot.mesh.nodes}
+    for node_key, dof in sorted(forces):
+        magnitude = forces[(node_key, dof)]
+        if magnitude == 0.0:
+            continue
+        node = node_lookup[node_key]
+        emit(
+            definition,
+            {
+                "tag": TagRef("load", f"{node_key}:{dof}"),
+                "amplitude": 0,
+                "magnitude": Quantity(magnitude, FORCE),
+                "dof": str(dof),
+                "nodes": (TagRef("node", node_key),),
+            },
+            node.origin,
+        )
+
+
+def _accumulate_condition(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    condition: LoadCondition,
+    forces: dict[tuple[str, int], float],
+    bag: DiagnosticBag,
+) -> None:
+    known = {node.key for node in model.snapshot.mesh.nodes}
+    for load in condition.loads:
+        if load.node_id not in known:
+            bag.error(
+                "lower.load.node",
+                f"nodal load references unknown node {load.node_id!r}",
+                load.origin or condition.origin,
+            )
+            continue
+        for dof, value in enumerate(load.force.components(), start=1):
+            forces[(load.node_id, dof)] = forces.get((load.node_id, dof), 0.0) + value
+
+    for surface in condition.surface_loads:
+        _accumulate_surface(model, catalog, surface, forces, bag)
+
+
+def _accumulate_surface(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    surface: SurfaceLoad,
+    forces: dict[tuple[str, int], float],
+    bag: DiagnosticBag,
+) -> None:
+    cell = next((item for item in model.cells if item.cell_id == surface.cell_id), None)
+    if cell is None:
+        bag.error(
+            "lower.surface.cell",
+            f"surface load references cell {surface.cell_id!r} without a resolved formulation",
+            surface.origin,
+        )
+        return
+    record = next((item for item in model.snapshot.mesh.cells if item.key == surface.cell_id), None)
+    if record is None:
+        bag.error(
+            "lower.surface.cell",
+            f"surface load references unknown cell {surface.cell_id!r}",
+            surface.origin,
+        )
+        return
+    topology = catalog.topology(cell.topology_key)
+    facet = _match_facet(topology, record.node_ids, surface.node_ids)
+    if facet is None:
+        bag.error(
+            "lower.surface.facet",
+            f"surface load on cell {surface.cell_id!r} does not match any declared facet",
+            surface.origin,
+        )
+        return
+    node_coordinates = {node.key: node.coordinates for node in model.snapshot.mesh.nodes}
+    facet_nodes = [record.node_ids[index] for index in facet.node_indices]
+    coordinates = [Vector3(*node_coordinates[key]) for key in facet_nodes]
+    formulation = catalog.formulation(cell.formulation_key)
+    reference = None
+    if formulation.traits.kinematic_family == "solid":
+        reference = _centroid([Vector3(*node_coordinates[key]) for key in record.node_ids])
+    loads = facet_nodal_forces(facet, coordinates, surface.pressure, reference)
+    for node_key, vector in zip(facet_nodes, loads, strict=True):
+        for dof, value in enumerate(vector.components(), start=1):
+            forces[(node_key, dof)] = forces.get((node_key, dof), 0.0) + value
+
+
+def _match_facet(
+    topology: TopologyDefinition,
+    cell_node_ids: tuple[str, ...],
+    facet_node_ids: tuple[str, ...],
+) -> FacetDefinition | None:
+    requested = set(facet_node_ids)
+    for facet in topology.facets:
+        candidate = {cell_node_ids[index] for index in facet.node_indices}
+        if candidate == requested:
+            return facet
+    return None
+
+
+def _centroid(points: list[Vector3]) -> Vector3:
+    total = Vector3.zero()
+    for point in points:
+        total = total + point
+    return total / len(points)
+
+
+def facet_nodal_forces(
+    facet: FacetDefinition,
+    coordinates: list[Vector3],
+    pressure: float,
+    outward_reference: Vector3 | None = None,
+) -> tuple[Vector3, ...]:
+    """Integrate uniform pressure over a facet and return consistent nodal forces.
+
+    The facet is triangulated. Each triangle uses one-point integration, which integrates a
+    constant traction exactly over a flat triangle. For a planar quad the two triangles share the
+    same normal, so the result is exact; for a warped quad it is a bounded approximation.
+    """
+    forces = [Vector3.zero() for _ in coordinates]
+    for triangle in facet.triangles():
+        p0, p1, p2 = (coordinates[index] for index in triangle)
+        cross = (p1 - p0).cross(p2 - p0)
+        doubled_area = cross.norm()
+        if doubled_area == 0.0:
+            continue
+        normal = cross / doubled_area
+        if outward_reference is not None:
+            centroid = (p0 + p1 + p2) / 3.0
+            if normal.dot(centroid - outward_reference) < 0.0:
+                normal = normal * -1.0
+        area = 0.5 * doubled_area
+        nodal = normal * (pressure * area / 3.0)
+        for index in triangle:
+            forces[index] = forces[index] + nodal
+    return tuple(forces)
+
+
+# --------------------------------------------------------------------------------------------------
+# analysis and outputs
+
+
+def _emit_analysis_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> Mapping[str, object]:
+    declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
+    if declaration is None:
+        bag.error(
+            "lower.analysis.unknown",
+            f"unknown analysis procedure {model.snapshot.analysis.procedure!r}",
+        )
+        return {}
+
+    emit(declaration.step_command, {"tag": TagRef("analysis", declaration.key)})
+    controls: dict[str, object] = {}
+    supplied = dict(model.snapshot.analysis.controls)
+    for control in declaration.controls:
+        values = dict(control.default)
+        values.update({key: supplied[key] for key in control.default if key in supplied})
+        values = _materialize_control(control, values)
+        for problem in _validate_control_values(control, values):
+            bag.error("lower.control.invalid", problem)
+        if "tag" in control.command.field_names:
+            values["tag"] = TagRef(control.command.tag_namespace or "control", control.key)
+        emit(control.command, values)
+        controls[control.key] = {
+            key: _plain(value) for key, value in values.items() if key != "tag"
+        }
+    emit(declaration.analyze_command, {})
+    return controls
+
+
+def _materialize_control(
+    control: ControlDefinition, values: dict[str, object]
+) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for declaration in control.command.fields:
+        if declaration.key == "tag":
+            continue
+        if declaration.key in values:
+            result[declaration.key] = values[declaration.key]
+        elif declaration.default is not None:
+            result[declaration.key] = declaration.default
+    return result
+
+
+def _validate_control_values(
+    control: ControlDefinition, values: Mapping[str, object]
+) -> tuple[str, ...]:
+    problems: list[str] = []
+    for declaration in control.command.fields:
+        if declaration.key not in values:
+            continue
+        problems.extend(declaration.validate(values[declaration.key]))
+    return tuple(problems)
+
+
+def _plain(value: object) -> object:
+    if isinstance(value, Quantity):
+        return value.value
+    return value
+
+
+def _emit_output_commands(
+    model: ResolvedModel, catalog: CapabilityCatalog, emit: Emit
+) -> tuple[CompiledOutput, ...]:
+    export_command = catalog.command("output.plot_save")
+    material_ids = {cell.material_id for cell in model.cells}
+    adaptive_grouping = "shared" if len(material_ids) <= 1 else "material"
+    outputs: list[CompiledOutput] = []
+    for request in model.outputs:
+        declaration = catalog.output(request.key)
+        grouping = adaptive_grouping if declaration.adaptive_grouping else declaration.grouping
+        relative_path = f"results/{declaration.solver_token}.vtm"
+        values: dict[str, object] = {
+            "path": relative_path,
+            "type": declaration.solver_token,
+            "scale": 0.0,
+        }
+        if grouping != "shared":
+            values["grouping"] = grouping
+        emit(export_command, values)
+        outputs.append(
+            CompiledOutput(
+                key=declaration.key,
+                solver_token=declaration.solver_token,
+                vtk_array_name=declaration.vtk_array_name,
+                association=declaration.association,
+                components=declaration.components,
+                relative_path=relative_path,
+                recovery=declaration.recovery,
+                grouping=grouping,
+            )
+        )
+    return tuple(outputs)

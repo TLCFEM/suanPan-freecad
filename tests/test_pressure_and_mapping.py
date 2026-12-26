@@ -1,0 +1,175 @@
+"""Load-integration conservation and VTK mapping tests."""
+
+from __future__ import annotations
+
+import pytest
+from suanpan_fem.catalog.registry import CATALOG
+from suanpan_fem.catalog.topology import QUAD4, TRIA3
+from suanpan_fem.framework.compiler import compile_snapshot, facet_nodal_forces
+from suanpan_fem.framework.results.mapping import map_datasets
+from suanpan_fem.framework.results.model import (
+    DatasetCell,
+    FieldArray,
+    NormalizedBlock,
+    NormalizedDataset,
+)
+from suanpan_fem.framework.units import Vector3
+
+from .factories import hexa8_snapshot
+
+
+def _resultant(forces: tuple[Vector3, ...]) -> Vector3:
+    total = Vector3.zero()
+    for force in forces:
+        total = total + force
+    return total
+
+
+def _moment(coordinates: list[Vector3], forces: tuple[Vector3, ...], about: Vector3) -> Vector3:
+    total = Vector3.zero()
+    for coordinate, force in zip(coordinates, forces, strict=True):
+        total = total + (coordinate - about).cross(force)
+    return total
+
+
+def test_quad_pressure_conserves_force_and_moment() -> None:
+    facet = QUAD4.facets[0]
+    coordinates = [
+        Vector3(0.0, 0.0, 0.0),
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(1.0, 1.0, 0.0),
+        Vector3(0.0, 1.0, 0.0),
+    ]
+    reference = Vector3(0.5, 0.5, -1.0)
+    forces = facet_nodal_forces(facet, coordinates, 10.0, reference)
+    total = _resultant(forces)
+    assert total.x == pytest.approx(0.0)
+    assert total.y == pytest.approx(0.0)
+    assert total.z == pytest.approx(10.0)
+    moment = _moment(coordinates, forces, Vector3.zero())
+    assert moment.x == pytest.approx(5.0)
+    assert moment.y == pytest.approx(-5.0)
+    assert moment.z == pytest.approx(0.0)
+
+
+def test_triangle_pressure_conserves_force() -> None:
+    facet = TRIA3.facets[0]
+    coordinates = [
+        Vector3(0.0, 0.0, 0.0),
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(0.0, 1.0, 0.0),
+    ]
+    forces = facet_nodal_forces(facet, coordinates, 10.0, Vector3(0.0, 0.0, -1.0))
+    total = _resultant(forces)
+    assert total.z == pytest.approx(5.0)
+    for force in forces:
+        assert force.z == pytest.approx(5.0 / 3.0)
+
+
+def test_pressure_direction_follows_outward_reference() -> None:
+    facet = QUAD4.facets[0]
+    coordinates = [
+        Vector3(0.0, 0.0, 0.0),
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(1.0, 1.0, 0.0),
+        Vector3(0.0, 1.0, 0.0),
+    ]
+    above = facet_nodal_forces(facet, coordinates, 10.0, Vector3(0.5, 0.5, 1.0))
+    assert _resultant(above).z == pytest.approx(-10.0)
+
+
+# --------------------------------------------------------------------------------------------------
+# mapping
+
+
+def _suanpan_style_block(
+    points: tuple[tuple[float, float, float], ...],
+    array_name: str,
+    values: tuple[tuple[float, ...], ...],
+    block_name: str = "Default",
+) -> NormalizedBlock:
+    return NormalizedBlock(
+        block_id="0",
+        block_name=block_name,
+        points=points,
+        cells=(DatasetCell(vtk_cell_type=12, point_indices=(7, 6, 5, 4, 3, 2, 1, 0)),),
+        point_fields={
+            array_name: FieldArray(
+                name=array_name,
+                association="PointData",
+                components=tuple(str(index) for index in range(6)),
+                values=values,
+            )
+        },
+    )
+
+
+def _compiled_hexa8(*outputs: str):
+    return compile_snapshot(hexa8_snapshot(outputs=outputs), CATALOG)
+
+
+def test_mapping_is_independent_of_point_order() -> None:
+    compiled = _compiled_hexa8("U")
+    manifest = compiled.manifest
+    coordinates = {node["framework_id"]: node["coordinates"] for node in manifest["nodes"]}
+    reversed_points = tuple(
+        tuple(coordinates[node][axis] for axis in range(3))
+        for node in sorted(coordinates, reverse=True)
+    )
+    u_values = tuple((10.0 * i, 20.0 * i, 30.0 * i, 0.0, 0.0, 0.0) for i in range(8))
+    dataset = NormalizedDataset(
+        path="results/U.vtm",
+        blocks=(_suanpan_style_block(reversed_points, "U", u_values),),
+    )
+    result, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    assert [item.render() for item in diagnostics] == []
+    displacement = result.fields["U"]
+    assert len(displacement.values) == 8
+    # Node "8" is the first VTK point.
+    assert displacement.values["8"].value == pytest.approx((0.0, 0.0, 0.0))
+    assert displacement.values["1"].value == pytest.approx((70.0, 140.0, 210.0))
+
+
+def test_stress_recovery_orders_components_like_freecad() -> None:
+    compiled = _compiled_hexa8("S")
+    manifest = compiled.manifest
+    coordinates = {node["framework_id"]: node["coordinates"] for node in manifest["nodes"]}
+    reversed_points = tuple(
+        tuple(coordinates[node][axis] for axis in range(3))
+        for node in sorted(coordinates, reverse=True)
+    )
+    s_values = tuple((float(i), i + 0.1, i + 0.2, i + 0.3, i + 0.4, i + 0.5) for i in range(8))
+    dataset = NormalizedDataset(
+        path="results/S.vtm",
+        blocks=(_suanpan_style_block(reversed_points, "S", s_values),),
+    )
+    result, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    assert [item.render() for item in diagnostics] == []
+    stress = result.fields["S"]
+    assert stress.values["8"].value == pytest.approx((0.0, 0.1, 0.2, 0.3, 0.5, 0.4))
+    assert stress.values["1"].value == pytest.approx((7.0, 7.1, 7.2, 7.3, 7.5, 7.4))
+
+
+def test_missing_output_array_is_reported() -> None:
+    compiled = _compiled_hexa8("U")
+    manifest = compiled.manifest
+    coordinates = {node["framework_id"]: node["coordinates"] for node in manifest["nodes"]}
+    reversed_points = tuple(
+        tuple(coordinates[node][axis] for axis in range(3))
+        for node in sorted(coordinates, reverse=True)
+    )
+    dataset = NormalizedDataset(
+        path="results/U.vtm",
+        blocks=(
+            NormalizedBlock(
+                block_id="0",
+                block_name="Default",
+                points=reversed_points,
+                cells=(DatasetCell(vtk_cell_type=12, point_indices=(7, 6, 5, 4, 3, 2, 1, 0)),),
+                point_fields={},
+            ),
+        ),
+    )
+    _result, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    codes = {diagnostic.code for diagnostic in diagnostics}
+    assert "map.output.missing" in codes

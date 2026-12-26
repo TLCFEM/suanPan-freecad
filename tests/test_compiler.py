@@ -1,0 +1,192 @@
+"""Compiler-stage tests for resolution, lowering, rendering, and manifests."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from suanpan_fem.catalog.registry import CATALOG
+from suanpan_fem.framework.compiler import compile_snapshot
+from suanpan_fem.framework.diagnostics import DiagnosticError
+from suanpan_fem.framework.model import (
+    AnalysisSettings,
+    CellRecord,
+    DocumentSnapshot,
+    MaterialAssignment,
+    MeshSnapshot,
+    NodeRecord,
+    OutputRequest,
+    SolverPreferences,
+)
+
+from .factories import ORIGIN, hexa8_snapshot, quad4_snapshot, ref
+
+
+def test_hexa8_compilation_is_deterministic() -> None:
+    first = compile_snapshot(hexa8_snapshot(), CATALOG)
+    second = compile_snapshot(hexa8_snapshot(), CATALOG)
+    assert first.deck == second.deck
+    assert first.fingerprint == second.fingerprint
+    assert first.manifest == second.manifest
+    assert not first.diagnostics
+
+
+def test_hexa8_deck_contract() -> None:
+    result = compile_snapshot(hexa8_snapshot(), CATALOG)
+    lines = result.deck.splitlines()
+    assert lines[0] == "node 1 0 0 0"
+    assert "material Elastic3D 1 210000000000 0.3" in lines
+    assert "element C3D8 1 1 2 3 4 5 6 7 8 1" in lines
+    assert "fix 1 E 1 4 5 8" in lines
+    assert "step static 1" in lines
+    assert "analyze" in lines
+    assert "plot save results/U.vtm type U scale 0" in lines
+    assert "plot save results/S.vtm type S scale 0" in lines
+    assert lines[-1] == "exit"
+
+
+def test_manifest_records_mapping_and_identity() -> None:
+    result = compile_snapshot(hexa8_snapshot(), CATALOG)
+    manifest = result.manifest
+    assert manifest["manifest_schema_version"] == 1
+    assert manifest["source_mesh"]["nodes"] == 8
+    assert manifest["source_mesh"]["cells"] == 1
+    assert manifest["source_mesh"]["fingerprint"] == result.fingerprint
+    assert [node["tag"] for node in manifest["nodes"]] == list(range(1, 9))
+    assert manifest["cells"][0]["connectivity"] == list(range(1, 9))
+    assert manifest["cells"][0]["formulation"] == "solid.c3d8"
+    assert manifest["artifacts"]["expected"] == ["results/U.vtm", "results/S.vtm"]
+    assert manifest["outputs"][1]["source_component_indices"] == [0, 1, 2, 3, 5, 4]
+    # The manifest must be JSON serializable and free of host objects.
+    assert json.loads(json.dumps(manifest)) == manifest
+
+
+def test_quad4_uses_default_section_and_emits_warning() -> None:
+    result = compile_snapshot(quad4_snapshot(outputs=("U",), with_section=False), CATALOG)
+    codes = {diagnostic.code for diagnostic in result.diagnostics}
+    assert "resolve.section.default" in codes
+    assert "element CP4 1 1 2 3 4 1 0.001" in result.deck.splitlines()
+    assert "material Elastic2D 1 210000000000 0.3 0 0" in result.deck.splitlines()
+
+
+def test_quad4_uses_explicit_section_thickness() -> None:
+    result = compile_snapshot(quad4_snapshot(outputs=("U",)), CATALOG)
+    assert "resolve.section.default" not in {item.code for item in result.diagnostics}
+    assert "element CP4 1 1 2 3 4 1 0.002" in result.deck.splitlines()
+
+
+def test_missing_material_is_an_error() -> None:
+    snapshot = hexa8_snapshot(material_cells=("missing",))
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    codes = {diagnostic.code for diagnostic in info.value.diagnostics}
+    assert "resolve.material.missing" in codes
+
+
+def test_unknown_output_is_an_error() -> None:
+    snapshot = hexa8_snapshot(outputs=("Q",))
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert any(diagnostic.code == "resolve.output.unknown" for diagnostic in info.value.diagnostics)
+
+
+def test_unsupported_output_for_formulation_is_an_error() -> None:
+    snapshot = quad4_snapshot(outputs=("E",))
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert any(
+        diagnostic.code == "resolve.output.unsupported" for diagnostic in info.value.diagnostics
+    )
+
+
+def test_prescribed_displacement_lowering() -> None:
+    from suanpan_fem.framework.model import DofValue, SupportCondition
+
+    snapshot = hexa8_snapshot()
+    prescribed = SupportCondition(
+        ref("support", "disp"),
+        "prescribed_displacement",
+        ("2",),
+        (DofValue("UZ", -0.001),),
+        ORIGIN,
+        ("UX", "UY", "UZ"),
+    )
+    snapshot = _replace_supports(snapshot, (prescribed, *snapshot.supports))
+    result = compile_snapshot(snapshot, CATALOG)
+    assert any(
+        line.startswith("displacement ") and " -0.001 3 2" in line
+        for line in result.deck.splitlines()
+    )
+
+
+def test_multiple_materials_switch_stress_grouping() -> None:
+    snapshot = _two_material_snapshot()
+    result = compile_snapshot(snapshot, CATALOG)
+    stress_lines = [line for line in result.deck.splitlines() if line.startswith("plot save")]
+    assert "plot save results/S.vtm type S scale 0 material" in stress_lines
+
+
+def _replace_supports(snapshot: DocumentSnapshot, supports: tuple[object, ...]) -> DocumentSnapshot:
+    return DocumentSnapshot(
+        snapshot.document,
+        snapshot.mesh,
+        snapshot.formulations,
+        snapshot.materials,
+        snapshot.sections,
+        supports,
+        snapshot.loads,
+        snapshot.analysis,
+        snapshot.solver,
+        snapshot.members,
+    )
+
+
+def _two_material_snapshot() -> DocumentSnapshot:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (1.0, 1.0, 0.0),
+        "4": (0.0, 1.0, 0.0),
+        "5": (0.0, 0.0, 1.0),
+        "6": (1.0, 0.0, 1.0),
+        "7": (1.0, 1.0, 1.0),
+        "8": (0.0, 1.0, 1.0),
+        "9": (2.0, 0.0, 0.0),
+        "10": (2.0, 1.0, 0.0),
+        "11": (2.0, 0.0, 1.0),
+        "12": (2.0, 1.0, 1.0),
+    }
+    nodes = tuple(
+        NodeRecord(ref("node", key), value, int(key), ORIGIN) for key, value in coordinates.items()
+    )
+    cells = (
+        CellRecord(ref("cell", "1"), "hexa8", 1, ("1", "2", "3", "4", "5", "6", "7", "8"), ORIGIN),
+        CellRecord(
+            ref("cell", "2"), "hexa8", 2, ("2", "9", "10", "3", "6", "11", "12", "7"), ORIGIN
+        ),
+    )
+    mesh = MeshSnapshot("mesh", 3, nodes, cells)
+    from suanpan_fem.framework.units import megapascal
+
+    materials = tuple(
+        MaterialAssignment(
+            ref("material", str(index)),
+            "linear_elastic",
+            {"young_modulus": megapascal.quantity(210_000.0), "poissons_ratio": 0.3},
+            (cell,),
+            ORIGIN,
+        )
+        for index, cell in enumerate(("1", "2"), start=1)
+    )
+    analysis = AnalysisSettings("linear_static", (OutputRequest("U"), OutputRequest("S")), 3)
+    return DocumentSnapshot(
+        hexa8_snapshot().document,
+        mesh,
+        (),
+        materials,
+        (),
+        (),
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+    )

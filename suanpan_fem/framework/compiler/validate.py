@@ -1,0 +1,105 @@
+"""Final validation of a resolved and lowered model."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from ..diagnostics import Diagnostic, DiagnosticBag
+from ..model import ResolvedModel
+
+__all__ = ["validate"]
+
+if TYPE_CHECKING:
+    from ...catalog.registry import CapabilityCatalog
+
+
+def validate(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+) -> tuple[Diagnostic, ...]:
+    """Validate structural completeness and internal consistency."""
+    bag = DiagnosticBag()
+    mesh_cells = {cell.key: cell for cell in model.snapshot.mesh.cells}
+    mesh_nodes = {node.key: node for node in model.snapshot.mesh.nodes}
+
+    if not mesh_cells:
+        bag.error("validate.mesh.empty", "the analysis mesh contains no cells")
+    if not mesh_nodes:
+        bag.error("validate.mesh.nodes", "the analysis mesh contains no nodes")
+
+    resolved_ids = {cell.cell_id for cell in model.cells}
+    for cell in mesh_cells.values():
+        if cell.key not in resolved_ids:
+            bag.error(
+                "validate.cell.unresolved",
+                f"mesh cell {cell.key!r} has no resolved formulation and material",
+                cell.origin,
+            )
+        if len(set(cell.node_ids)) != len(cell.node_ids):
+            bag.error(
+                "validate.cell.duplicate_nodes",
+                f"mesh cell {cell.key!r} contains duplicate nodes",
+                cell.origin,
+            )
+        for node_id in cell.node_ids:
+            if node_id not in mesh_nodes:
+                bag.error(
+                    "validate.cell.node",
+                    f"mesh cell {cell.key!r} references unknown node {node_id!r}",
+                    cell.origin,
+                )
+
+    materials = {material.id: material for material in model.materials}
+    sections = {section.id: section for section in model.sections}
+    for cell in model.cells:
+        formulation = catalog.formulation(cell.formulation_key)
+        if cell.material_id not in materials:
+            bag.error(
+                "validate.cell.material",
+                f"cell {cell.cell_id!r} references unknown material {cell.material_id!r}",
+            )
+        if formulation.traits.section_requirements and cell.section_id is None:
+            bag.error(
+                "validate.cell.section",
+                f"cell {cell.cell_id!r} requires a section but none is assigned",
+            )
+        if cell.section_id is not None and cell.section_id not in sections:
+            bag.error(
+                "validate.cell.section",
+                f"cell {cell.cell_id!r} references unknown section {cell.section_id!r}",
+            )
+        for requirement in formulation.traits.constitutive_requirements:
+            material = materials.get(cell.material_id)
+            if material is None:
+                continue
+            law = catalog.material(material.law_key)
+            if requirement not in law.supported_responses:
+                bag.error(
+                    "validate.material.response",
+                    f"material {material.id!r} does not provide required response "
+                    f"{requirement!r} for cell {cell.cell_id!r}",
+                )
+
+    if not model.outputs:
+        bag.warning(
+            "validate.outputs.empty",
+            "no result outputs were requested; the run will not produce a dataset",
+        )
+
+    seen_nodes: set[str] = set()
+    for node in model.snapshot.mesh.nodes:
+        if node.key in seen_nodes:
+            bag.error(
+                "validate.node.duplicate",
+                f"duplicate node identifier {node.key!r}",
+                node.origin,
+            )
+        seen_nodes.add(node.key)
+        if not all(value == value for value in node.coordinates):
+            bag.error(
+                "validate.node.coordinates",
+                f"node {node.key!r} has a non-finite coordinate",
+                node.origin,
+            )
+
+    return bag.items

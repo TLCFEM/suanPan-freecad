@@ -1,0 +1,178 @@
+"""Render compiled command entities into a canonical solver deck."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+
+from ..diagnostics import Diagnostic, DiagnosticBag
+from ..fields import (
+    REQUIRED,
+    CommandDefinition,
+    CommandEntity,
+    FieldDefinition,
+    TagRef,
+    ValueType,
+)
+from ..units import Quantity, format_number
+
+__all__ = ["render_deck"]
+
+TagLookup = Callable[[str, str], int]
+
+
+def render_deck(
+    commands: tuple[CommandEntity, ...],
+    definitions: Mapping[str, CommandDefinition],
+    tag_lookup: TagLookup,
+) -> tuple[str, tuple[Diagnostic, ...]]:
+    """Serialize *commands* to canonical, deterministic text."""
+    bag = DiagnosticBag()
+    lines: list[str] = []
+    for entity in commands:
+        definition = definitions.get(entity.definition_key)
+        if definition is None:
+            bag.error(
+                "render.command.unknown",
+                f"command {entity.definition_key!r} has no definition",
+                entity.origin,
+            )
+            continue
+        values = entity.as_mapping()
+        parts: list[str] = list(definition.tokens)
+        present_after = False
+        for declaration in reversed(definition.fields):
+            value = values.get(declaration.key, REQUIRED)
+            if _is_present(value):
+                present_after = True
+                continue
+            if not present_after:
+                continue
+            # A positional gap must be filled so later values keep their slots.
+            values[declaration.key] = _placeholder(declaration)
+
+        for declaration in definition.fields:
+            value = values.get(declaration.key, REQUIRED)
+            if not _is_present(value):
+                if declaration.required:
+                    bag.error(
+                        "render.field.required",
+                        f"command {definition.key!r} is missing field {declaration.key!r}",
+                        entity.origin,
+                    )
+                continue
+            rendered = _render_value(declaration, value, tag_lookup, bag, entity)
+            if rendered is None:
+                continue
+            if declaration.prefix and declaration.value_type is not ValueType.KEYWORD:
+                parts.append(declaration.prefix)
+            parts.append(rendered)
+        lines.append(" ".join(parts))
+
+    return "\n".join(lines) + ("\n" if lines else ""), bag.items
+
+
+def _is_present(value: object) -> bool:
+    return value is not REQUIRED and value is not None
+
+
+def _placeholder(declaration: FieldDefinition) -> object:
+    if declaration.value_type is ValueType.QUANTITY:
+        from ..units import DIMENSIONLESS
+
+        return Quantity(0.0, declaration.dimension or DIMENSIONLESS)
+    if declaration.value_type is ValueType.INTEGER:
+        return 0
+    if declaration.value_type is ValueType.REAL:
+        return 0.0
+    if declaration.value_type is ValueType.FLAG:
+        return False
+    if declaration.value_type in (ValueType.KEYWORD, ValueType.CHOICE, ValueType.TEXT):
+        return ""
+    if declaration.value_type in (
+        ValueType.NODE_SELECTION,
+        ValueType.CELL_SELECTION,
+        ValueType.LIST,
+    ):
+        return ()
+    return ""
+
+
+def _render_value(
+    declaration: FieldDefinition,
+    value: object,
+    tag_lookup: TagLookup,
+    bag: DiagnosticBag,
+    entity: CommandEntity,
+) -> str | None:
+    kind = declaration.value_type
+    if kind is ValueType.QUANTITY:
+        if isinstance(value, Quantity):
+            return format_number(value.value)
+        if isinstance(value, int | float):
+            return format_number(value)
+        bag.error(
+            "render.value.quantity",
+            f"field {declaration.key!r} is not a quantity",
+            entity.origin,
+        )
+        return None
+    if kind is ValueType.INTEGER:
+        if isinstance(value, TagRef):
+            return str(tag_lookup(value.namespace, value.key))
+        if isinstance(value, bool):
+            return "1" if value else "0"
+        if isinstance(value, int):
+            return str(value)
+        bag.error(
+            "render.value.integer",
+            f"field {declaration.key!r} is not an integer",
+            entity.origin,
+        )
+        return None
+    if kind is ValueType.REAL:
+        if isinstance(value, Quantity):
+            return format_number(value.value)
+        if isinstance(value, int | float):
+            return format_number(value)
+        bag.error(
+            "render.value.real",
+            f"field {declaration.key!r} is not a real number",
+            entity.origin,
+        )
+        return None
+    if kind is ValueType.FLAG:
+        return "true" if value else "false"
+    if kind in (ValueType.KEYWORD, ValueType.CHOICE, ValueType.TEXT):
+        return str(value)
+    if kind is ValueType.ENTITY_REF:
+        if isinstance(value, TagRef):
+            return str(tag_lookup(value.namespace, value.key))
+        return str(value)
+    if kind in (
+        ValueType.NODE_SELECTION,
+        ValueType.CELL_SELECTION,
+        ValueType.LIST,
+    ):
+        if not isinstance(value, tuple | list):
+            bag.error(
+                "render.value.selection",
+                f"field {declaration.key!r} is not an ordered selection",
+                entity.origin,
+            )
+            return None
+        rendered = [
+            str(tag_lookup(item.namespace, item.key)) if isinstance(item, TagRef) else str(item)
+            for item in value
+        ]
+        return " ".join(rendered)
+    if kind is ValueType.VECTOR:
+        components = value.components() if hasattr(value, "components") else value
+        return " ".join(format_number(item) for item in components)
+    if kind is ValueType.DOF_SELECTION:
+        return " ".join(str(item) for item in value)
+    bag.error(
+        "render.value.unsupported",
+        f"field {declaration.key!r} uses unsupported value type {kind.value!r}",
+        entity.origin,
+    )
+    return None

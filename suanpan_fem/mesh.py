@@ -16,9 +16,10 @@
 """Translate FreeCAD finite element meshes into suanPan element connectivity.
 
 FreeCAD stores solid element nodes in its own internal order.  suanPan uses the
-Abaqus order for ``C3D4``, ``C3D8`` and ``C3D20`` elements.  The conversion is
-therefore a fixed permutation of the node list returned by
-``FemMesh.getElementNodes``.  Keeping the permutations in one place makes it
+Abaqus order for ``C3D4``, ``C3D8`` and ``C3D20`` elements, and uses its
+``DKTS3`` three-node shell element for triangular face meshes.  The conversion
+is therefore a fixed permutation of the node list returned by
+``FemMesh.getElementNodes``.  Keeping the mappings in one place makes it
 straightforward to add further element types later.
 """
 
@@ -35,13 +36,20 @@ from .errors import UnsupportedElementError
 # by ``FemMesh.cpp`` (``elemOrderMap``) for the CalculiX ``C3D*`` elements.
 @dataclass(frozen=True)
 class ElementMapping:
-    """A supported bulk element type and its node ordering."""
+    """A supported element type, its node ordering and material family."""
 
     name: str
     node_count: int
     abaqus_to_freecad: tuple[int, ...]
     freecad_to_abaqus: tuple[int, ...]
     options: str = ""
+    material_type: str = "Elastic3D"
+
+    @property
+    def is_shell(self) -> bool:
+        """Whether this element represents a shell/face element."""
+
+        return self.material_type == "Elastic2D"
 
     def to_abaqus(self, freecad_nodes: list[int] | tuple[int, ...]) -> list[int]:
         """Return *freecad_nodes* in Abaqus/suanPan order."""
@@ -86,49 +94,99 @@ C3D20 = ElementMapping(
     options="false",
 )
 
-SUPPORTED_ELEMENTS: tuple[ElementMapping, ...] = (C3D4, C3D8, C3D20)
+DKTS3 = ElementMapping(
+    name="DKTS3",
+    node_count=3,
+    abaqus_to_freecad=(1, 2, 3),
+    freecad_to_abaqus=(1, 2, 3),
+    material_type="Elastic2D",
+)
+
+SUPPORTED_ELEMENTS: tuple[ElementMapping, ...] = (C3D4, C3D8, C3D20, DKTS3)
 
 _BY_NODE_COUNT = {mapping.node_count: mapping for mapping in SUPPORTED_ELEMENTS}
+_SOLID_BY_NODE_COUNT = {
+    mapping.node_count: mapping for mapping in SUPPORTED_ELEMENTS if not mapping.is_shell
+}
+_SHELL_BY_NODE_COUNT = {
+    mapping.node_count: mapping for mapping in SUPPORTED_ELEMENTS if mapping.is_shell
+}
 
 
-def mapping_for_node_count(node_count: int) -> ElementMapping:
-    """Return the supported mapping for a given element node count."""
+def mapping_for_node_count(node_count: int, *, shell: bool | None = None) -> ElementMapping:
+    """Return the supported mapping for a given element node count.
+
+    Pass ``shell=True`` for face elements and ``shell=False`` for volume
+    elements when the node count alone would be ambiguous.
+    """
+
+    if shell is None:
+        table = _BY_NODE_COUNT
+    elif shell:
+        table = _SHELL_BY_NODE_COUNT
+    else:
+        table = _SOLID_BY_NODE_COUNT
 
     try:
-        return _BY_NODE_COUNT[node_count]
+        return table[node_count]
     except KeyError as error:
+        kind = "Face" if shell else "Volume" if shell is False else None
+        subject = f"{kind} elements" if kind else "Elements"
         raise UnsupportedElementError(
-            f"Elements with {node_count} nodes are not supported by the suanPan backend"
+            f"{subject} with {node_count} nodes are not supported by the suanPan backend"
         ) from error
 
 
 @dataclass(frozen=True)
 class ElementRecord:
-    """A volume element ready to be written to the suanPan input deck."""
+    """A volume or face element ready to be written to the suanPan input deck."""
 
     tag: int
     mapping: ElementMapping
     nodes: tuple[int, ...]
 
+    @property
+    def is_shell(self) -> bool:
+        return self.mapping.is_shell
+
 
 class MeshConverter:
-    """Extract nodes and bulk elements from a ``Fem::FemMesh``."""
+    """Extract nodes and bulk or face elements from a ``Fem::FemMesh``."""
 
     def __init__(self, femmesh):
         self.femmesh = femmesh
+        # ``FemMesh.Volumes`` and ``FemMesh.Faces`` return fresh dictionaries on
+        # every access in FreeCAD.  Snapshot them once so large meshes are not
+        # copied repeatedly while converting elements.
+        self._volumes = femmesh.Volumes
+        self._faces = {} if self._volumes else femmesh.Faces
+
+    @property
+    def is_shell(self) -> bool:
+        """Return whether this mesh contains face elements rather than volumes."""
+
+        return not self._volumes and bool(self._faces)
 
     def nodes(self) -> dict[int, object]:
         """Return ``{node_tag: FreeCAD.Vector}`` in ascending node order."""
 
-        return {tag: self.femmesh.Nodes[tag] for tag in sorted(self.femmesh.Nodes)}
+        nodes = self.femmesh.Nodes
+        return {tag: nodes[tag] for tag in sorted(nodes)}
 
     def elements(self) -> list[ElementRecord]:
-        """Return all volume elements in suanPan ordering."""
+        """Return all volume or face elements in suanPan ordering."""
+
+        if self.is_shell or not self._volumes:
+            shell = bool(self._faces)
+            tags = sorted(self._faces)
+        else:
+            shell = False
+            tags = sorted(self._volumes)
 
         records: list[ElementRecord] = []
-        for tag in sorted(self.femmesh.Volumes):
+        for tag in tags:
             internal_nodes = list(self.femmesh.getElementNodes(tag))
-            mapping = mapping_for_node_count(len(internal_nodes))
+            mapping = mapping_for_node_count(len(internal_nodes), shell=shell)
             records.append(
                 ElementRecord(
                     tag=tag,
@@ -139,9 +197,11 @@ class MeshConverter:
         return records
 
     def element_count(self) -> int:
-        """Return the number of volume elements in the mesh."""
+        """Return the number of volume or face elements in the mesh."""
 
-        return len(self.femmesh.Volumes)
+        if self.is_shell:
+            return len(self._faces)
+        return len(self._volumes)
 
 
 def add_volume_in_abaqus_order(femmesh, abaqus_nodes, tag: int) -> None:
@@ -151,5 +211,12 @@ def add_volume_in_abaqus_order(femmesh, abaqus_nodes, tag: int) -> None:
     constructed programmatically instead of being generated by Gmsh.
     """
 
-    mapping = mapping_for_node_count(len(abaqus_nodes))
+    mapping = mapping_for_node_count(len(abaqus_nodes), shell=False)
     femmesh.addVolume(mapping.to_freecad(list(abaqus_nodes)), tag)
+
+
+def add_face_in_abaqus_order(femmesh, abaqus_nodes, tag: int) -> None:
+    """Add a triangular face element using suanPan node ordering."""
+
+    mapping = mapping_for_node_count(len(abaqus_nodes), shell=True)
+    femmesh.addFace(mapping.to_freecad(list(abaqus_nodes)), tag)

@@ -8,9 +8,8 @@ A FreeCAD FEM solver backend that writes suanPan input decks, runs the
 FreeCAD mechanical result object.
 
 The implementation is intentionally small and object-oriented.  It is a
-prototype that covers the minimum linear-elastic solid workflow needed to
-demonstrate the integration, while leaving clear extension points for more
-element, material and constraint types.
+prototype that covers linear-elastic solid and shell workflows, while leaving
+clear extension points for more element, material and constraint types.
 
 ## Features
 
@@ -23,14 +22,20 @@ element, material and constraint types.
   analysis time, live output, a **Cancel run** button and a status bar summary.
 - Bulk elements `C3D4`, `C3D8` and `C3D20` with the FreeCAD-to-Abaqus node
   ordering conversion required by suanPan.
-- Isotropic `Elastic3D` materials from `Fem::MaterialSolid` (`YoungsModulus`,
-  `PoissonRatio`, `Density`), including multiple materials per analysis.
-- Fixed constraints (`Fem::ConstraintFixed`), nodal forces
-  (`Fem::ConstraintForce`) and pressures (`Fem::ConstraintPressure`).
+- Triangular shell elements `DKTS3` for FreeCAD face meshes, using the
+  FreeCAD-to-suanPan node ordering for three-node shells.
+- Isotropic `Elastic3D` materials for solids and `Elastic2D` plane-stress
+  materials for shells from `Fem::MaterialSolid` (`YoungsModulus`,
+  `PoissonRatio`, `Density`), including multiple materials per analysis and
+  shell thickness from `Fem::ElementGeometry2D`.
+- Fixed constraints (`Fem::ConstraintFixed`), prescribed displacements
+  (`Fem::ConstraintDisplacement`), nodal forces (`Fem::ConstraintForce`) and
+  pressures (`Fem::ConstraintPressure`).
 - Static analysis with a single load step.
 - Result import from suanPan `Visualisation` recorders: nodal displacements,
-  stress tensor components, von Mises stress, principal stresses, maximum shear,
-  displacement magnitudes and result statistics.
+  stress tensor components (including four-component 2D shell stress output),
+  von Mises stress, principal stresses, maximum shear, displacement magnitudes
+  and result statistics.
 
 Pressure loads are converted to equivalent nodal forces.  This is exact for a
 flat face loaded uniformly and is a reasonable approximation for other faces.
@@ -119,6 +124,34 @@ freecadcmd examples/cantilever_c3d8.py --pass --model-only
 The 40-element C3D8 mesh gives a tip displacement of approximately `1.33 mm`
 (the Euler-Bernoulli beam solution is `1.90 mm`; the difference is the shear
 locking of fully integrated C3D8 elements on a coarse mesh).
+
+## Revolved shell example
+
+A second headless example reproduces suanPan's `Example/Misc/DKTS3` shell
+benchmark with CAD geometry rather than imported reference mesh data.  A planar
+profile sketch in the XY plane is revolved by 270 degrees around the negative Y
+axis to form the shell.  FreeCAD's Gmsh integration meshes the revolved faces,
+and the triangular faces are written as `DKTS3` elements with an `Elastic2D`
+plane-stress material (`E = 100000 MPa`, `nu = 0.2`), a shell thickness of
+`0.01 mm`, fixed profile edges at the 0 degree end and a prescribed
+`U3 = -5 mm` displacement on the outer cylinder edge at the 270 degree end:
+
+```bash
+freecadcmd examples/dkts3.py
+```
+
+The script builds the CAD model, writes the suanPan input deck, runs the
+analysis, imports the four-component 2D shell stresses and saves the computed
+document in the working directory.  The maximum displacement magnitude is
+approximately `7.4 mm` and the maximum von Mises stress is approximately
+`1.9e3 MPa`; the exact values depend on the Gmsh discretization, which differs
+from the reference suanPan mesh.  The CAD model without results is committed as
+[`examples/dkts3_uncomputed.FCStd`](examples/dkts3_uncomputed.FCStd) and can be
+regenerated with:
+
+```bash
+freecadcmd examples/dkts3.py --pass --model-only
+```
 
 ## Running the analysis in the FreeCAD GUI
 
@@ -230,9 +263,9 @@ result object.
 | `package.xml` | FreeCAD Addon Manager metadata. |
 | `Resources/icons/suanPan.svg` | Workbench icon. |
 | `suanpan_fem/binary.py` | Locate the `suanPan` executable. |
-| `suanpan_fem/mesh.py` | Element registry and FreeCAD/Abaqus node-order conversion. |
-| `suanpan_fem/materials.py` | Convert `Fem::MaterialSolid` into `Elastic3D` materials. |
-| `suanpan_fem/loads.py` | Convert fixed, force and pressure constraints into nodal data. |
+| `suanpan_fem/mesh.py` | Element registry, FreeCAD/Abaqus node-order conversion and face-mesh extraction. |
+| `suanpan_fem/materials.py` | Convert `Fem::MaterialSolid` into `Elastic3D`/`Elastic2D` materials and shell thicknesses. |
+| `suanpan_fem/loads.py` | Convert fixed, displacement, force and pressure constraints into nodal data. |
 | `suanpan_fem/writer.py` | Write the suanPan input deck. |
 | `suanpan_fem/constants.py` | Shared input/log names and recorder identifiers. |
 | `suanpan_fem/results.py` | Read VTK output and create FreeCAD result objects. |
@@ -242,7 +275,7 @@ result object.
 | `suanpan_fem/statusgui.py` | Dockable status panel and status bar integration. |
 | `suanpan_fem/solver.py` | Solver proxy, view proxy and factory. |
 | `suanpan_fem/gui.py` | Minimal workbench and commands. |
-| `examples/` | Runnable headless examples. |
+| `examples/` | Runnable headless examples and committed FreeCAD documents. |
 | `tests/` | Unit tests. |
 
 ## Development
@@ -258,8 +291,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## Extending the plugin
 
-- Add a new bulk element by adding an `ElementMapping` to `mesh.py` and listing
-  it in `SUPPORTED_ELEMENTS`.  suanPan element names are used directly.
+- Add a new bulk or shell element by adding an `ElementMapping` to `mesh.py`
+  and listing it in `SUPPORTED_ELEMENTS`.  suanPan element names are used
+  directly; shell mappings select `Elastic2D` materials and thickness output.
 - Add a new material by extending `materials.py` and the writer.
 - Add a new constraint or load by extending `loads.py`; the writer already
   accepts a generic `LoadCase`.
@@ -269,9 +303,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 ## Limitations
 
 - Only static analyses are supported.
-- No beam, shell, plane or axisymmetric elements.
-- No nonlinear materials, contact, ties, rigid bodies, prescribed
-  displacements, temperatures or body loads.
+- No beam, plane or axisymmetric elements.  Shells are supported only as
+  triangular `DKTS3` face meshes with `Elastic2D` plane-stress materials, and
+  mixed solid/shell meshes are not supported.
+- No nonlinear materials, contact, ties, rigid bodies, temperatures or body
+  loads.
 - Pressure is converted to equivalent nodal forces rather than written as a
   suanPan surface load.
 - `C3D10` is not supported because suanPan does not provide that element.

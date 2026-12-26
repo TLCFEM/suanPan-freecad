@@ -52,6 +52,7 @@ class InputWriter:
         lines.extend(self._materials())
         lines.extend(self._elements())
         lines.extend(self._fixed_constraints())
+        lines.extend(self._displacement_constraints())
         lines.extend(self._nodal_loads())
         lines.extend(self._recorders())
         lines.extend(self._step())
@@ -81,8 +82,9 @@ class InputWriter:
         lines: list[str] = []
         for material in self.materials.materials:
             lines.append(
-                f"material Elastic3D {material.tag} {material.youngs_modulus:.17g} "
-                f"{material.poisson_ratio:.17g} {material.density:.17g}"
+                f"material {material.material_type} {material.tag} "
+                f"{material.youngs_modulus:.17g} {material.poisson_ratio:.17g} "
+                f"{material.density:.17g}"
             )
         lines.append("")
         return lines
@@ -92,9 +94,13 @@ class InputWriter:
         for element in self.mesh.elements():
             material = self.materials.material_for_element(element.tag)
             nodes = " ".join(str(tag) for tag in element.nodes)
+            thickness = ""
+            if element.is_shell:
+                thickness = f" {self.materials.thickness_for_element(element.tag):.17g}"
             options = f" {element.mapping.options}" if element.mapping.options else ""
             lines.append(
-                f"element {element.mapping.name} {element.tag} {nodes} {material.tag}{options}"
+                f"element {element.mapping.name} {element.tag} {nodes} "
+                f"{material.tag}{thickness}{options}"
             )
         lines.append("")
         return lines
@@ -103,7 +109,18 @@ class InputWriter:
         if not self.load_case.fixed_nodes:
             return []
         nodes = " ".join(str(tag) for tag in self.load_case.fixed_nodes)
+        if self.mesh.is_shell:
+            return [f"fix2 1 E {nodes}", ""]
         return [f"fix 1 P {nodes}", ""]
+
+    def _displacement_constraints(self) -> list[str]:
+        lines: list[str] = []
+        for index, prescribed in enumerate(self.load_case.prescribed_displacements, start=1):
+            nodes = " ".join(str(tag) for tag in prescribed.nodes)
+            lines.append(f"displacement {index} 0 {prescribed.value:.17g} {prescribed.dof} {nodes}")
+        if lines:
+            lines.append("")
+        return lines
 
     def _nodal_loads(self) -> list[str]:
         lines: list[str] = []

@@ -5,12 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-26
 
 ### Added
 
+- CAD-based revolved-shell example reproducing suanPan's
+  `Example/Misc/DKTS3` benchmark: a planar profile sketch is revolved 270
+  degrees around the negative Y axis, meshed into triangular faces and written
+  as `DKTS3` shell elements.  The uncomputed model is committed as
+  `examples/dkts3_uncomputed.FCStd`.
+- Triangular `DKTS3` face element support for FreeCAD face-only Gmsh meshes.
+- `Elastic2D` plane-stress materials and `Fem::ElementGeometry2D` shell
+  thickness support, including shell thickness output on `DKTS3` elements.
+- `Fem::ConstraintDisplacement` support, written as suanPan `displacement`
+  commands, and `fix2 1 E` fixed constraints for shell analyses.
+- Result import support for four-component `(XX, YY, ZZ, XY)` plane-stress
+  output from `Elastic2D` materials.
 - Unit tests for ignored cancellation after completion, cancellation while
   idle, and exponent notation in reported analysis times.
+- Pure-Python tests for `DKTS3` mappings, face-only mesh extraction, shell
+  materials and thicknesses, prescribed displacement commands and 2D stress
+  component conversion.
 
 ### Fixed
 
@@ -19,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The **Open log** button updates after a cancelled run writes `suanpan.log`.
 - Missing stress visualisation records are treated like zero stress output: the
   result object falls back to displacements with a warning instead of failing.
+- Solid meshes with boundary faces ignore those faces when volume elements are
+  present, while face-only meshes select `DKTS3` shell elements.
 - `suanpan.log` is written without terminal colour escapes and with normalised
   line endings, and the status stream decodes split UTF-8 output correctly.
 - Cancelling a completed or idle status no longer overwrites its state, and
@@ -38,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   unassigned or reference-less constraints are rejected explicitly.
 - Result import warns when mesh nodes have no matching result point and uses a
   single coordinate matcher for both displacement and stress records.
+- Mesh and material collectors handle face-based shell meshes, and `FemMesh`
+  element maps are snapshotted once to avoid repeated copying on large meshes.
 
 ## [0.2.0] - 2026-12-26
 

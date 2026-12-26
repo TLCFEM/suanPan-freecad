@@ -33,16 +33,36 @@ def _scalar(value) -> float:
     return float(value)
 
 
+def _quantity_in(value, unit: str) -> float:
+    """Return a FreeCAD property value converted to *unit*."""
+
+    if hasattr(value, "getValueAs"):
+        return float(value.getValueAs(unit).Value)
+    if isinstance(value, str):
+        return float(FreeCAD.Units.Quantity(value).getValueAs(unit).Value)
+    return float(value)
+
+
+@dataclass(frozen=True)
+class PrescribedDisplacement:
+    """A displacement component prescribed on a node set."""
+
+    nodes: tuple[int, ...]
+    dof: int
+    value: float
+
+
 @dataclass(frozen=True)
 class LoadCase:
     """Boundary conditions of a static analysis."""
 
     fixed_nodes: tuple[int, ...]
     nodal_loads: tuple[tuple[int, int, float], ...]
+    prescribed_displacements: tuple[PrescribedDisplacement, ...] = ()
 
     @property
     def has_loads(self) -> bool:
-        return bool(self.nodal_loads)
+        return bool(self.nodal_loads or self.prescribed_displacements)
 
 
 class LoadCollector:
@@ -62,12 +82,14 @@ class LoadCollector:
             )
         loads = self._collect_forces()
         self._add_pressure_loads(loads)
+        prescribed = self._collect_displacements()
 
         return LoadCase(
             fixed_nodes=tuple(sorted(fixed_nodes)),
             nodal_loads=tuple(
                 (node, dof, value) for (node, dof), value in sorted(loads.items()) if value != 0.0
             ),
+            prescribed_displacements=prescribed,
         )
 
     def _collect_fixed_nodes(self) -> set[int]:
@@ -75,6 +97,36 @@ class LoadCollector:
         for entry in self.member.cons_fixed:
             nodes.update(int(tag) for tag in entry.get("Nodes", ()))
         return nodes
+
+    def _collect_displacements(self) -> tuple[PrescribedDisplacement, ...]:
+        prescribed: list[PrescribedDisplacement] = []
+        components = (
+            ("xFree", "xDisplacement", 1, "mm"),
+            ("yFree", "yDisplacement", 2, "mm"),
+            ("zFree", "zDisplacement", 3, "mm"),
+            ("rotxFree", "xRotation", 4, "rad"),
+            ("rotyFree", "yRotation", 5, "rad"),
+            ("rotzFree", "zRotation", 6, "rad"),
+        )
+
+        for entry in getattr(self.member, "cons_displacement", ()):
+            constraint = entry["Object"]
+            if not getattr(constraint, "References", ()):
+                raise InputError(
+                    f"Displacement constraint {constraint.Label} does not reference any geometry"
+                )
+            nodes = tuple(sorted(int(tag) for tag in entry.get("Nodes", ())))
+            if not nodes:
+                raise InputError(
+                    f"Displacement constraint {constraint.Label} has no mesh nodes to constrain"
+                )
+            for free_property, value_property, dof, unit in components:
+                if getattr(constraint, free_property, True):
+                    continue
+                value = _quantity_in(getattr(constraint, value_property), unit)
+                prescribed.append(PrescribedDisplacement(nodes=nodes, dof=dof, value=value))
+
+        return tuple(prescribed)
 
     def _collect_forces(self) -> dict[tuple[int, int], float]:
         loads: dict[tuple[int, int], float] = {}

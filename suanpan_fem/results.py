@@ -130,6 +130,24 @@ def read_vtk_data(path: Path) -> VtkData:
     return VtkData(points=point_array, arrays=result)
 
 
+def _stress_components(stress: np.ndarray, path: Path) -> np.ndarray:
+    """Return six Voigt components from 3D or 2D shell stress output.
+
+    suanPan's ``Elastic2D`` material records plane-stress output as
+    ``(XX, YY, ZZ, XY)`` while 3D materials record all six Voigt components
+    ``(XX, YY, ZZ, XY, YZ, XZ)``.  Both are returned in the six-component
+    layout used by FreeCAD result objects.
+    """
+
+    if stress.shape[1] >= 6:
+        return stress[:, :6]
+    if stress.shape[1] >= 4:
+        stress6 = np.zeros((len(stress), 6), dtype=float)
+        stress6[:, :4] = stress[:, :4]
+        return stress6
+    raise ResultError(f"The suanPan stress array in {path.name} has fewer than four components")
+
+
 class _CoordinateMatcher:
     """Match VTK points to FreeCAD nodes without external dependencies."""
 
@@ -233,11 +251,10 @@ class ResultImporter:
             raise ResultError("The suanPan displacement array has fewer than three components")
 
         femmesh = self.mesh_object.FemMesh
-        node_ids = sorted(femmesh.Nodes)
+        nodes = femmesh.Nodes
+        node_ids = sorted(nodes)
         node_coordinates = {
-            node_id: np.asarray(
-                [femmesh.Nodes[node_id].x, femmesh.Nodes[node_id].y, femmesh.Nodes[node_id].z]
-            )
+            node_id: np.asarray([nodes[node_id].x, nodes[node_id].y, nodes[node_id].z])
             for node_id in node_ids
         }
 
@@ -256,16 +273,15 @@ class ResultImporter:
         else:
             stress_data = read_vtk_data(stress_file)
             stress = self._require_array(stress_data, STRESS_VARIABLE, stress_file)
-            if stress.shape[1] < 6:
-                raise ResultError("The suanPan stress array has fewer than six components")
-            stress_available = bool(np.any(np.abs(stress) > 0.0))
+            stress6 = _stress_components(stress, stress_file)
+            stress_available = bool(np.any(np.abs(stress6) > 0.0))
             if not stress_available and np.any(np.abs(displacement[:, :3]) > 0.0):
                 FreeCAD.Console.PrintWarning(
                     "FEM suanPan: the active element types do not provide stress "
                     "output; the result object will contain displacements only.\n"
                 )
             else:
-                stress_by_node = _map_arrays(stress_data.points, matcher, stress[:, :6], node_ids)
+                stress_by_node = _map_arrays(stress_data.points, matcher, stress6, node_ids)
 
         return self._build_result_object(node_ids, displacement_by_node, stress_by_node)
 

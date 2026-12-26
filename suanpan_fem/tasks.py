@@ -42,6 +42,7 @@ _SUPPORTED_CONSTRAINTS = (
     "Fem::ConstraintFixed",
     "Fem::ConstraintForce",
     "Fem::ConstraintPressure",
+    "Fem::ConstraintDisplacement",
 )
 
 
@@ -72,18 +73,26 @@ def validate(analysis, solver) -> list[str]:
 
     errors: list[str] = []
     mesh_object, message = mesh_to_solve(analysis)
+    converter = None
     if mesh_object is None:
         errors.append(message)
     else:
         try:
-            elements = MeshConverter(mesh_object.FemMesh).elements()
+            converter = MeshConverter(mesh_object.FemMesh)
+            elements = converter.elements()
         except PluginError as error:
             errors.append(str(error))
         except Exception as error:  # malformed or unavailable mesh data
             errors.append(f"Could not read the mesh: {error}")
         else:
             if not elements:
-                errors.append("The mesh contains no volume elements.")
+                errors.append("The mesh contains no volume or face elements.")
+            elif converter.is_shell and not membertools.get_several_member(
+                analysis, "Fem::ElementGeometry2D"
+            ):
+                errors.append(
+                    "Shell analyses require a Fem::ElementGeometry2D shell thickness object."
+                )
 
     if not membertools.get_several_member(analysis, "App::MaterialObjectPython"):
         errors.append("Missing a material object. At least one material is required.")
@@ -97,7 +106,7 @@ def validate(analysis, solver) -> list[str]:
         ):
             errors.append(
                 f"Constraint {obj.Label} is not supported by the suanPan solver. "
-                "Supported constraints are fixed, force and pressure."
+                "Supported constraints are fixed, displacement, force and pressure."
             )
 
     binaries = BinaryLocator(solver)
@@ -129,7 +138,10 @@ def prepare_input(analysis, solver, directory) -> Path:
 
     converter = MeshConverter(mesh_object.FemMesh)
     elements = converter.elements()
-    materials = MaterialCollector(member, mesh_getter, [item.tag for item in elements]).collect()
+    material_type = "Elastic2D" if converter.is_shell else "Elastic3D"
+    materials = MaterialCollector(
+        member, mesh_getter, [item.tag for item in elements], material_type
+    ).collect()
     load_case = LoadCollector(member, mesh_getter).collect()
 
     directory.mkdir(parents=True, exist_ok=True)

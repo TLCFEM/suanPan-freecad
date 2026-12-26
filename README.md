@@ -17,6 +17,10 @@ element, material and constraint types.
 - Solver object `Fem::Solver_suanPan`, created through the FreeCAD FEM solver
   framework and executed with `QProcess` so the GUI stays responsive while
   suanPan runs.
+- Live backend status reporting: a GUI-independent status model and a dockable
+  **suanPan Status** panel with the executable/version/VTK capabilities,
+  current state, working directory, input deck, command, PID, elapsed time,
+  analysis time, live output, a **Cancel run** button and a status bar summary.
 - Bulk elements `C3D4`, `C3D8` and `C3D20` with the FreeCAD-to-Abaqus node
   ordering conversion required by suanPan.
 - Isotropic `Elastic3D` materials from `Fem::MaterialSolid` (`YoungsModulus`,
@@ -147,6 +151,16 @@ workbench, select `Solver_suanPan` and click **Run suanPan**.  This command
 activates the parent analysis automatically and does not require a separate
 double-click.
 
+When a run starts, the **suanPan Status** panel opens automatically on the right
+side of the main window.  It shows the configured executable, version and VTK
+support, the solver object, working directory, input deck, command and PID,
+the elapsed and current analysis time, the last output line and the captured
+`suanPan` log.  The **Cancel run** button stops the active suanPan process
+(imported results are discarded), and **Open log** opens the `suanpan.log` file
+from the working directory.  The panel can be shown or hidden with the
+**suanPan status** toolbar button in the **suanPan** workbench.  Run progress
+is also reported in the FreeCAD status bar.
+
 The result import needs a suanPan build with VTK visualisation support.  If the
 solver reports that no results were written, check that the selected binary is
 VTK-enabled and rerun the analysis.
@@ -170,6 +184,27 @@ runner.run_solver(solver_object, working_dir="/tmp/suanpan-run")
 (headless `freecadcmd` sessions) and returns immediately in the GUI, where the
 results are imported from the process `finished` signal.  Calling
 `femsolver.run.run_fem_solver` also works once the plugin has been loaded.
+
+The run status is available without a GUI through `suanpan_fem.status`:
+
+```python
+from suanpan_fem import runner, status
+
+print(status.describe_backend(solver_object))
+runner.run_solver(solver_object, working_dir="/tmp/suanpan-run")
+
+run_status = status.current() or status.for_solver(solver_object)
+print(run_status.describe())
+print(run_status.state, run_status.elapsed, run_status.analysis_time)
+print(run_status.output)
+```
+
+`BackendStatus` exposes the lifecycle state, backend details, command, PID,
+exit code, output, error and timing fields, and notifies observers registered
+with `status.subscribe(callback)`.  In the GUI, `runner.cancel_solver(solver)`
+stops a running analysis and `runner.is_running(solver)` reports whether one is
+active.  Headless callers can use `run_solver(..., blocking=True)` if they need
+the synchronous behaviour explicitly.
 
 The result importer creates a `Fem::FemResultObjectPython` and a
 `Fem::MeshResult` object, fills the standard displacement and stress
@@ -199,9 +234,12 @@ result object.
 | `suanpan_fem/materials.py` | Convert `Fem::MaterialSolid` into `Elastic3D` materials. |
 | `suanpan_fem/loads.py` | Convert fixed, force and pressure constraints into nodal data. |
 | `suanpan_fem/writer.py` | Write the suanPan input deck. |
+| `suanpan_fem/constants.py` | Shared input/log names and recorder identifiers. |
 | `suanpan_fem/results.py` | Read VTK output and create FreeCAD result objects. |
 | `suanpan_fem/tasks.py` | Validate the analysis, write the input deck and import results. |
 | `suanpan_fem/runner.py` | Execute suanPan with `QProcess` without blocking the GUI. |
+| `suanpan_fem/status.py` | GUI-independent backend status model, probing and output parsing. |
+| `suanpan_fem/statusgui.py` | Dockable status panel and status bar integration. |
 | `suanpan_fem/solver.py` | Solver proxy, view proxy and factory. |
 | `suanpan_fem/gui.py` | Minimal workbench and commands. |
 | `examples/` | Runnable headless examples. |

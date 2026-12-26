@@ -49,7 +49,7 @@ _PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 if str(_PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_ROOT))
 
-from suanpan_fem import runner, solver  # noqa: E402
+from suanpan_fem import runner, solver, status  # noqa: E402
 from suanpan_fem.mesh import add_volume_in_abaqus_order  # noqa: E402
 
 LENGTH = 100.0
@@ -184,8 +184,12 @@ def main(arguments: list[str] | None = None) -> int:
     print(f"Working directory: {working_directory}")
     print(f"Solver object: {solver_object.Name}")
     print(f"Analysis: {analysis.Name}")
+    print(status.describe_backend(solver_object))
 
     runner.run_solver(solver_object, working_dir=str(working_directory))
+
+    run_status = status.current() or status.for_solver(solver_object)
+    print(run_status.describe())
 
     results = [obj for obj in document.Objects if obj.isDerivedFrom("Fem::FemResultObject")]
     if not results:

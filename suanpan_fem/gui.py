@@ -148,6 +148,25 @@ class RunSolverCommand:
         runner.run_solver(solver_object)
 
 
+class ShowStatusCommand:
+    """Show or hide the suanPan backend status panel."""
+
+    def GetResources(self):
+        return {
+            "MenuText": "suanPan status",
+            "ToolTip": "Show the suanPan backend status and run log",
+            "Pixmap": ICON,
+        }
+
+    def IsActive(self):
+        return FreeCAD.GuiUp
+
+    def Activated(self):
+        from . import statusgui
+
+        statusgui.show_status_panel(toggle=True)
+
+
 class suanPanWorkbench(FreeCADGui.Workbench):
     """Minimal workbench exposing the suanPan commands."""
 
@@ -156,8 +175,8 @@ class suanPanWorkbench(FreeCADGui.Workbench):
     Icon = ICON
 
     def Initialize(self):
-        self.appendToolbar("suanPan", ["suanPan_CreateSolver", "suanPan_Run"])
-        self.appendMenu("suanPan", ["suanPan_CreateSolver", "suanPan_Run"])
+        self.appendToolbar("suanPan", ["suanPan_CreateSolver", "suanPan_Run", "suanPan_Status"])
+        self.appendMenu("suanPan", ["suanPan_CreateSolver", "suanPan_Run", "suanPan_Status"])
 
     def Activated(self):
         pass
@@ -172,5 +191,9 @@ class suanPanWorkbench(FreeCADGui.Workbench):
 def register():
     FreeCADGui.addCommand("suanPan_CreateSolver", CreateSolverCommand())
     FreeCADGui.addCommand("suanPan_Run", RunSolverCommand())
+    FreeCADGui.addCommand("suanPan_Status", ShowStatusCommand())
     FreeCADGui.addWorkbench(suanPanWorkbench())
     FreeCADGui.Selection.addObserver(_SELECTION_OBSERVER)
+    from . import statusgui
+
+    statusgui.register()

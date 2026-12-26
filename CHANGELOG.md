@@ -5,6 +5,73 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Unit tests for ignored cancellation after completion, cancellation while
+  idle, and exponent notation in reported analysis times.
+
+### Fixed
+
+- The **suanPan Status** output view now uses a fixed-width (monospace) font so
+  solver progress and log columns stay aligned.
+- The **Open log** button updates after a cancelled run writes `suanpan.log`.
+- Missing stress visualisation records are treated like zero stress output: the
+  result object falls back to displacements with a warning instead of failing.
+- `suanpan.log` is written without terminal colour escapes and with normalised
+  line endings, and the status stream decodes split UTF-8 output correctly.
+- Cancelling a completed or idle status no longer overwrites its state, and
+  process output and busy state are handled correctly when multiple runs are
+  active or a run is cancelled.
+
+### Changed
+
+- Shared input-log and recorder identifiers live in `suanpan_fem/constants.py`
+  instead of being duplicated across modules.
+- Backend diagnostics distinguish a missing executable from a configured path
+  that is missing, a directory, or not executable, and validation reports that
+  detail.  The status panel shows unknown VTK support when no backend is found.
+- Validation errors are reported before an unavailable backend aborts the run,
+  so all model/configuration problems are shown together.
+- Missing or invalid optional material density is reported as a warning, and
+  unassigned or reference-less constraints are rejected explicitly.
+- Result import warns when mesh nodes have no matching result point and uses a
+  single coordinate matcher for both displacement and stress records.
+
+## [0.2.0] - 2026-12-26
+
+### Added
+
+- GUI-independent backend status model in `suanpan_fem/status.py`.  It probes
+  the configured executable for its version and VTK support, parses progress
+  output (including the current analysis time), and tracks each solver's
+  preparing, running, completed, failed and cancelled states, elapsed time and
+  captured log.
+- Dockable **suanPan Status** panel in `suanpan_fem/statusgui.py` with live
+  output, backend information, working directory, command, PID, analysis
+  time, message, last output and **Cancel run** / **Open log** buttons.  It
+  opens automatically when a run starts and can be toggled from the suanPan
+  workbench with the new **suanPan status** command.
+- `suanPan` status messages in the FreeCAD status bar for running, completed,
+  failed and cancelled analyses.
+- `runner.is_running()` and `runner.cancel_solver()` helpers, and a
+  `status.describe_backend()` / `BackendStatus.describe()` API used by the
+  headless example.
+- Unit tests for the status model, including cancellation and observer
+  notifications.
+
+### Changed
+
+- `SuanPanRunner` now publishes lifecycle changes, command details, process
+  output and errors to the status model, and supports cancelling the active
+  process.
+- Probing the suanPan version on Windows no longer flashes a console window.
+- suanPan is launched with `-nu` (no update check) so every run no longer waits
+  for suanPan's online update check before solving.
+- `examples/cantilever_c3d8.py` prints the detected backend and the final
+  run status.
+
 ## [0.1.2] - 2026-12-25
 
 ### Fixed

@@ -50,13 +50,23 @@ class BinaryLocator:
 
     def __init__(self, solver=None):
         self.solver = solver
+        self.last_problem = ""
 
     def find(self) -> Path | None:
         """Return the first executable that exists, otherwise ``None``."""
 
-        for candidate in self._candidates():
+        self.last_problem = ""
+        for source, candidate in self._candidate_entries():
             if self._is_executable(candidate):
                 return Path(candidate).expanduser().resolve()
+            if source is not None and not self.last_problem:
+                path = Path(candidate).expanduser()
+                if not path.exists():
+                    self.last_problem = f"{source} points to a missing path: {path}"
+                elif path.is_dir():
+                    self.last_problem = f"{source} points to a directory: {path}"
+                elif not os.access(path, os.X_OK):
+                    self.last_problem = f"{source} points to a file that is not executable: {path}"
         return None
 
     def describe(self) -> str:
@@ -64,30 +74,36 @@ class BinaryLocator:
 
         binary = self.find()
         if binary is None:
+            if self.last_problem:
+                return f"suanPan executable was not found ({self.last_problem})"
             return "suanPan executable was not found"
         return f"suanPan executable: {binary}"
 
     def _candidates(self):
+        for _source, candidate in self._candidate_entries():
+            yield candidate
+
+    def _candidate_entries(self):
         environment = os.environ.get("SUANPAN_BINARY", "").strip()
         if environment:
-            yield environment
+            yield "SUANPAN_BINARY", environment
 
         if self.solver is not None and hasattr(self.solver, "BinaryPath"):
             configured = str(self.solver.BinaryPath).strip()
             if configured:
-                yield configured
+                yield "BinaryPath", configured
 
         try:
             preference = FreeCAD.ParamGet(PREFERENCE_PATH).GetString(PREFERENCE_BINARY_PATH, "")
         except Exception:
             preference = ""
         if preference.strip():
-            yield preference.strip()
+            yield "the suanPan BinaryPath preference", preference.strip()
 
         for name in BINARY_NAMES:
             found = shutil.which(name)
             if found:
-                yield found
+                yield None, found
 
         # ``binary.py`` lives in ``<plugin>/suanpan_fem``.  Check the plugin
         # directory, its parent and a sibling ``suanPan`` checkout.  This covers
@@ -104,7 +120,7 @@ class BinaryLocator:
                     "build/dist/bin/suanPan",
                     "build/bin/suanPan",
                 ):
-                    yield str(directory / relative)
+                    yield None, str(directory / relative)
 
     @staticmethod
     def _is_executable(candidate: str) -> bool:

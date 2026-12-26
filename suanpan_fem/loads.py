@@ -81,6 +81,10 @@ class LoadCollector:
 
         for entry in self.member.cons_force:
             constraint = entry["Object"]
+            if not getattr(constraint, "References", ()):
+                raise InputError(
+                    f"Force constraint {constraint.Label} does not reference any geometry"
+                )
             direction = FreeCAD.Vector(constraint.DirectionVector)
             if direction.Length <= 0.0:
                 raise InputError(f"Force constraint {constraint.Label} has a zero direction vector")
@@ -89,7 +93,10 @@ class LoadCollector:
             # ``Reversed`` is already folded into ``DirectionVector`` by
             # FreeCAD when a direction edge is used, so it must not be applied
             # a second time here.
-            for _label, table in entry.get("NodeLoadTable", ()):
+            load_table = tuple(entry.get("NodeLoadTable", ()))
+            if not load_table:
+                raise InputError(f"Force constraint {constraint.Label} has no mesh nodes to load")
+            for _label, table in load_table:
                 for node, magnitude in table.items():
                     # FreeCAD already distributes the total force over the
                     # referenced nodes.  The table value is the per-node force
@@ -106,6 +113,10 @@ class LoadCollector:
     def _add_pressure_loads(self, loads: dict[tuple[int, int], float]) -> None:
         for entry in self.member.cons_pressure:
             constraint = entry["Object"]
+            if not getattr(constraint, "References", ()):
+                raise InputError(
+                    f"Pressure constraint {constraint.Label} does not reference any face"
+                )
             magnitude = constraint.Pressure.getValueAs("MPa").Value
             if magnitude == 0.0:
                 continue

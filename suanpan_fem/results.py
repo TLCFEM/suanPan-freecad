@@ -26,6 +26,12 @@ import numpy as np
 import ObjectsFem
 from femresult import resulttools
 
+from .constants import (
+    DISPLACEMENT_VARIABLE,
+    RECORDER_TAG_DISPLACEMENT,
+    RECORDER_TAG_STRESS,
+    STRESS_VARIABLE,
+)
 from .errors import ResultError
 
 _RESULT_PATTERN = re.compile(r"^R(?P<tag>\d+)-(?P<variable>[A-Za-z0-9]+)-(?P<counter>\d+)\.vtm$")
@@ -54,6 +60,10 @@ def find_latest_result_file(directory: Path, recorder_tag: int, variable: str) -
 
 def read_vtk_data(path: Path) -> VtkData:
     """Read all unstructured-grid blocks of a ``.vtm`` file."""
+
+    path = Path(path)
+    if not path.is_file():
+        raise ResultError(f"The suanPan result file does not exist: {path}")
 
     try:
         import vtk
@@ -84,10 +94,12 @@ def read_vtk_data(path: Path) -> VtkData:
     points: list[np.ndarray] = []
     arrays: dict[str, list[np.ndarray]] = {}
     for block in blocks:
-        point_data = block.GetPoints()
-        if point_data is None:
+        block_points_data = block.GetPoints()
+        if block_points_data is None:
             continue
-        block_points = np.asarray(vtk_to_numpy(point_data.GetData()), dtype=float)
+        block_points = np.asarray(vtk_to_numpy(block_points_data.GetData()), dtype=float)
+        if block_points.size == 0:
+            continue
         points.append(block_points)
 
         data = block.GetPointData()
@@ -171,12 +183,14 @@ def _map_arrays(
 ) -> dict[int, np.ndarray]:
     result = {node_id: np.zeros(values.shape[1], dtype=float) for node_id in node_ids}
     matched = 0
+    matched_nodes: set[int] = set()
     for index, point in enumerate(points):
         node_id = matcher.match(point)
         if node_id is None:
             continue
         result[node_id] = values[index]
         matched += 1
+        matched_nodes.add(node_id)
 
     if matched == 0:
         raise ResultError("None of the suanPan result points match the FreeCAD mesh")
@@ -184,6 +198,11 @@ def _map_arrays(
         FreeCAD.Console.PrintWarning(
             f"FEM suanPan: {len(points) - matched} result point(s) could not be matched "
             "to the FreeCAD mesh and were ignored.\n"
+        )
+    if len(matched_nodes) < len(node_ids):
+        FreeCAD.Console.PrintWarning(
+            f"FEM suanPan: {len(node_ids) - len(matched_nodes)} mesh node(s) have no "
+            "matching suanPan result point; zero values were used for them.\n"
         )
     return result
 
@@ -198,23 +217,20 @@ class ResultImporter:
         self.mesh_object = mesh_object
 
     def import_results(self):
-        displacement_file = find_latest_result_file(self.directory, 1, "U")
-        stress_file = find_latest_result_file(self.directory, 2, "S")
+        displacement_file = find_latest_result_file(
+            self.directory, RECORDER_TAG_DISPLACEMENT, DISPLACEMENT_VARIABLE
+        )
+        stress_file = find_latest_result_file(self.directory, RECORDER_TAG_STRESS, STRESS_VARIABLE)
 
         if displacement_file is None:
             raise ResultError("suanPan did not write a displacement visualisation record")
-        if stress_file is None:
-            raise ResultError("suanPan did not write a stress visualisation record")
 
         displacement_data = read_vtk_data(displacement_file)
-        stress_data = read_vtk_data(stress_file)
-
-        displacement = self._require_array(displacement_data, "U", displacement_file)
-        stress = self._require_array(stress_data, "S", stress_file)
+        displacement = self._require_array(
+            displacement_data, DISPLACEMENT_VARIABLE, displacement_file
+        )
         if displacement.shape[1] < 3:
             raise ResultError("The suanPan displacement array has fewer than three components")
-        if stress.shape[1] < 6:
-            raise ResultError("The suanPan stress array has fewer than six components")
 
         femmesh = self.mesh_object.FemMesh
         node_ids = sorted(femmesh.Nodes)
@@ -230,20 +246,26 @@ class ResultImporter:
         displacement_by_node = _map_arrays(
             displacement_data.points, matcher, displacement[:, :3], node_ids
         )
-        stress_by_node = _map_arrays(
-            stress_data.points,
-            _CoordinateMatcher(node_coordinates, tolerance),
-            stress[:, :6],
-            node_ids,
-        )
 
-        stress_available = bool(np.any(np.abs(stress) > 0.0))
-        if not stress_available and np.any(np.abs(displacement[:, :3]) > 0.0):
+        stress_by_node = None
+        if stress_file is None:
             FreeCAD.Console.PrintWarning(
-                "FEM suanPan: the active element types do not provide stress "
-                "output; the result object will contain displacements only.\n"
+                "FEM suanPan: suanPan did not write a stress visualisation record; "
+                "the result object will contain displacements only.\n"
             )
-            stress_by_node = None
+        else:
+            stress_data = read_vtk_data(stress_file)
+            stress = self._require_array(stress_data, STRESS_VARIABLE, stress_file)
+            if stress.shape[1] < 6:
+                raise ResultError("The suanPan stress array has fewer than six components")
+            stress_available = bool(np.any(np.abs(stress) > 0.0))
+            if not stress_available and np.any(np.abs(displacement[:, :3]) > 0.0):
+                FreeCAD.Console.PrintWarning(
+                    "FEM suanPan: the active element types do not provide stress "
+                    "output; the result object will contain displacements only.\n"
+                )
+            else:
+                stress_by_node = _map_arrays(stress_data.points, matcher, stress[:, :6], node_ids)
 
         return self._build_result_object(node_ids, displacement_by_node, stress_by_node)
 

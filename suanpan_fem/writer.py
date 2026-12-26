@@ -19,12 +19,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .constants import (
+    DISPLACEMENT_VARIABLE,
+    RECORDER_TAG_DISPLACEMENT,
+    RECORDER_TAG_STRESS,
+    STRESS_VARIABLE,
+)
 from .loads import LoadCase
 from .materials import MaterialCollection
 from .mesh import MeshConverter
-
-_RECORDER_TAG_DISPLACEMENT = 1
-_RECORDER_TAG_STRESS = 2
 
 
 class InputWriter:
@@ -113,8 +116,10 @@ class InputWriter:
     @staticmethod
     def _recorders() -> list[str]:
         return [
-            f"plainrecorder {_RECORDER_TAG_DISPLACEMENT} Visualisation U every 1 Width 6 Scale 0",
-            f"plainrecorder {_RECORDER_TAG_STRESS} Visualisation S every 1 Width 6 Scale 0",
+            f"plainrecorder {RECORDER_TAG_DISPLACEMENT} Visualisation "
+            f"{DISPLACEMENT_VARIABLE} every 1 Width 6 Scale 0",
+            f"plainrecorder {RECORDER_TAG_STRESS} Visualisation "
+            f"{STRESS_VARIABLE} every 1 Width 6 Scale 0",
             "",
         ]
 

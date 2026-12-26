@@ -30,6 +30,7 @@ from femmesh.meshsetsgetter import MeshSetsGetter
 from femtools import femutils, membertools
 
 from .binary import BinaryLocator
+from .constants import INPUT_FILE_NAME, LOG_FILE_NAME
 from .errors import PluginError
 from .loads import LoadCollector
 from .materials import MaterialCollector
@@ -37,7 +38,6 @@ from .mesh import MeshConverter
 from .results import ResultImporter
 from .writer import InputWriter
 
-_INPUT_FILE_NAME = "model"
 _SUPPORTED_CONSTRAINTS = (
     "Fem::ConstraintFixed",
     "Fem::ConstraintForce",
@@ -79,6 +79,8 @@ def validate(analysis, solver) -> list[str]:
             elements = MeshConverter(mesh_object.FemMesh).elements()
         except PluginError as error:
             errors.append(str(error))
+        except Exception as error:  # malformed or unavailable mesh data
+            errors.append(f"Could not read the mesh: {error}")
         else:
             if not elements:
                 errors.append("The mesh contains no volume elements.")
@@ -98,12 +100,16 @@ def validate(analysis, solver) -> list[str]:
                 "Supported constraints are fixed, force and pressure."
             )
 
-    if BinaryLocator(solver).find() is None:
-        errors.append(
+    binaries = BinaryLocator(solver)
+    if binaries.find() is None:
+        message = (
             "The suanPan executable could not be found. Set SUANPAN_BINARY, "
             "the solver BinaryPath property, or the FreeCAD preference "
             "Mod/Fem/suanPan/BinaryPath."
         )
+        if binaries.last_problem:
+            message = f"{message} ({binaries.last_problem})"
+        errors.append(message)
     return errors
 
 
@@ -129,7 +135,7 @@ def prepare_input(analysis, solver, directory) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     clean_old_results(directory)
 
-    input_path = directory / f"{_INPUT_FILE_NAME}.supan"
+    input_path = directory / INPUT_FILE_NAME
     InputWriter(input_path, converter, materials, load_case).write()
     return input_path
 
@@ -156,7 +162,7 @@ def clean_old_results(directory) -> None:
     for path in directory.glob("R*-*"):
         if path.is_dir():
             shutil.rmtree(path, ignore_errors=True)
-    (directory / "suanpan.log").unlink(missing_ok=True)
+    (directory / LOG_FILE_NAME).unlink(missing_ok=True)
 
 
 def _purge_results(analysis) -> None:

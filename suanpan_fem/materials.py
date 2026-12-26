@@ -38,6 +38,16 @@ def _as_float(value, unit: str, description: str) -> float:
     if isinstance(value, (int, float)):
         return float(value)
 
+    if hasattr(value, "Value") and not isinstance(value, str):
+        try:
+            if not unit:
+                return float(value.Value)
+            return float(value.getValueAs(unit).Value)
+        except Exception as error:
+            raise InputError(
+                f"Material property {description} cannot be converted to {unit}"
+            ) from error
+
     text = str(value).strip()
     try:
         return float(text)
@@ -45,23 +55,36 @@ def _as_float(value, unit: str, description: str) -> float:
         pass
 
     try:
-        return FreeCAD.Units.Quantity(text).getValueAs(unit).Value
+        quantity = FreeCAD.Units.Quantity(text)
+        if not unit:
+            return float(quantity.Value)
+        return quantity.getValueAs(unit).Value
     except Exception as error:
+        target = unit or "a dimensionless number"
         raise InputError(
-            f"Material property {description} = {text!r} cannot be converted to {unit}"
+            f"Material property {description} = {text!r} cannot be converted to {target}"
         ) from error
 
 
-def _optional_density(material: dict) -> float:
+def _optional_density(material: dict, label: str) -> float:
     value = material.get("Density")
     if value is None or value == "":
         return 0.0
     try:
-        return _as_float(value, "t/mm^3", "Density")
-    except InputError:
+        density = _as_float(value, "t/mm^3", "Density")
+    except InputError as error:
         # A missing density is harmless for a static analysis.  Invalid values
-        # are reported by the caller as a warning rather than a hard failure.
+        # are reported as a warning rather than a hard failure.
+        FreeCAD.Console.PrintWarning(
+            f"FEM suanPan: material {label}: {error}; using zero density.\n"
+        )
         return 0.0
+    if density < 0.0:
+        FreeCAD.Console.PrintWarning(
+            f"FEM suanPan: material {label} has a negative density; using zero density.\n"
+        )
+        return 0.0
+    return density
 
 
 @dataclass(frozen=True)
@@ -138,6 +161,10 @@ class MaterialCollector:
 
                 assigned = tuple(sorted(tag for tag in raw_elements if tag in elements))
                 if not assigned:
+                    FreeCAD.Console.PrintWarning(
+                        f"FEM suanPan: material {material_object.Label} is not assigned "
+                        "to any volume element and will be ignored.\n"
+                    )
                     continue
 
                 for tag in assigned:
@@ -183,6 +210,6 @@ class MaterialCollector:
             label=material_object.Label,
             youngs_modulus=youngs_modulus,
             poisson_ratio=poisson_ratio,
-            density=_optional_density(material),
+            density=_optional_density(material, material_object.Label),
             element_tags=tuple(sorted(element_tags)),
         )

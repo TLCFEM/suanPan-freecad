@@ -8,8 +8,10 @@ import FreeCAD
 import FreeCADGui
 from PySide6 import QtCore, QtWidgets
 
-from ..adapters.freecad.hostrun import analysis_of, solver_object
+from ..adapters.freecad.hostrun import analysis_of, import_run_directory, solver_object
 from ..adapters.freecad.solver import create as create_solver
+from ..application.workspace import default_root
+from ..framework.diagnostics import Severity
 from .status_panel import StatusPanel
 
 __all__ = ["COMMANDS", "register"]
@@ -17,6 +19,7 @@ __all__ = ["COMMANDS", "register"]
 COMMANDS = (
     "SuanPan_CreateSolver",
     "SuanPan_Run",
+    "SuanPan_ImportResults",
     "SuanPan_Cancel",
     "SuanPan_Status",
     "SuanPan_CheckInstallation",
@@ -98,6 +101,57 @@ class RunCommand:
         panel.show()
         panel.raise_()
         panel.start(document, analysis)
+
+
+class ImportResultsCommand:
+    """Import a completed run directory as a detached result without re-running."""
+
+    def GetResources(self) -> dict[str, str]:
+        """Return command presentation metadata."""
+        return _resources(
+            "Import suanPan results",
+            "Attach the persisted results of a finished suanPan run to the active analysis",
+        )
+
+    def IsActive(self) -> bool:
+        """Return whether a document with an analysis is open."""
+        return _active_analysis()[1] is not None
+
+    def Activated(self) -> None:
+        """Choose a run directory and publish its results to the active analysis."""
+        document, analysis = _active_analysis()
+        if document is None or analysis is None:
+            return
+        directory = QtWidgets.QFileDialog.getExistingDirectory(
+            FreeCADGui.getMainWindow(),
+            "Select a suanPan run directory",
+            str(default_root()),
+        )
+        if not directory:
+            return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        try:
+            outcome = import_run_directory(document, analysis, directory)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        panel = _panel(create=True)
+        assert panel is not None
+        if outcome.succeeded:
+            published = outcome.published
+            name = getattr(published, "Label", None) or getattr(published, "Name", "results")
+            panel.report(outcome.diagnostics, summary=f"imported detached results as {name!r}")
+            panel.show()
+            panel.raise_()
+            return
+        panel.report(outcome.diagnostics, summary="detached import failed")
+        panel.show()
+        panel.raise_()
+        errors = [item.render() for item in outcome.diagnostics if item.severity is Severity.ERROR]
+        QtWidgets.QMessageBox.critical(
+            FreeCADGui.getMainWindow(),
+            "suanPan import",
+            "\n".join(errors) or "the run directory could not be imported",
+        )
 
 
 class CancelCommand:
@@ -204,6 +258,7 @@ def register() -> None:
     commands = {
         "SuanPan_CreateSolver": CreateSolverCommand(),
         "SuanPan_Run": RunCommand(),
+        "SuanPan_ImportResults": ImportResultsCommand(),
         "SuanPan_Cancel": CancelCommand(),
         "SuanPan_Status": StatusCommand(),
         "SuanPan_CheckInstallation": CheckInstallationCommand(),

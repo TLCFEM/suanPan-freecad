@@ -53,6 +53,12 @@ The GUI run is asynchronous: the solver executes in a separate process, and the 
 touched on the host thread after the process has exited. **Cancel** terminates the process and
 never publishes a partial result. **Open log** opens `solver.log` from the run directory.
 
+**suanPan → Import suanPan results** attaches a finished run directory to the active analysis
+without re-running the solver. This detached import rebuilds the result mesh from the run manifest
+and deliberately skips the source-mesh fingerprint check, so persisted results can be reviewed in
+another document or after the analysis mesh changed. Only runs whose manifest records a completed
+status are accepted.
+
 ### Run directories
 
 Every run gets a new directory below the per-user cache path
@@ -74,12 +80,14 @@ A cancelled or failed run keeps its directory for diagnosis. Workspace retention
 The same services are available from `freecadcmd`:
 
 ```python
-from suanpan_fem.adapters.freecad.hostrun import run_blocking
+from suanpan_fem.adapters.freecad.hostrun import import_run_directory, run_blocking
 
 host_run, outcome = run_blocking(document, analysis, executable="/path/to/suanPan")
 if not outcome.succeeded:
     for diagnostic in outcome.diagnostics:
         print(diagnostic.render())
+
+imported = import_run_directory(document, analysis, "/path/to/run-directory")
 ```
 
 ## Architecture

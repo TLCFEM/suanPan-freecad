@@ -138,6 +138,32 @@ def _check_failed_publication_is_atomic(document: object, host_run: object) -> N
         raise RuntimeError(f"failed publication left objects behind: {sorted(after - before)}")
 
 
+def _check_detached_import(host_run: object, out: Path) -> None:
+    """A finished run can be imported into another document without its source mesh."""
+    import FreeCAD
+    import ObjectsFem
+    from suanpan_fem.adapters.freecad.hostrun import import_run_directory
+
+    directory = host_run.session.prepared.workspace.directory
+    detached = FreeCAD.newDocument("DetachedImport")
+    try:
+        analysis = ObjectsFem.makeAnalysis(detached, "DetachedAnalysis")
+        outcome = import_run_directory(detached, analysis, directory)
+        errors = [item.render() for item in outcome.diagnostics if item.severity.value == "error"]
+        if not outcome.succeeded:
+            raise RuntimeError("detached import failed:\n" + "\n".join(errors))
+        result = outcome.published
+        if result is None:
+            raise RuntimeError("detached import published no result object")
+        expected = len(host_run.compilation.manifest.get("nodes", ()))
+        if len(result.NodeNumbers) != expected:
+            raise RuntimeError("the detached result mesh does not match the run manifest")
+        if _magnitude(result.DisplacementLengths) <= 0.0:
+            raise RuntimeError("the detached result displacement is all zero")
+    finally:
+        FreeCAD.closeDocument(detached.Name)
+
+
 def check(out: Path) -> None:
     import FreeCAD
     from suanpan_fem.adapters.freecad.hostrun import run_blocking
@@ -172,6 +198,7 @@ def check(out: Path) -> None:
 
     _check_failed_publication_is_atomic(document, host_run)
     _check_unsupported_member(document, analysis, executable, out)
+    _check_detached_import(host_run, out)
 
     path = out / "host_model.FCStd"
     document.saveAs(str(path))

@@ -178,6 +178,17 @@ class StatusPanel(QtWidgets.QDockWidget):
         self._session = session
         self._timer.start()
 
+    def report(
+        self,
+        diagnostics: tuple[Diagnostic, ...] | list[Diagnostic],
+        *,
+        summary: str | None = None,
+    ) -> None:
+        """Show diagnostics produced outside a run session, such as a detached import."""
+        self._show_diagnostics(tuple(diagnostics))
+        if summary:
+            self._append_output(f"[suanPan] {summary}\n")
+
     # ---------------------------------------------------------------------------------------------
     # polling
 

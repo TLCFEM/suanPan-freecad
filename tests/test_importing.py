@@ -1,0 +1,167 @@
+"""Detached importing of completed run directories."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from suanpan_fem.application.importing import import_completed_run
+from suanpan_fem.catalog.registry import CATALOG
+from suanpan_fem.framework.results.model import (
+    DatasetCell,
+    FieldArray,
+    NormalizedBlock,
+    NormalizedDataset,
+)
+
+_MANIFEST = {
+    "completion": {"status": "completed", "exit_code": 0},
+    "artifacts": {
+        "expected": ["results/U.vtm"],
+        "inventory": ["results/U.vtm", "results/U/U_0.vtu"],
+    },
+    "nodes": [
+        {"tag": 1, "framework_id": "1", "host_index": 11, "coordinates": [0.0, 0.0, 0.0]},
+        {"tag": 2, "framework_id": "2", "host_index": 12, "coordinates": [1.0, 0.0, 0.0]},
+        {"tag": 3, "framework_id": "3", "host_index": 13, "coordinates": [1.0, 1.0, 0.0]},
+        {"tag": 4, "framework_id": "4", "host_index": 14, "coordinates": [0.0, 1.0, 0.0]},
+    ],
+    "cells": [
+        {
+            "tag": 1,
+            "framework_id": "1",
+            "topology": "tria3",
+            "connectivity": [1, 2, 3],
+            "material": "m1",
+        },
+        {
+            "tag": 2,
+            "framework_id": "2",
+            "topology": "tria3",
+            "connectivity": [1, 3, 4],
+            "material": "m2",
+        },
+    ],
+    "outputs": [
+        {
+            "key": "U",
+            "vtk_array_name": "U",
+            "association": "PointData",
+            "components": ["UX", "UY", "UZ"],
+            "source_component_indices": [0, 1, 2],
+            "grouping": "material",
+            "recovery": "point_direct",
+            "relative_path": "results/U.vtm",
+        }
+    ],
+}
+
+
+class _Reader:
+    def __init__(self, dataset: NormalizedDataset) -> None:
+        self.dataset = dataset
+
+    def read(self, inventory: object) -> tuple[NormalizedDataset, ...]:
+        return (self.dataset,)
+
+
+class _Publisher:
+    def __init__(self) -> None:
+        self.recovered: object | None = None
+        self.workspace: object | None = None
+
+    def publish(self, recovered: object, workspace: object) -> object:
+        self.recovered = recovered
+        self.workspace = workspace
+        return "published"
+
+
+def _run_directory(tmp_path: Path, manifest: dict[str, object]) -> Path:
+    directory = tmp_path / "run-import"
+    (directory / "results" / "U").mkdir(parents=True)
+    (directory / "results" / "U.vtm").write_text("<VTKFile/>", encoding="utf-8")
+    (directory / "results" / "U" / "U_0.vtu").write_text("<VTKFile/>", encoding="utf-8")
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return directory
+
+
+def _dataset(directory: Path) -> NormalizedDataset:
+    coordinates = {
+        1: (0.0, 0.0, 0.0),
+        2: (1.0, 0.0, 0.0),
+        3: (1.0, 1.0, 0.0),
+        4: (0.0, 1.0, 0.0),
+    }
+
+    def block(name: str, nodes: tuple[int, ...], scale: float) -> NormalizedBlock:
+        return NormalizedBlock(
+            block_id=name,
+            block_name=name,
+            points=tuple(coordinates[node] for node in nodes),
+            cells=(DatasetCell(vtk_cell_type=5, point_indices=(0, 1, 2)),),
+            point_fields={
+                "U": FieldArray(
+                    name="U",
+                    association="PointData",
+                    components=("0", "1", "2", "3", "4", "5"),
+                    values=tuple((scale * node, 0.0, 0.0, 0.0, 0.0, 0.0) for node in nodes),
+                )
+            },
+        )
+
+    return NormalizedDataset(
+        path=str(directory / "results" / "U.vtm"),
+        blocks=(
+            block("Material 1", (1, 2, 3), 1.0),
+            block("Material 2", (1, 3, 4), 10.0),
+        ),
+    )
+
+
+def test_missing_manifest_is_reported(tmp_path: Path) -> None:
+    outcome = import_completed_run(tmp_path, CATALOG, _Reader(_dataset(tmp_path)))
+    assert not outcome.succeeded
+    assert [item.code for item in outcome.diagnostics] == ["import.manifest"]
+
+
+def test_incomplete_run_is_not_imported(tmp_path: Path) -> None:
+    manifest = dict(_MANIFEST, completion={"status": "failed", "exit_code": 1})
+    directory = _run_directory(tmp_path, manifest)
+    outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)))
+    assert not outcome.succeeded
+    assert [item.code for item in outcome.diagnostics] == ["import.incomplete"]
+
+
+def test_missing_artifact_is_reported(tmp_path: Path) -> None:
+    directory = _run_directory(tmp_path, _MANIFEST)
+    (directory / "results" / "U.vtm").unlink()
+    outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)))
+    assert not outcome.succeeded
+    assert "import.artifact" in [item.code for item in outcome.diagnostics]
+
+
+def test_completed_run_is_mapped_and_published(tmp_path: Path) -> None:
+    directory = _run_directory(tmp_path, _MANIFEST)
+    publisher = _Publisher()
+    outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), publisher)
+    assert outcome.succeeded
+    assert outcome.published == "published"
+    assert publisher.workspace is not None
+    assert Path(publisher.workspace.directory) == directory
+    assert outcome.recovered is not None
+    displacement = outcome.recovered.fields["U"].values
+    assert displacement["1"] == pytest.approx((5.5, 0.0, 0.0))
+    assert displacement["4"] == pytest.approx((40.0, 0.0, 0.0))
+
+
+def test_publisher_failure_is_reported(tmp_path: Path) -> None:
+    directory = _run_directory(tmp_path, _MANIFEST)
+
+    class _Failing:
+        def publish(self, recovered: object, workspace: object) -> object:
+            raise RuntimeError("no document")
+
+    outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), _Failing())
+    assert not outcome.succeeded
+    assert [item.code for item in outcome.diagnostics][-1] == "import.publish"

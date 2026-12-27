@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...application.importing import ImportOutcome, import_completed_run
 from ...application.runner import AnalysisRunner, RunSession
 from ...application.service import AnalysisService, RunOutcome
 from ...application.workspace import WorkspacePolicy, default_root
@@ -20,6 +21,7 @@ from .publish import FreeCADPublisher
 __all__ = [
     "HostRun",
     "analysis_of",
+    "import_run_directory",
     "run_blocking",
     "solver_object",
     "start_run",
@@ -127,6 +129,23 @@ def start_run(
         session=session,
         diagnostics=collected,
     )
+
+
+def import_run_directory(
+    document: object,
+    analysis: object,
+    run_directory: str | Path,
+    *,
+    base_name: str = "suanPan_results",
+) -> ImportOutcome:
+    """Import a completed run directory as a detached result without re-running the solver.
+
+    The run's source-mesh fingerprint is intentionally not compared with *document*, so a
+    persisted result can be attached to another document or to a rebuilt analysis. The result
+    mesh is reconstructed from the manifest.
+    """
+    publisher = FreeCADPublisher(document, analysis, "", base_name=base_name)
+    return import_completed_run(run_directory, CATALOG, VtkXmlReader(), publisher)
 
 
 def run_blocking(

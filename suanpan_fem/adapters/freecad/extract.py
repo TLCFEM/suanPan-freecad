@@ -69,12 +69,19 @@ def select_mesh(analysis: object) -> object | None:
         return None
 
 
+_SUANPAN_SOLVER_MODULE = "suanpan_fem.adapters.freecad.solver"
+
+
 def _select_solver(analysis: object) -> object | None:
     solvers = [
         obj
         for obj in getattr(analysis, "Group", ())
         if femutils.is_derived_from(obj, "Fem::FemSolverObject")
     ]
+    for solver in solvers:
+        proxy = getattr(solver, "Proxy", None)
+        if type(proxy).__module__ == _SUANPAN_SOLVER_MODULE:
+            return solver
     return solvers[0] if solvers else None
 
 

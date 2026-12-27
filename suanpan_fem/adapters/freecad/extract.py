@@ -26,7 +26,12 @@ __all__ = ["ExtractionError", "extract_snapshot", "select_mesh"]
 _SOLID_DOFS = ("UX", "UY", "UZ")
 _MEMBRANE_DOFS = ("UX", "UY")
 _SHELL_DOFS = ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
+_TRUSS_2D_DOFS = ("UX", "UY")
+_TRUSS_3D_DOFS = ("UX", "UY", "UZ")
+_BEAM_2D_DOFS = ("UX", "UY", "ROTZ")
+_BEAM_3D_DOFS = ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
 _MODEL_SPACES = ("3D", "plane stress", "plane strain")
+_LINE_BEHAVIORS = ("beam", "truss")
 
 _SUPPORTED_TYPES = (
     "Fem::FemMeshObject",
@@ -36,6 +41,8 @@ _SUPPORTED_TYPES = (
     "Fem::ConstraintForce",
     "Fem::ConstraintPressure",
     "Fem::ElementGeometry2D",
+    "Fem::ElementGeometry1D",
+    "Fem::ElementRotation1D",
     "Fem::FemSolverObject",
 )
 
@@ -117,10 +124,11 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
 
     snapshot_mesh = extraction.snapshot
     cell_ids = tuple(cell.key for cell in snapshot_mesh.cells)
+    line_behavior = _line_behavior(solver)
     model_space, analysis_dimension = _analysis_space(
         solver, extraction, bag, document_id, mesh_obj
     )
-    active_dofs = _active_dofs(extraction, model_space)
+    active_dofs = _active_dofs(extraction, analysis_dimension, line_behavior)
     plane_type = None
     if analysis_dimension == 2:
         plane_type = 1 if model_space == "plane strain" else 0
@@ -130,9 +138,21 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
     )
     bag.extend(material_diagnostics)
     section_assignments, section_diagnostics = materials.extract_sections(
-        member, cell_ids, analysis_dimension, document_id
+        member,
+        cell_ids,
+        analysis_dimension,
+        document_id,
+        line_behavior=line_behavior,
     )
     bag.extend(section_diagnostics)
+    orientation_assignments, orientation_diagnostics = materials.extract_orientations(
+        member,
+        snapshot_mesh,
+        analysis_dimension,
+        document_id,
+        line_behavior=line_behavior,
+    )
+    bag.extend(orientation_diagnostics)
     supports, support_diagnostics = conditions.extract_supports(
         member, snapshot_mesh, active_dofs, document_id
     )
@@ -168,6 +188,7 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         analysis_settings,
         preferences,
         members,
+        orientation_assignments,
     )
     return snapshot, bag.items
 
@@ -190,8 +211,8 @@ def _analysis_space(
     if extraction.dimension == 3 and model_space != "3D":
         bag.error(
             "freecad.model_space.mesh",
-            f"ModelSpace {model_space!r} requires a face mesh, but the selected mesh has "
-            "volume elements",
+            f"ModelSpace {model_space!r} requires a planar mesh, but the selected mesh has "
+            "non-planar elements",
             _origin(document, mesh_obj),
         )
         return "3D", 3
@@ -200,10 +221,28 @@ def _analysis_space(
     return model_space, 3
 
 
-def _active_dofs(extraction: mesh.MeshExtraction, model_space: str) -> tuple[str, ...]:
+def _line_behavior(solver: object | None) -> str:
+    raw = getattr(solver, "LineBehavior", None) if solver is not None else None
+    return str(raw) if raw in _LINE_BEHAVIORS else "beam"
+
+
+def _is_line(extraction: mesh.MeshExtraction) -> bool:
+    cells = extraction.snapshot.cells
+    return bool(cells) and all(cell.topology_key == "line2" for cell in cells)
+
+
+def _active_dofs(
+    extraction: mesh.MeshExtraction,
+    analysis_dimension: int,
+    line_behavior: str,
+) -> tuple[str, ...]:
+    if _is_line(extraction):
+        if line_behavior == "truss":
+            return _TRUSS_2D_DOFS if analysis_dimension == 2 else _TRUSS_3D_DOFS
+        return _BEAM_2D_DOFS if analysis_dimension == 2 else _BEAM_3D_DOFS
     if extraction.dimension == 3:
         return _SOLID_DOFS
-    if model_space == "3D":
+    if analysis_dimension == 3:
         return _SHELL_DOFS
     return _MEMBRANE_DOFS
 

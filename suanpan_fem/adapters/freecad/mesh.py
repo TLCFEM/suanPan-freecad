@@ -37,6 +37,10 @@ _FACE_TOPOLOGY: Mapping[int, str] = {
     8: "quad8",
 }
 
+_EDGE_TOPOLOGY: Mapping[int, str] = {
+    2: "line2",
+}
+
 
 def element_topology(shape: str, node_count: int) -> str | None:
     """Return the supported topology key for a FreeCAD element shape and node count."""
@@ -44,6 +48,8 @@ def element_topology(shape: str, node_count: int) -> str | None:
         return _VOLUME_TOPOLOGY.get(node_count)
     if shape == "Face":
         return _FACE_TOPOLOGY.get(node_count)
+    if shape == "Edge":
+        return _EDGE_TOPOLOGY.get(node_count)
     return None
 
 
@@ -87,8 +93,10 @@ def extract_mesh(
     """Extract a host mesh into an SI, canonical-order mesh snapshot.
 
     Supported volume elements are tetra4, hexa8, and hexa20; supported face elements are tria3,
-    tria6, quad4, and quad8. Elements with unsupported node counts are reported as diagnostics and
-    excluded; if no supported element remains the extraction fails.
+    tria6, quad4, and quad8; supported edge elements are line2. Volume elements take precedence
+    over face elements, which take precedence over edge elements. Elements with unsupported node
+    counts are reported as diagnostics and excluded; if no supported element remains the
+    extraction fails.
     """
     bag = DiagnosticBag()
     fem_mesh = getattr(mesh_obj, "FemMesh", None)
@@ -102,6 +110,7 @@ def extract_mesh(
 
     volumes = tuple(getattr(fem_mesh, "Volumes", ()) or ())
     faces = tuple(getattr(fem_mesh, "Faces", ()) or ())
+    edges = tuple(getattr(fem_mesh, "Edges", ()) or ())
     if volumes:
         shape = "Volume"
         element_ids = volumes
@@ -110,10 +119,14 @@ def extract_mesh(
         shape = "Face"
         element_ids = faces
         dimension = 2
+    elif edges:
+        shape = "Edge"
+        element_ids = edges
+        dimension = 3
     else:
         bag.error(
             "freecad.mesh.empty",
-            "the mesh contains no volume or face elements",
+            "the mesh contains no volume, face, or edge elements",
             _origin(document, mesh_obj),
         )
         return None, bag.items
@@ -179,6 +192,9 @@ def extract_mesh(
                 _origin(document, mesh_obj, str(node_id)),
             )
         )
+
+    if shape == "Edge":
+        dimension = 2 if all(abs(node.coordinates[2]) <= 1e-12 for node in nodes) else 3
 
     snapshot = MeshSnapshot(
         name=str(getattr(mesh_obj, "Name", "mesh")),

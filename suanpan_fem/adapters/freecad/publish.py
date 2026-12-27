@@ -189,8 +189,15 @@ def _build_result_mesh(
             ) from error
         if topology.domain_dimension == 3:
             fem_mesh.addVolume(connectivity, int(element_id))
-        else:
+        elif topology.domain_dimension == 2:
             fem_mesh.addFace(connectivity, int(element_id))
+        elif topology.domain_dimension == 1:
+            fem_mesh.addEdge(connectivity, int(element_id))
+        else:
+            raise PublicationError(
+                f"manifest cell topology {topology_key!r} has unsupported dimension "
+                f"{topology.domain_dimension}"
+            )
     return fem_mesh
 
 

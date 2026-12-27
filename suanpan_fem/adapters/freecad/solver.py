@@ -8,10 +8,19 @@ from femsolver import run, solverbase
 
 from . import tasks
 
-__all__ = ["ANALYSIS_TYPES", "MODEL_SPACES", "OUTPUT_REQUESTS", "Proxy", "ViewProxy", "create"]
+__all__ = [
+    "ANALYSIS_TYPES",
+    "LINE_BEHAVIORS",
+    "MODEL_SPACES",
+    "OUTPUT_REQUESTS",
+    "Proxy",
+    "ViewProxy",
+    "create",
+]
 
 ANALYSIS_TYPES = ("static",)
 MODEL_SPACES = ("3D", "plane stress", "plane strain")
+LINE_BEHAVIORS = ("beam", "truss")
 OUTPUT_REQUESTS = ("U", "S", "U,S", "U,S,E")
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
 
@@ -50,6 +59,16 @@ class Proxy(solverbase.Proxy):
         )
         obj.ModelSpace = list(MODEL_SPACES)
         obj.ModelSpace = MODEL_SPACES[0]
+
+        obj.addProperty(
+            "App::PropertyEnumeration",
+            "LineBehavior",
+            "suanPan",
+            "Interpret line elements as beams with rotational degrees of freedom or as "
+            "two-node trusses",
+        )
+        obj.LineBehavior = list(LINE_BEHAVIORS)
+        obj.LineBehavior = LINE_BEHAVIORS[0]
 
         obj.addProperty(
             "App::PropertyBool",

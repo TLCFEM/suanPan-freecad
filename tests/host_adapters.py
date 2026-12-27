@@ -194,8 +194,165 @@ def _check_solver_properties() -> None:
         solver = create_solver(document, "SolverSuanPan")
         _check(solver.AnalysisType == "static", "unexpected default AnalysisType")
         _check(solver.ModelSpace == "3D", "ModelSpace must default to 3D")
+        _check(solver.LineBehavior == "beam", "LineBehavior must default to beam")
         _check(solver.nlgeom is False, "nlgeom must default to False")
         _check(solver.Output == "U,S", "unexpected default Output request")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
+def _line_document(
+    *,
+    behavior: str,
+    model_space: str,
+    section_type: str = "Rectangular",
+    rotation_angle: float = 0.0,
+) -> tuple[object, object]:
+    import Fem
+    import FreeCAD
+    import ObjectsFem
+    import Part
+    from suanpan_fem.adapters.freecad.solver import create as create_solver
+
+    document = FreeCAD.newDocument(f"Line_{behavior}_{model_space.replace(' ', '_')}")
+    line = document.addObject("Part::Feature", "Beam")
+    line.Shape = Part.makeLine(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(10, 0, 0))
+    document.recompute()
+
+    mesh = ObjectsFem.makeMeshGmsh(document, "Mesh")
+    fem_mesh = Fem.FemMesh()
+    fem_mesh.addNode(0.0, 0.0, 0.0, 1)
+    fem_mesh.addNode(10.0, 0.0, 0.0, 2)
+    fem_mesh.addEdge([1, 2], 1)
+    mesh.FemMesh = fem_mesh
+    mesh.Shape = line
+
+    material = ObjectsFem.makeMaterialSolid(document, "Material")
+    material.Material = {
+        "Name": "Steel",
+        "YoungsModulus": "210000 MPa",
+        "PoissonRatio": "0.3",
+    }
+    material.References = []
+
+    section = ObjectsFem.makeElementGeometry1D(document, section_type, 2.0, 3.0, name="Section")
+    section.References = [(line, ("Edge1",))]
+
+    fixed = ObjectsFem.makeConstraintFixed(document, "Fixed")
+    fixed.References = [(line, ("Vertex1",))]
+
+    analysis = ObjectsFem.makeAnalysis(document, "Analysis")
+    for obj in (mesh, material, section, fixed):
+        analysis.addObject(obj)
+
+    if behavior == "beam":
+        rotation = ObjectsFem.makeElementRotation1D(document, "Rotation")
+        rotation.Rotation = rotation_angle
+        rotation.References = [(line, ("Edge1",))]
+        analysis.addObject(rotation)
+
+    solver = create_solver(document, "SolverSuanPan")
+    solver.ModelSpace = model_space
+    solver.LineBehavior = behavior
+    analysis.addObject(solver)
+    document.recompute()
+    return document, analysis
+
+
+def _check_line_extraction() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+
+    document, analysis = _line_document(behavior="beam", model_space="3D")
+    try:
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "line extraction diagnostics")
+        _check(snapshot.mesh.dimension == 2, "edge mesh must keep dimension 2")
+        _check(snapshot.analysis.dimension == 3, "spatial line analysis must be 3D")
+        cell = snapshot.mesh.cells[0]
+        _check(cell.topology_key == "line2", "edge mesh did not map to line2")
+        _check(cell.node_ids == ("1", "2"), "line element connectivity changed")
+        _check(len(snapshot.sections) == 1, "beam section was not extracted")
+        section = snapshot.sections[0]
+        _check(section.section_key == "rectangle_3d", "spatial beam section family is wrong")
+        _check(section.parameters["width"].value == 0.002, "beam width was not converted")
+        _check(section.parameters["height"].value == 0.003, "beam height was not converted")
+        _check(len(snapshot.orientations) == 1, "beam orientation was not extracted")
+        orientation = snapshot.orientations[0]
+        _check(orientation.orientation_key == "beam_3d", "orientation family is wrong")
+        _check(
+            tuple(round(value, 9) for value in orientation.vector) == (0.0, 0.0, 1.0),
+            "beam orientation vector is wrong",
+        )
+        _check(
+            snapshot.supports[0].active_dofs == ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ"),
+            "spatial beam active DOFs are incomplete",
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    document, analysis = _line_document(behavior="beam", model_space="plane stress")
+    try:
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "planar beam diagnostics")
+        _check(snapshot.analysis.dimension == 2, "planar beam analysis must be 2D")
+        _check(snapshot.sections[0].section_key == "rectangle_2d", "planar section wrong")
+        _check(not snapshot.orientations, "planar beam must not extract an orientation")
+        _check(
+            snapshot.supports[0].active_dofs == ("UX", "UY", "ROTZ"),
+            "planar beam active DOFs are incomplete",
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    document, analysis = _line_document(behavior="truss", model_space="3D")
+    try:
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "truss extraction diagnostics")
+        section = snapshot.sections[0]
+        _check(section.section_key == "truss_area", "truss section family is wrong")
+        _check(section.parameters["area"].value == 1.0e-5, "truss area was not converted")
+        _check(not snapshot.orientations, "truss must not extract an orientation")
+        _check(
+            snapshot.supports[0].active_dofs == ("UX", "UY", "UZ"),
+            "truss active DOFs are incomplete",
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    document, analysis = _line_document(behavior="beam", model_space="3D", section_type="Circular")
+    try:
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "circular beam diagnostics")
+        section = snapshot.sections[0]
+        _check(section.section_key == "circle_3d", "circular section family is wrong")
+        _check(section.parameters["radius"].value == 0.0015, "circular radius was not converted")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    document, analysis = _line_document(behavior="beam", model_space="3D", section_type="Pipe")
+    try:
+        _, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            "freecad.section.type" in {item.code for item in diagnostics},
+            "unsupported section type was not reported",
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    document, analysis = _line_document(behavior="beam", model_space="3D")
+    try:
+        from suanpan_fem.adapters.freecad.hostrun import export_model_input
+
+        with tempfile.TemporaryDirectory(prefix="suanpan-line-export-") as temporary:
+            target = Path(temporary) / "line"
+            outcome = export_model_input(document, analysis, target)
+            _check(outcome.succeeded, "line export reported failure")
+            deck = outcome.input_path.read_text(encoding="utf-8")
+            _check("material Elastic1D " in deck, "line export lost the 1D material")
+            _check("section Rectangle3D " in deck, "line export lost the section command")
+            _check("orientation B3DL " in deck, "line export lost the orientation command")
+            _check("element B31 " in deck, "line export lost the beam element")
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -432,6 +589,9 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
         if topology in {"tria6", "quad8"}:
             _check(fem_mesh.FaceCount == 1, f"{topology} result mesh must contain one face")
             element_nodes = fem_mesh.getElementNodes(next(iter(fem_mesh.Faces)))
+        elif topology == "line2":
+            _check(fem_mesh.EdgeCount == 1, f"{topology} result mesh must contain one edge")
+            element_nodes = fem_mesh.getElementNodes(next(iter(fem_mesh.Edges)))
         else:
             _check(fem_mesh.VolumeCount == 1, f"{topology} result mesh must contain one volume")
             element_nodes = fem_mesh.getElementNodes(next(iter(fem_mesh.Volumes)))
@@ -457,10 +617,12 @@ def main() -> int:
     try:
         _check_solver_properties()
         _check_shell_and_quadratic_extraction()
+        _check_line_extraction()
         _check_export_input()
         _check_publication("tria6", _face_nodes("tria6"))
         _check_publication("quad8", _face_nodes("quad8"))
         _check_publication("hexa20", _hexa20_nodes())
+        _check_publication("line2", [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)])
     except BaseException:
         traceback.print_exc()
         return 1

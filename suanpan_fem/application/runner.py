@@ -176,7 +176,7 @@ class AnalysisRunner:
         tracker.prepared(active.prepared)
         tracker.process(getattr(active.process, "pid", None))
         with contextlib.suppress(Exception):
-            tracker.version = self.service.backend.inspect().version
+            tracker.probe(self.service.backend.inspect())
         return RunSession(service=self.service, tracker=tracker, active=active)
 
     def run_blocking(

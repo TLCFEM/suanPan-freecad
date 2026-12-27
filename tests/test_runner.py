@@ -40,7 +40,10 @@ class _Process:
 
 
 class _Capabilities:
+    executable = "suanpan"
     version = "4.4.1"
+    vtk = True
+    notes = ()
 
 
 class _Backend:
@@ -106,6 +109,8 @@ def test_create_session_reports_running_state(tmp_path: Path) -> None:
     assert status.state is RunState.RUNNING
     assert status.run_directory is not None
     assert status.command_line == ("suanpan",)
+    assert status.capabilities is not None
+    assert status.capabilities.version == "4.4.1"
     assert session.poll() is None
 
 

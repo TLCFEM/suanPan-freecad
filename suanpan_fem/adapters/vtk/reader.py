@@ -47,6 +47,10 @@ def read_paths(paths: Sequence[Path | str]) -> tuple[NormalizedDataset, ...]:
         blocks: list[NormalizedBlock] = []
         unsupported: list[str] = []
         _walk(output, "", blocks, unsupported)
+        if unsupported:
+            raise ValueError(
+                f"VTK dataset {path} contains unsupported dataset blocks: {', '.join(unsupported)}"
+            )
         datasets.append(
             normalize_dataset(
                 str(path),

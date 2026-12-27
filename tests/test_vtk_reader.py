@@ -80,6 +80,11 @@ def test_out_of_range_connectivity_is_an_error() -> None:
         read_paths([FIXTURES / "malformed_connectivity.vtu"])
 
 
+def test_unsupported_dataset_type_is_an_error() -> None:
+    with pytest.raises(ValueError, match="unsupported dataset blocks"):
+        read_paths([FIXTURES / "unsupported_dataset.vtm"])
+
+
 def test_partial_multiblock_reference_is_an_error() -> None:
     with pytest.raises(ValueError, match="missing or external file"):
         read_paths([FIXTURES / "partial.vtm"])

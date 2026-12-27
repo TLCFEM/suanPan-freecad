@@ -6,7 +6,8 @@ import pytest
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.catalog.topology import QUAD4, TRIA3
 from suanpan_fem.framework.compiler import compile_snapshot, facet_nodal_forces
-from suanpan_fem.framework.results.mapping import map_datasets
+from suanpan_fem.framework.diagnostics import DiagnosticBag
+from suanpan_fem.framework.results.mapping import _CellEntry, _validate_grouping, map_datasets
 from suanpan_fem.framework.results.model import (
     DatasetCell,
     FieldArray,
@@ -209,3 +210,35 @@ def test_duplicate_vtk_cells_are_rejected() -> None:
     _result, diagnostics = map_datasets((dataset,), manifest, CATALOG)
     codes = {diagnostic.code for diagnostic in diagnostics}
     assert "map.cell.duplicate" in codes
+
+
+def _entry(cell: str, material: str) -> _CellEntry:
+    return _CellEntry(1, cell, "hexa8", (1, 2, 3, 4, 5, 6, 7, 8), material, None)
+
+
+def test_shared_grouping_rejects_multiple_populated_blocks() -> None:
+    bag = DiagnosticBag()
+    entries = [_entry("1", "m1"), _entry("2", "m2")]
+    _validate_grouping("results/U.vtm", "shared", {"0": entries[:1], "1": entries[1:]}, bag)
+    assert {item.code for item in bag.items} == {"map.grouping.shared"}
+
+
+def test_material_grouping_rejects_mixed_blocks() -> None:
+    bag = DiagnosticBag()
+    entries = [_entry("1", "m1"), _entry("2", "m2")]
+    _validate_grouping("results/S.vtm", "material", {"0": entries}, bag)
+    assert {item.code for item in bag.items} == {"map.grouping.material"}
+
+
+def test_element_grouping_requires_one_source_cell_per_block() -> None:
+    bag = DiagnosticBag()
+    entries = [_entry("1", "m1"), _entry("2", "m1")]
+    _validate_grouping("results/S.vtm", "element", {"0": entries}, bag)
+    assert {item.code for item in bag.items} == {"map.grouping.element"}
+
+
+def test_matching_grouping_is_accepted() -> None:
+    bag = DiagnosticBag()
+    entries = [_entry("1", "m1"), _entry("2", "m2")]
+    _validate_grouping("results/S.vtm", "material", {"0": entries[:1], "1": entries[1:]}, bag)
+    assert bag.items == ()

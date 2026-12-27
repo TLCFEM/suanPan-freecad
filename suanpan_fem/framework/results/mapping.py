@@ -35,6 +35,8 @@ class _CellEntry:
     framework_id: str
     topology: str
     connectivity: tuple[int, ...]
+    material: str | None = None
+    section: str | None = None
 
 
 class _CoordinateIndex:
@@ -81,10 +83,22 @@ def map_datasets(
         cells_by_nodes.setdefault(frozenset(cell.connectivity), []).append(cell)
     framework_by_tag = {entry.tag: entry.framework_id for entry in node_entries}
 
+    grouping_by_path = {
+        str(declaration.get("relative_path", "")): str(declaration.get("grouping", "shared"))
+        for declaration in _list_of_dicts(manifest.get("outputs"))
+    }
     dataset_maps: dict[str, _DatasetMap] = {}
     for dataset in datasets:
+        grouping = next(
+            (
+                value
+                for relative, value in grouping_by_path.items()
+                if _path_matches(dataset.path, relative)
+            ),
+            None,
+        )
         dataset_maps[dataset.path] = _map_dataset(
-            dataset, index, cells_by_nodes, catalog, framework_by_tag, bag
+            dataset, index, cells_by_nodes, catalog, framework_by_tag, grouping, bag
         )
 
     fields: dict[str, MappedField] = {}
@@ -203,10 +217,12 @@ def _map_dataset(
     cells_by_nodes: Mapping[frozenset[int], list[_CellEntry]],
     catalog: CapabilityCatalog,
     framework_by_tag: Mapping[int, str],
+    grouping: str | None,
     bag: DiagnosticBag,
 ) -> _DatasetMap:
     block_points: dict[str, tuple[_NodeEntry, ...]] = {}
     mapped_cells: set[str] = set()
+    block_cells: dict[str, list[_CellEntry]] = {}
     expected_nodes: set[str] = set()
     for block in dataset.blocks:
         if not block.cells:
@@ -258,6 +274,7 @@ def _map_dataset(
                 )
                 continue
             mapped_cells.add(source.framework_id)
+            block_cells.setdefault(block.block_id, []).append(source)
             for tag in tags:
                 expected_nodes.add(framework_by_tag.get(tag, ""))
     missing_cells = {cell.framework_id for cell in _all_cells(cells_by_nodes)} - mapped_cells
@@ -266,10 +283,52 @@ def _map_dataset(
             "map.cell.coverage",
             f"{len(missing_cells)} source cells were not present in {dataset.path!r}",
         )
+    if grouping is not None:
+        _validate_grouping(dataset.path, grouping, block_cells, bag)
     return _DatasetMap(
         block_points=block_points,
         expected_nodes=frozenset(node for node in expected_nodes if node),
     )
+
+
+def _validate_grouping(
+    path: str,
+    grouping: str,
+    block_cells: Mapping[str, Sequence[_CellEntry]],
+    bag: DiagnosticBag,
+) -> None:
+    """Validate that exported blocks preserve the declared grouping policy."""
+    populated = {block: cells for block, cells in block_cells.items() if cells}
+    if grouping == "shared":
+        if len(populated) > 1:
+            bag.error(
+                "map.grouping.shared",
+                f"{path!r} declares shared grouping but contains {len(populated)} blocks "
+                "with cells",
+            )
+        return
+    if grouping == "element":
+        for block, cells in populated.items():
+            if len({cell.framework_id for cell in cells}) > 1:
+                bag.error(
+                    "map.grouping.element",
+                    f"block {block!r} of {path!r} declares element grouping but mixes source cells",
+                )
+        return
+    attribute = (
+        "material" if grouping == "material" else "section" if grouping == "section" else None
+    )
+    if attribute is None:
+        bag.error("map.grouping.unknown", f"{path!r} declares unknown grouping {grouping!r}")
+        return
+    for block, cells in populated.items():
+        values = {getattr(cell, attribute) for cell in cells}
+        if len(values) > 1:
+            bag.error(
+                f"map.grouping.{attribute}",
+                f"block {block!r} of {path!r} declares {grouping} grouping but mixes "
+                f"{attribute} assignments {sorted(str(value) for value in values)}",
+            )
 
 
 def _all_cells(
@@ -317,6 +376,8 @@ def _cell_entries(manifest: Mapping[str, object]) -> tuple[_CellEntry, ...]:
                 framework_id=str(item["framework_id"]),
                 topology=str(item["topology"]),
                 connectivity=tuple(int(tag) for tag in _sequence(item["connectivity"])),
+                material=None if item.get("material") is None else str(item["material"]),
+                section=None if item.get("section") is None else str(item["section"]),
             )
         )
     return tuple(entries)

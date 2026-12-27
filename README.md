@@ -41,6 +41,16 @@ The executable is probed before every run. A build without VTK support is reject
 result contract requires suanPan's VTK XML multiblock export. **suanPan → Check suanPan
 installation** runs a one-element deck and verifies that the resulting VTM dataset is readable.
 
+## Examples
+
+- `examples/solid_c3d8_elastic.FCStd`: a 100 mm cube with one linear hexahedral element,
+  fixed on one face and loaded in tension on the opposite face.
+- `examples/revolved_frame_270_elastic.FCStd`: the DKTS3-inspired 2D D-frame profile revolved
+  270° around the Y axis, meshed from the CAD solid with Gmsh, fixed at the 0° angular end and
+  loaded circumferentially at the 270° end.
+
+Both example documents contain an uncomputed suanPan analysis and no result objects.
+
 ## Usage
 
 1. Create a FreeCAD FEM analysis with a supported linear mesh, a material, constraints, and loads.

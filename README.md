@@ -44,6 +44,38 @@ The executable is probed before every run. A build without VTK support is reject
 result contract requires suanPan's VTK XML multiblock export. **suanPan → Check suanPan
 installation** runs a one-element deck and verifies that the resulting VTM dataset is readable.
 
+## Supported elements and formulations
+
+All catalog elements support linear static small-strain analysis by default. Empty meshes,
+unsupported element node counts, and inconsistent model spaces produce explicit diagnostics and
+are never silently skipped.
+
+| Topology | Membrane (2D) | Shell (3D face mesh) | Solid (3D volume mesh) |
+| --- | --- | --- | --- |
+| `tria3` | `CP3` | `DKTS3` | — |
+| `tria6` | `CP6` | — | — |
+| `quad4` | `CP4` | `S4` (default), `SGCMS` | — |
+| `quad8` | `CP8` | — | — |
+| `tetra4` | — | — | `C3D4` |
+| `hexa8` | — | — | `C3D8` |
+| `hexa20` | — | — | `C3D20` |
+
+- **Model space.** The solver object's `ModelSpace` property defaults to `3D`. Volume meshes are
+  always solids. Face meshes in `3D` are shells with translational and rotational degrees of
+  freedom (`UX`, `UY`, `UZ`, `ROTX`, `ROTY`, `ROTZ`). `plane stress` and `plane strain` use face
+  meshes as 2D membranes with `UX`, `UY` degrees of freedom. Analyses saved before `ModelSpace`
+  existed fall back to `plane stress` for face meshes and `3D` for volume meshes.
+- **Geometry linearity.** Every element is linear small strain by default. Set the solver's
+  `nlgeom` property (default off) to enable geometrically nonlinear kinematics; `nlgeom` is a
+  catalogue-wide solver option, never a default, and is recorded in the run manifest.
+- **Output fields.** Solver `Output` requests are `U,S` (default) or `U,S,E`. `CP3` and `CP4`
+  advertise `U` and `S`; `CP6`, `CP8`, shells, and solids advertise `U`, `S`, and `E`. Only
+  fields verified in the solver regression suite are advertised by the catalog.
+- **2D materials.** Membrane and shell formulations use suanPan's 2D material interface. The
+  catalog compiles a 3D `Elastic3D` material model and wraps it with suanPan's `PlaneStress` or
+  `PlaneStrain` material according to the model space (`plane stress` is `plane_type = 0`,
+  `plane strain` is `plane_type = 1`). `Elastic2D` is never emitted.
+
 ## Examples
 
 - `examples/solid_c3d8_elastic.FCStd`: a 100 mm cube with one linear hexahedral element,
@@ -53,24 +85,27 @@ installation** runs a one-element deck and verifies that the resulting VTM datas
   loaded circumferentially at the 270° end.
 - `examples/plane_stress_plate_elastic.FCStd`: a 120 × 80 mm plate with a 20 mm central hole,
   meshed from the CAD face with Gmsh triangular membrane elements, fixed on the left edge and
-  loaded in tension on the right edge. The 2D membrane material is compiled as a 3D `Elastic3D`
-  model with the suanPan `PlaneStress` wrapper.
+  loaded in tension on the right edge. The solver stores `ModelSpace = "plane stress"` and the
+  membrane material is compiled as `Elastic3D` wrapped by `PlaneStress`.
 
-Both example documents contain an uncomputed suanPan analysis and no result objects.
+All example documents contain an uncomputed suanPan analysis and no result objects.
 
 ## Usage
 
-1. Create a FreeCAD FEM analysis with a supported linear mesh, a material, constraints, and loads.
+1. Create a FreeCAD FEM analysis with a supported mesh, a material, section geometry for 2D
+   formulations, constraints, and loads.
 2. Add the solver with **suanPan → Create suanPan solver**.
-3. Choose the exported fields in the solver's `Output` property (`U`, `S`, or `U,S`).
+3. Choose `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `nlgeom` (off by default), and
+   the exported fields in the solver's `Output` property.
 4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
    directory, live solver output, elapsed time, and diagnostics. FreeCAD's standard
    **Solve → Run Solver** action is also supported and uses the same extraction, solver, and
    publication pipeline through the FEM solver framework.
 5. The result is published as a native `Fem::FemResultObjectPython` with displacement, stress,
-   von Mises, principal stresses, and statistics, exactly like other FreeCAD solvers. Clear the
-   solver's `KeepResults` property to remove earlier suanPan result objects after a newer run is
-   published successfully.
+   strain when requested, von Mises, principal stresses, and statistics, exactly like other
+   FreeCAD solvers. Face results are published as shell/membrane result faces and solid results
+   as result volumes. Clear the solver's `KeepResults` property to remove earlier suanPan result
+   objects after a newer run is published successfully.
 
 The GUI run is asynchronous: the solver executes in a separate process, and the document is only
 touched on the host thread after the process has exited. **Cancel** terminates the process and
@@ -134,12 +169,11 @@ FreeCAD-free and directly testable.
 ### Units and conventions
 
 Framework values are SI (`m`, `N`, `Pa`, `kg/m³`) and are converted at the FreeCAD boundary
-(`mm`, `MPa`). Stress and strain use suanPan's `[xx, yy, zz, xy, yz, xz]` storage order, which is
-reordered to FreeCAD's `[xx, yy, zz, xy, xz, yz]` during recovery. Compiled decks contain no
-timestamps or absolute temporary paths. Membrane formulations always use a 3D elastic material
-model: the deck declares `Elastic3D` and wraps it in suanPan's `PlaneStress` or `PlaneStrain`
-material depending on the `plane_type` material parameter (`0` selects plane stress, the default;
-`1` selects plane strain).
+(`mm`, `MPa`). Element node order follows the FreeCAD host mesh, which is the canonical order;
+solver decks preserve that order and VTK output is mapped back by node set and cell topology.
+Stress and strain use suanPan's `[xx, yy, zz, xy, yz, xz]` storage order, which is reordered to
+FreeCAD's `[xx, yy, zz, xy, xz, yz]` during recovery. Compiled decks contain no timestamps or
+absolute temporary paths.
 
 ### Validation
 
@@ -166,7 +200,7 @@ for example FreeCAD's bundled Python:
 PYTHONPATH="$PWD" /path/to/FreeCAD/usr/bin/python -m pytest tests/test_vtk_reader.py
 ```
 
-The headless host integration test is opt-in:
+The headless FreeCAD host integration test is opt-in:
 
 ```bash
 SUANPAN_FREECADCMD=/path/to/freecadcmd \
@@ -174,17 +208,26 @@ SUANPAN_EXECUTABLE=/path/to/suanPan \
 pytest tests/test_host_integration.py
 ```
 
-Solver-backed regression tests for the advertised solid and membrane fields are also opt-in and
-need an interpreter with VTK (such as FreeCAD's bundled Python):
+The FreeCAD adapter tests verify solver properties, shell and membrane extraction, plane-type
+injection, legacy face-mesh fallback, quadratic mesh extraction, and quadratic/shell result
+publication; they need only `freecadcmd`:
+
+```bash
+SUANPAN_FREECADCMD=/path/to/freecadcmd \
+pytest tests/test_host_adapters.py
+```
+
+Solver-backed regression tests exercise the advertised elements, fields, and `nlgeom` variants for
+membranes (including plane strain), solids, and shells. They need a VTK-enabled suanPan executable
+and an interpreter with VTK (such as FreeCAD's bundled Python):
 
 ```bash
 SUANPAN_EXECUTABLE=/path/to/suanPan \
 PYTHONPATH="$PWD" /path/to/FreeCAD/usr/bin/python -m pytest tests/test_solver_regression.py
 ```
 
-It builds a linear tetrahedral analysis, extracts it, runs suanPan, publishes a result, saves the
-document, and reloads it to verify that the native result survives the round trip. The script can
-also be executed directly:
+The host integration script runs the end-to-end path (extract, compile, solve, publish, save,
+reload). The scripts can be executed directly:
 
 ```bash
 PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
@@ -192,29 +235,25 @@ PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
 
 ## Scope
 
-Initial support covers linear static analysis, linear membrane and solid formulations,
-linear-elastic materials, fixed constraints, prescribed displacements, nodal forces, lowered
-surface pressure, and final-state VTK snapshot export into native FreeCAD mechanical result
-objects.
+Initial support covers linear static analysis, linear-elastic materials, fixed constraints,
+prescribed displacements, nodal forces, lowered surface pressure, and final-state VTK snapshot
+export into native FreeCAD mechanical result objects. Geometrically nonlinear kinematics are
+available as an explicit opt-in through `nlgeom`.
 
 Current limitations:
 
-- linear `tria3`, `quad4`, `tetra4`, and `hexa8` cells; higher-order elements are reported and
-  skipped with a diagnostic;
-- face meshes use the membrane formulations (`CP3`/`CP4`); the catalog reserves the shell `S4`
-  declaration, but it is not yet selectable from FreeCAD because suanPan's shell element is
-  geometrically nonlinear and did not pass the linear regression set;
-- membrane results export `U` and `S`; `E` is not advertised because the current suanPan membrane
-  output is empty;
+- only linear-elastic isotropic materials are declared;
+- supports are fixed constraints and prescribed displacements only; nodal force and pressure
+  loads are supported, while distributed body loads and thermal loads are not;
+- surface pressure is lowered to consistent nodal forces using facet shape functions and
+  quadrature; quadratic facets therefore preserve the pressure resultant and moment;
 - stress and strain use a shared block for one material region and material-grouped blocks for
   several material regions; where grouped blocks disagree at a shared node, the mapping reports a
   warning and the node receives the mean of the block values rather than a duplicated interface
   node;
-- surface pressure is lowered to consistent nodal forces on planar or faceted boundary faces;
 - a model that constrains every active degree of freedom while carrying load or nonzero prescribed
-  displacements is reported with a warning; the current solver may return a degenerate uniform
-  displacement field instead of the prescribed deformation, so leave at least one free degree of
-  freedom and verify the exported field;
+  displacements is reported with a warning; leave at least one free degree of freedom and verify
+  the exported field;
 - synthetic `CellData`/`FieldData` arrays are read and preserved for future capabilities but are
   not interpreted as mechanical results;
 - time-history recording is not implemented; each run publishes one final-state frame.

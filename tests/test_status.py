@@ -1,0 +1,72 @@
+"""Status tracking and solver-log parsing tests."""
+
+from __future__ import annotations
+
+from suanpan_fem.application.status import StatusTracker, parse_log, strip_terminal_sequences
+from suanpan_fem.framework.diagnostics import Diagnostic, Severity
+from suanpan_fem.framework.execution.protocol import RunState
+
+SAMPLE = (
+    "\x1b[38;2;000;255;127m+-----+\x1b[0m\n"
+    "|  suanPan  |\n"
+    "[WARNING] BandMat.hpp ~> storage is larger than full\n"
+    ">> Current Analysis Time: 1.00000.\n"
+    "--> Relative Incremental Displacement: 1.00000E+00.\n"
+    "[ERROR] Static.cpp ~> Cannot converge with the given step size 1.000E+00.\n"
+)
+
+
+def test_strip_terminal_sequences() -> None:
+    assert strip_terminal_sequences("\x1b[31mbad\x1b[0m") == "bad"
+
+
+def test_parse_log_reads_time_and_diagnostics() -> None:
+    scan = parse_log(SAMPLE)
+    assert scan.analysis_time == 1.0
+    assert len(scan.fatal) == 1
+    assert "Cannot converge" in scan.fatal[0].message
+    warnings = [item for item in scan.diagnostics if item.severity is Severity.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].code == "solver.log.warning"
+
+
+def test_parse_log_deduplicates_repeated_lines() -> None:
+    scan = parse_log("[ERROR] same\n[ERROR] same\n")
+    assert len(scan.fatal) == 1
+
+
+def test_status_tracker_records_lifecycle() -> None:
+    now = [100.0]
+    tracker = StatusTracker(clock=lambda: now[0])
+    tracker.set_state(RunState.PREPARING)
+    now[0] = 101.5
+    tracker.set_state(RunState.RUNNING)
+    now[0] = 103.0
+    tracker.set_state(RunState.COMPLETED)
+    status = tracker.status()
+    assert status.state is RunState.COMPLETED
+    assert status.elapsed == 3.0
+
+
+def test_status_tracker_collects_output_and_diagnostics() -> None:
+    tracker = StatusTracker(log_lines=4)
+    tracker.output("line one\n")
+    tracker.output("line two\x1b[0m\n[ERROR] boom\n")
+    status = tracker.status()
+    assert "line one" in status.log_tail
+    assert status.diagnostics
+    assert tracker.fatal_errors[0].message == "boom"
+    tracker.add_diagnostics([Diagnostic(Severity.WARNING, "run.extra", "extra")])
+    assert len(tracker.status().diagnostics) == 2
+
+
+def test_status_tracker_reset() -> None:
+    tracker = StatusTracker()
+    tracker.set_state(RunState.RUNNING)
+    tracker.output("[ERROR] boom\n")
+    tracker.reset()
+    status = tracker.status()
+    assert status.state is RunState.IDLE
+    assert status.log_tail == ()
+    assert status.diagnostics == ()
+    assert status.elapsed == 0.0

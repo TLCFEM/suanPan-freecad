@@ -24,6 +24,7 @@ from ..framework.model import CompilationResult, DocumentSnapshot
 from ..framework.results.mapping import map_datasets
 from ..framework.results.model import MappedResult, RecoveredResult
 from ..framework.results.recovery import recover
+from .status import parse_log
 
 __all__ = ["ActiveRun", "AnalysisService", "RunOutcome"]
 
@@ -59,6 +60,7 @@ class RunOutcome:
     recovered: RecoveredResult | None
     diagnostics: tuple[Diagnostic, ...] = ()
     published: object | None = None
+    analysis_time: float | None = None
     extra: Mapping[str, object] = field(default_factory=dict)
 
     @property
@@ -94,11 +96,12 @@ class AnalysisService:
         parent_directory: Path,
         run_id: str,
         compilation: CompilationResult | None = None,
+        workspace: RunWorkspace | None = None,
     ) -> PreparedRun:
         """Compile if needed and write a new run workspace."""
         result = compilation or self.compile(snapshot)
-        workspace = RunWorkspace.create(Path(parent_directory), run_id)
-        return self.backend.prepare(result, workspace)
+        target = workspace or RunWorkspace.create(Path(parent_directory), run_id)
+        return self.backend.prepare(result, target)
 
     def begin(
         self,
@@ -107,10 +110,11 @@ class AnalysisService:
         run_id: str,
         callbacks: RunCallbacks | None = None,
         compilation: CompilationResult | None = None,
+        workspace: RunWorkspace | None = None,
     ) -> ActiveRun:
         """Prepare and start a run without waiting for completion."""
         hooks = callbacks or RunCallbacks()
-        prepared = self.prepare(snapshot, parent_directory, run_id, compilation)
+        prepared = self.prepare(snapshot, parent_directory, run_id, compilation, workspace)
         handle = self.backend.start(prepared, hooks)
         return ActiveRun(prepared=prepared, handle=handle)
 
@@ -147,6 +151,23 @@ class AnalysisService:
         callbacks: RunCallbacks,
     ) -> RunOutcome:
         bag = DiagnosticBag()
+        analysis_time = _scan_log(inventory.log_path, bag)
+
+        def outcome(
+            mapped: MappedResult | None = None,
+            recovered: RecoveredResult | None = None,
+            published: object | None = None,
+        ) -> RunOutcome:
+            return RunOutcome(
+                compilation=compilation,
+                inventory=inventory,
+                mapped=mapped,
+                recovered=recovered,
+                diagnostics=bag.items,
+                published=published,
+                analysis_time=analysis_time,
+            )
+
         if handle.cancelled:
             bag.error("run.cancelled", "the solver run was cancelled")
         elif inventory.exit_code not in (0, None):
@@ -161,23 +182,11 @@ class AnalysisService:
             bag.error("run.artifacts", "the solver produced no result artifacts")
 
         if bag.has_errors():
-            return RunOutcome(
-                compilation=compilation,
-                inventory=inventory,
-                mapped=None,
-                recovered=None,
-                diagnostics=bag.items,
-            )
+            return outcome()
 
         if not handle.workspace.manifest_path.is_file():
             bag.error("run.manifest", "the run manifest is missing")
-            return RunOutcome(
-                compilation=compilation,
-                inventory=inventory,
-                mapped=None,
-                recovered=None,
-                diagnostics=bag.items,
-            )
+            return outcome()
         manifest = json.loads(handle.workspace.manifest_path.read_text(encoding="utf-8"))
 
         callbacks.state(RunState.COLLECTING)
@@ -185,13 +194,7 @@ class AnalysisService:
             datasets = self.reader.read(inventory)
         except Exception as error:
             bag.error("run.reader", f"could not read result datasets: {error}")
-            return RunOutcome(
-                compilation=compilation,
-                inventory=inventory,
-                mapped=None,
-                recovered=None,
-                diagnostics=bag.items,
-            )
+            return outcome()
 
         callbacks.state(RunState.MAPPING)
         mapped, mapping_diagnostics = map_datasets(datasets, manifest, self.catalog)
@@ -199,26 +202,30 @@ class AnalysisService:
         recovered = recover(mapped, manifest, self.catalog)
         bag.extend(recovered.diagnostics)
         if bag.has_errors():
-            return RunOutcome(
-                compilation=compilation,
-                inventory=inventory,
-                mapped=mapped,
-                recovered=recovered,
-                diagnostics=bag.items,
-            )
+            return outcome(mapped, recovered)
 
         published = None
         if self.publisher is not None:
             callbacks.state(RunState.PUBLISHING)
             publish = getattr(self.publisher, "publish", None)
             if publish is not None:
-                published = publish(recovered, handle.workspace)
+                try:
+                    published = publish(recovered, handle.workspace)
+                except Exception as error:
+                    bag.error("run.publish", f"could not publish results: {error}")
+        if bag.has_errors():
+            return outcome(mapped, recovered)
         callbacks.state(RunState.COMPLETED)
-        return RunOutcome(
-            compilation=compilation,
-            inventory=inventory,
-            mapped=mapped,
-            recovered=recovered,
-            diagnostics=bag.items,
-            published=published,
-        )
+        return outcome(mapped, recovered, published)
+
+
+def _scan_log(log_path: object, bag: DiagnosticBag) -> float | None:
+    """Parse a run log into diagnostics and return the solver-reported analysis time."""
+    if log_path is None:
+        return None
+    path = Path(log_path)
+    if not path.is_file():
+        return None
+    scan = parse_log(path.read_text(encoding="utf-8", errors="replace"))
+    bag.extend(scan.diagnostics)
+    return scan.analysis_time

@@ -40,7 +40,7 @@ def write_prepared_run(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    command_line = (executable, "-f", workspace.input_path.name, "-np")
+    command_line = (executable, "-f", workspace.input_path.name, "-nu")
     return PreparedRun(
         workspace=workspace,
         compilation=compilation,

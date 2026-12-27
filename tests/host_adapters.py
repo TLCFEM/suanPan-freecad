@@ -11,6 +11,7 @@ for six-, eight-, and twenty-node cells. The script prints ``HOST-ADAPTERS-OK`` 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sys
@@ -296,6 +297,62 @@ def _check_shell_and_quadratic_extraction() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_export_input() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.hostrun import export_model_input
+
+    document, analysis = _volume_document("hexa20")
+    try:
+        with tempfile.TemporaryDirectory(prefix="suanpan-export-") as temporary:
+            root = Path(temporary)
+            file_target = root / "custom.supan"
+            file_outcome = export_model_input(document, analysis, file_target)
+            _check(file_outcome.succeeded, "file export reported failure")
+            _check(file_outcome.input_path == file_target, "file export path changed")
+            _check(file_outcome.manifest_path is None, "file export wrote a manifest")
+            deck = file_target.read_text(encoding="utf-8")
+            _check("element C3D20 " in deck, "exported deck lost the quadratic formulation")
+            _check(str(root) not in deck, "exported deck contains an absolute temporary path")
+            _check(file_outcome.compilation.deck == deck, "exported deck differs from compilation")
+
+            folder_target = root / "exported"
+            folder_outcome = export_model_input(document, analysis, folder_target)
+            _check(folder_outcome.succeeded, "folder export reported failure")
+            _check(
+                folder_outcome.input_path == folder_target / "model.supan",
+                "folder export deck has the wrong path",
+            )
+            _check(
+                folder_outcome.manifest_path == folder_target / "manifest.json",
+                "folder export manifest has the wrong path",
+            )
+            _check(
+                folder_outcome.input_path.read_text(encoding="utf-8") == deck,
+                "file and folder exports are not deterministic",
+            )
+            manifest = json.loads(folder_outcome.manifest_path.read_text(encoding="utf-8"))
+            _check(manifest["input"]["filename"] == "model.supan", "manifest filename is wrong")
+            _check(
+                manifest["input"]["path"] == str(folder_outcome.input_path),
+                "manifest input path is wrong",
+            )
+            _check(
+                manifest["input"]["sha256"] == hashlib.sha256(deck.encode("utf-8")).hexdigest(),
+                "manifest input hash does not match the exported deck",
+            )
+            _check(
+                manifest["completion"]["status"] == "compiled",
+                "exported manifest must remain uncomputed",
+            )
+            _check(
+                sorted(path.name for path in folder_target.iterdir())
+                == ["manifest.json", "model.supan"],
+                "folder export wrote unexpected files",
+            )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 class _Workspace:
     def __init__(self, manifest_path: Path) -> None:
         self.manifest_path = manifest_path
@@ -400,6 +457,7 @@ def main() -> int:
     try:
         _check_solver_properties()
         _check_shell_and_quadratic_extraction()
+        _check_export_input()
         _check_publication("tria6", _face_nodes("tria6"))
         _check_publication("quad8", _face_nodes("quad8"))
         _check_publication("hexa20", _hexa20_nodes())

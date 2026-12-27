@@ -98,7 +98,8 @@ All example documents contain an uncomputed suanPan analysis and no result objec
 3. Choose `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `nlgeom` (off by default), and
    the exported fields in the solver's `Output` property.
 4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
-   directory, live solver output, elapsed time, and diagnostics. FreeCAD's standard
+   directory, live solver output, elapsed time, and diagnostics. To inspect or share the generated
+   model without solving, use **suanPan → Export suanPan model input**. FreeCAD's standard
    **Solve → Run Solver** action is also supported and uses the same extraction, solver, and
    publication pipeline through the FEM solver framework.
 5. The result is published as a native `Fem::FemResultObjectPython` with displacement, stress,
@@ -110,6 +111,12 @@ All example documents contain an uncomputed suanPan analysis and no result objec
 The GUI run is asynchronous: the solver executes in a separate process, and the document is only
 touched on the host thread after the process has exited. **Cancel** terminates the process and
 never publishes a partial result. **Open log** opens `solver.log` from the run directory.
+
+**suanPan → Export suanPan model input** runs the active analysis through the same extraction,
+resolution, lowering, validation, and compilation pipeline as a solver run, then writes the
+deterministic input deck to the file chosen in the save dialog. Exporting does not probe or start
+a suanPan executable and does not modify the document or publish results. A destination directory
+instead of a file receives `model.supan` and a `manifest.json` recording the compiled input.
 
 **suanPan → Import suanPan results** attaches a finished run directory to the active analysis
 without re-running the solver. This detached import rebuilds the result mesh from the run manifest
@@ -138,7 +145,16 @@ A cancelled or failed run keeps its directory for diagnosis. Workspace retention
 The same services are available from `freecadcmd`:
 
 ```python
-from suanpan_fem.adapters.freecad.hostrun import import_run_directory, run_blocking
+from suanpan_fem.adapters.freecad.hostrun import (
+    export_model_input,
+    import_run_directory,
+    run_blocking,
+)
+
+# Compile without requiring or executing suanPan.
+exported = export_model_input(document, analysis, "/path/to/model.supan")
+# Passing a directory writes model.supan and manifest.json inside it.
+folder = export_model_input(document, analysis, "/path/to/export-folder")
 
 host_run, outcome = run_blocking(document, analysis, executable="/path/to/suanPan")
 if not outcome.succeeded:
@@ -209,8 +225,8 @@ pytest tests/test_host_integration.py
 ```
 
 The FreeCAD adapter tests verify solver properties, shell and membrane extraction, plane-type
-injection, legacy face-mesh fallback, quadratic mesh extraction, and quadratic/shell result
-publication; they need only `freecadcmd`:
+injection, legacy face-mesh fallback, quadratic mesh extraction, model-input export to file and
+folder destinations, and quadratic/shell result publication; they need only `freecadcmd`:
 
 ```bash
 SUANPAN_FREECADCMD=/path/to/freecadcmd \

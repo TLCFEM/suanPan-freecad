@@ -48,6 +48,10 @@ installation** runs a one-element deck and verifies that the resulting VTM datas
 - `examples/revolved_frame_270_elastic.FCStd`: the DKTS3-inspired 2D D-frame profile revolved
   270° around the Y axis, meshed from the CAD solid with Gmsh, fixed at the 0° angular end and
   loaded circumferentially at the 270° end.
+- `examples/plane_stress_plate_elastic.FCStd`: a 120 × 80 mm plate with a 20 mm central hole,
+  meshed from the CAD face with Gmsh triangular membrane elements, fixed on the left edge and
+  loaded in tension on the right edge. The 2D membrane material is compiled as a 3D `Elastic3D`
+  model with the suanPan `PlaneStress` wrapper.
 
 Both example documents contain an uncomputed suanPan analysis and no result objects.
 
@@ -129,7 +133,10 @@ FreeCAD-free and directly testable.
 Framework values are SI (`m`, `N`, `Pa`, `kg/m³`) and are converted at the FreeCAD boundary
 (`mm`, `MPa`). Stress and strain use suanPan's `[xx, yy, zz, xy, yz, xz]` storage order, which is
 reordered to FreeCAD's `[xx, yy, zz, xy, xz, yz]` during recovery. Compiled decks contain no
-timestamps or absolute temporary paths.
+timestamps or absolute temporary paths. Membrane formulations always use a 3D elastic material
+model: the deck declares `Elastic3D` and wraps it in suanPan's `PlaneStress` or `PlaneStrain`
+material depending on the `plane_type` material parameter (`0` selects plane stress, the default;
+`1` selects plane strain).
 
 ### Validation
 

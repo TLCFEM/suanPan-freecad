@@ -148,6 +148,14 @@ SUANPAN_EXECUTABLE=/path/to/suanPan \
 pytest tests/test_host_integration.py
 ```
 
+Solver-backed regression tests for the advertised solid and membrane fields are also opt-in and
+need an interpreter with VTK (such as FreeCAD's bundled Python):
+
+```bash
+SUANPAN_EXECUTABLE=/path/to/suanPan \
+PYTHONPATH="$PWD" /path/to/FreeCAD/usr/bin/python -m pytest tests/test_solver_regression.py
+```
+
 It builds a linear tetrahedral analysis, extracts it, runs suanPan, publishes a result, saves the
 document, and reloads it to verify that the native result survives the round trip. The script can
 also be executed directly:

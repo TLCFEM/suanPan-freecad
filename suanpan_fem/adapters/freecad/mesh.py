@@ -27,11 +27,14 @@ def mm_to_metres() -> float:
 _VOLUME_TOPOLOGY: Mapping[int, str] = {
     4: "tetra4",
     8: "hexa8",
+    20: "hexa20",
 }
 
 _FACE_TOPOLOGY: Mapping[int, str] = {
     3: "tria3",
+    6: "tria6",
     4: "quad4",
+    8: "quad8",
 }
 
 
@@ -83,9 +86,9 @@ def extract_mesh(
 ) -> tuple[MeshExtraction | None, tuple]:
     """Extract a host mesh into an SI, canonical-order mesh snapshot.
 
-    Only linear volume (tetra4, hexa8) and face (tria3, quad4) elements are supported. Elements
-    with unsupported node counts are reported as diagnostics and excluded; if no supported
-    element remains the extraction fails.
+    Supported volume elements are tetra4, hexa8, and hexa20; supported face elements are tria3,
+    tria6, quad4, and quad8. Elements with unsupported node counts are reported as diagnostics and
+    excluded; if no supported element remains the extraction fails.
     """
     bag = DiagnosticBag()
     fem_mesh = getattr(mesh_obj, "FemMesh", None)
@@ -156,7 +159,7 @@ def extract_mesh(
     if not cells:
         bag.error(
             "freecad.mesh.no_supported",
-            "the mesh contains no supported linear elements",
+            "the mesh contains no supported elements",
             _origin(document, mesh_obj),
         )
         return None, bag.items

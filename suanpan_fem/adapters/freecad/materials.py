@@ -79,8 +79,13 @@ def extract_materials(
     member: object,
     mesh_cells: Sequence[str],
     document: str,
+    plane_type: int | None = None,
 ) -> tuple[tuple[MaterialAssignment, ...], tuple]:
-    """Convert FreeCAD material objects into framework material assignments."""
+    """Convert FreeCAD material objects into framework material assignments.
+
+    When *plane_type* is supplied, it records the 2D stress state selected by the analysis model
+    space for every extracted material assignment.
+    """
     bag = DiagnosticBag()
     entries = list(getattr(member, "mats_linear", ()) or ())
     known_cells = set(mesh_cells)
@@ -94,6 +99,8 @@ def extract_materials(
             continue
         origin = _origin(document, obj)
         parameters = _material_parameters(obj)
+        if plane_type is not None:
+            parameters["plane_type"] = plane_type
         if not parameters.get("young_modulus"):
             bag.error(
                 "freecad.material.elastic",

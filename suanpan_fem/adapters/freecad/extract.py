@@ -25,6 +25,8 @@ __all__ = ["ExtractionError", "extract_snapshot", "select_mesh"]
 
 _SOLID_DOFS = ("UX", "UY", "UZ")
 _MEMBRANE_DOFS = ("UX", "UY")
+_SHELL_DOFS = ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
+_MODEL_SPACES = ("3D", "plane stress", "plane strain")
 
 _SUPPORTED_TYPES = (
     "Fem::FemMeshObject",
@@ -115,14 +117,20 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
 
     snapshot_mesh = extraction.snapshot
     cell_ids = tuple(cell.key for cell in snapshot_mesh.cells)
-    active_dofs = _active_dofs(extraction)
+    model_space, analysis_dimension = _analysis_space(
+        solver, extraction, bag, document_id, mesh_obj
+    )
+    active_dofs = _active_dofs(extraction, model_space)
+    plane_type = None
+    if analysis_dimension == 2:
+        plane_type = 1 if model_space == "plane strain" else 0
 
     material_assignments, material_diagnostics = materials.extract_materials(
-        member, cell_ids, document_id
+        member, cell_ids, document_id, plane_type=plane_type
     )
     bag.extend(material_diagnostics)
     section_assignments, section_diagnostics = materials.extract_sections(
-        member, cell_ids, snapshot_mesh.dimension, document_id
+        member, cell_ids, analysis_dimension, document_id
     )
     bag.extend(section_diagnostics)
     supports, support_diagnostics = conditions.extract_supports(
@@ -138,8 +146,9 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
     analysis_settings = AnalysisSettings(
         procedure="linear_static",
         outputs=tuple(OutputRequest(key, OutputStrategy.FINAL_SNAPSHOT) for key in outputs),
-        dimension=snapshot_mesh.dimension,
+        dimension=analysis_dimension,
         controls={},
+        nlgeom=_nlgeom(solver),
     )
     preferences = SolverPreferences(
         name="suanPan",
@@ -163,10 +172,47 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
     return snapshot, bag.items
 
 
-def _active_dofs(extraction: mesh.MeshExtraction) -> tuple[str, ...]:
-    if extraction.dimension == 2:
-        return _MEMBRANE_DOFS
-    return _SOLID_DOFS
+def _analysis_space(
+    solver: object | None,
+    extraction: mesh.MeshExtraction,
+    bag: DiagnosticBag,
+    document: str,
+    mesh_obj: object,
+) -> tuple[str, int]:
+    raw = getattr(solver, "ModelSpace", None) if solver is not None else None
+    if raw in _MODEL_SPACES:
+        model_space = str(raw)
+    elif extraction.dimension == 3:
+        model_space = "3D"
+    else:
+        # Analyses saved before ModelSpace existed used face meshes as membranes.
+        model_space = "plane stress"
+    if extraction.dimension == 3 and model_space != "3D":
+        bag.error(
+            "freecad.model_space.mesh",
+            f"ModelSpace {model_space!r} requires a face mesh, but the selected mesh has "
+            "volume elements",
+            _origin(document, mesh_obj),
+        )
+        return "3D", 3
+    if extraction.dimension == 2 and model_space != "3D":
+        return model_space, 2
+    return model_space, 3
+
+
+def _active_dofs(extraction: mesh.MeshExtraction, model_space: str) -> tuple[str, ...]:
+    if extraction.dimension == 3:
+        return _SOLID_DOFS
+    if model_space == "3D":
+        return _SHELL_DOFS
+    return _MEMBRANE_DOFS
+
+
+def _nlgeom(solver: object | None) -> bool:
+    if solver is None:
+        return False
+    value = getattr(solver, "nlgeom", getattr(solver, "GeometricalNonlinearity", False))
+    return bool(value)
 
 
 def _requested_outputs(solver: object | None) -> tuple[str, ...]:

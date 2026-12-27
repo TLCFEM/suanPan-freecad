@@ -8,9 +8,10 @@ from femsolver import run, solverbase
 
 from . import tasks
 
-__all__ = ["ANALYSIS_TYPES", "OUTPUT_REQUESTS", "Proxy", "ViewProxy", "create"]
+__all__ = ["ANALYSIS_TYPES", "MODEL_SPACES", "OUTPUT_REQUESTS", "Proxy", "ViewProxy", "create"]
 
 ANALYSIS_TYPES = ("static",)
+MODEL_SPACES = ("3D", "plane stress", "plane strain")
 OUTPUT_REQUESTS = ("U", "S", "U,S", "U,S,E")
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
 
@@ -40,6 +41,23 @@ class Proxy(solverbase.Proxy):
         )
         obj.AnalysisType = list(ANALYSIS_TYPES)
         obj.AnalysisType = ANALYSIS_TYPES[0]
+
+        obj.addProperty(
+            "App::PropertyEnumeration",
+            "ModelSpace",
+            "suanPan",
+            "Geometric model space: 3D uses solids for volume meshes and shells for face meshes",
+        )
+        obj.ModelSpace = list(MODEL_SPACES)
+        obj.ModelSpace = MODEL_SPACES[0]
+
+        obj.addProperty(
+            "App::PropertyBool",
+            "nlgeom",
+            "suanPan",
+            "Use geometrically nonlinear kinematics; disabled runs linear small-strain analysis",
+        )
+        obj.nlgeom = False
 
         obj.addProperty(
             "App::PropertyFile",

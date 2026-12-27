@@ -21,6 +21,7 @@ from suanpan_fem.framework.model import (
     DocumentIdentity,
     DocumentSnapshot,
     DofValue,
+    FormulationAssignment,
     MaterialAssignment,
     MeshSnapshot,
     NodeRecord,
@@ -91,6 +92,57 @@ def _hexa_coordinates() -> dict[str, tuple[float, float, float]]:
         "7": (1.0, 1.0, 1.0),
         "8": (0.0, 1.0, 1.0),
     }
+
+
+def _material(plane_type: int | None = None, cells: tuple[str, ...] = ("1",)) -> MaterialAssignment:
+    parameters: dict[str, object] = {
+        "young_modulus": megapascal.quantity(210_000.0),
+        "poissons_ratio": 0.3,
+    }
+    if plane_type is not None:
+        parameters["plane_type"] = plane_type
+    return MaterialAssignment(_ref("material", "1"), "linear_elastic", parameters, cells, ORIGIN)
+
+
+def _section(cells: tuple[str, ...] = ("1",)) -> SectionAssignment:
+    return SectionAssignment(
+        _ref("section", "1"),
+        "shell_thickness",
+        {"thickness": millimetre.quantity(10.0)},
+        cells,
+        ORIGIN,
+    )
+
+
+def _membrane_snapshot(
+    topology: str,
+    coordinates: dict[str, tuple[float, float, float]],
+    cells: tuple[CellRecord, ...],
+    supports: tuple[SupportCondition, ...],
+    *,
+    plane_type: int = 0,
+    nlgeom: bool = False,
+    outputs: tuple[str, ...] = ("U", "S", "E"),
+) -> DocumentSnapshot:
+    mesh = MeshSnapshot("mesh", 2, _nodes(coordinates), cells)
+    cell_ids = tuple(cell.key for cell in cells)
+    analysis = AnalysisSettings(
+        "linear_static",
+        tuple(OutputRequest(key) for key in outputs),
+        2,
+        nlgeom=nlgeom,
+    )
+    return DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        mesh,
+        (),
+        (_material(plane_type, cell_ids),),
+        (_section(cell_ids),),
+        supports,
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+    )
 
 
 def _prescribed_hexa(material: MaterialAssignment) -> DocumentSnapshot:
@@ -347,3 +399,347 @@ def test_two_material_region_stress_is_exported_in_grouped_blocks(tmp_path: Path
     assert any(item.code == "map.output.averaged" for item in outcome.diagnostics)
     blocks = [item for item in outcome.inventory.blocks if item.artifact.name == "S.vtm"]
     assert {item.name for item in blocks} == {"Material 1", "Material 2"}
+
+
+def test_cp3_triangle_uniaxial_advertises_displacement_and_stress(tmp_path: Path) -> None:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (0.0, 1.0, 0.0),
+    }
+    cells = (CellRecord(_ref("cell", "1"), "tria3", 1, ("1", "2", "3"), ORIGIN),)
+    active = ("UX", "UY")
+    supports = (
+        _support("x0", "fixed", ("1", "3"), (("UX", 0.0),), active),
+        _support("y0", "fixed", ("1", "2"), (("UY", 0.0),), active),
+        _support("x1", "prescribed_displacement", ("2",), (("UX", 0.001),), active),
+    )
+    snapshot = _membrane_snapshot("tria3", coordinates, cells, supports, outputs=("U", "S"))
+    outcome = _run(snapshot, tmp_path)
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S"}
+    assert fields["U"].values["2"][0] == pytest.approx(0.001, rel=1.0e-9)
+    for node in ("1", "3"):
+        assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
+    for value in fields["S"].values.values():
+        assert value[0] == pytest.approx(210.0e6, rel=1.0e-6)
+        assert value[1:] == pytest.approx((0.0,) * 5, abs=1.0)
+
+
+@pytest.mark.parametrize("nlgeom", [False, True])
+def test_cp6_two_triangle_patch_reports_displacement_stress_and_strain(
+    tmp_path: Path, nlgeom: bool
+) -> None:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (1.0, 1.0, 0.0),
+        "4": (0.0, 1.0, 0.0),
+        "5": (0.5, 0.0, 0.0),
+        "6": (1.0, 0.5, 0.0),
+        "7": (0.5, 1.0, 0.0),
+        "8": (0.0, 0.5, 0.0),
+        "9": (0.5, 0.5, 0.0),
+    }
+    cells = (
+        CellRecord(_ref("cell", "1"), "tria6", 1, ("1", "2", "3", "5", "6", "9"), ORIGIN),
+        CellRecord(_ref("cell", "2"), "tria6", 2, ("1", "3", "4", "9", "7", "8"), ORIGIN),
+    )
+    active = ("UX", "UY")
+    supports = (
+        _support("x0", "fixed", ("1", "4", "8"), (("UX", 0.0),), active),
+        _support("y0", "fixed", ("1", "2", "5"), (("UY", 0.0),), active),
+        _support(
+            "x1",
+            "prescribed_displacement",
+            ("2", "3", "6"),
+            (("UX", 0.001),),
+            active,
+        ),
+    )
+    outcome = _run(
+        _membrane_snapshot("tria6", coordinates, cells, supports, nlgeom=nlgeom),
+        tmp_path,
+    )
+    assert outcome.compilation.manifest["analysis"]["nlgeom"] is nlgeom
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    for node in ("2", "3", "6"):
+        assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-9)
+    for node in ("1", "4", "8"):
+        assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
+    for value in fields["S"].values.values():
+        assert value[0] == pytest.approx(210.0e6, rel=2.0e-3)
+        assert value[1] == pytest.approx(0.0, abs=1.0e4)
+        assert value[2] == pytest.approx(0.0, abs=1.0e4)
+    for value in fields["E"].values.values():
+        assert value[0] == pytest.approx(0.001, rel=2.0e-3)
+        assert value[1] == pytest.approx(-0.0003, rel=5.0e-2)
+        assert value[2] == pytest.approx(-0.0003, rel=5.0e-2)
+
+
+@pytest.mark.parametrize("nlgeom", [False, True])
+def test_cp8_quadratic_membrane_uniaxial_patch(tmp_path: Path, nlgeom: bool) -> None:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (1.0, 1.0, 0.0),
+        "4": (0.0, 1.0, 0.0),
+        "5": (0.5, 0.0, 0.0),
+        "6": (1.0, 0.5, 0.0),
+        "7": (0.5, 1.0, 0.0),
+        "8": (0.0, 0.5, 0.0),
+    }
+    cells = (CellRecord(_ref("cell", "1"), "quad8", 1, tuple(coordinates), ORIGIN),)
+    active = ("UX", "UY")
+    supports = (
+        _support("x0", "fixed", ("1", "4", "8"), (("UX", 0.0),), active),
+        _support("y0", "fixed", ("1", "2", "5"), (("UY", 0.0),), active),
+        _support(
+            "x1",
+            "prescribed_displacement",
+            ("2", "3", "6"),
+            (("UX", 0.001),),
+            active,
+        ),
+    )
+    outcome = _run(
+        _membrane_snapshot("quad8", coordinates, cells, supports, nlgeom=nlgeom),
+        tmp_path,
+    )
+    assert outcome.compilation.manifest["analysis"]["nlgeom"] is nlgeom
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    for node in ("2", "3", "6"):
+        assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-9)
+    for node in ("1", "4", "8"):
+        assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
+    for value in fields["S"].values.values():
+        assert value[0] == pytest.approx(210.0e6, rel=2.0e-3)
+        assert value[1] == pytest.approx(0.0, abs=1.0e4)
+        assert value[2] == pytest.approx(0.0, abs=1.0e4)
+    for value in fields["E"].values.values():
+        assert value[0] == pytest.approx(0.001, rel=2.0e-3)
+        assert value[1] == pytest.approx(-0.0003, rel=5.0e-2)
+
+
+def test_c3d4_tetrahedron_uniaxial_reports_all_fields(tmp_path: Path) -> None:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (0.0, 1.0, 0.0),
+        "4": (0.0, 0.0, 1.0),
+    }
+    mesh = MeshSnapshot(
+        "mesh",
+        3,
+        _nodes(coordinates),
+        (CellRecord(_ref("cell", "1"), "tetra4", 1, tuple(coordinates), ORIGIN),),
+    )
+    active = ("UX", "UY", "UZ")
+    supports = (
+        _support("x0", "fixed", ("1", "3", "4"), (("UX", 0.0),), active),
+        _support("y0", "fixed", ("1", "2", "4"), (("UY", 0.0),), active),
+        _support("z0", "fixed", ("1", "2", "3"), (("UZ", 0.0),), active),
+        _support("x1", "prescribed_displacement", ("2",), (("UX", 0.001),), active),
+    )
+    analysis = AnalysisSettings(
+        "linear_static",
+        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
+        3,
+    )
+    snapshot = DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        mesh,
+        (),
+        (_material(),),
+        (),
+        supports,
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+    )
+    outcome = _run(snapshot, tmp_path)
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    assert fields["U"].values["2"][0] == pytest.approx(0.001, rel=1.0e-9)
+    for value in fields["S"].values.values():
+        assert value[0] == pytest.approx(210.0e6, rel=1.0e-6)
+        assert value[1:] == pytest.approx((0.0,) * 5, abs=1.0)
+    for value in fields["E"].values.values():
+        assert value[0] == pytest.approx(0.001, rel=1.0e-6)
+        assert value[1] == pytest.approx(-0.0003, rel=1.0e-5)
+        assert value[2] == pytest.approx(-0.0003, rel=1.0e-5)
+
+
+@pytest.mark.parametrize("nlgeom", [False, True])
+def test_c3d20_quadratic_solid_uniaxial_patch(tmp_path: Path, nlgeom: bool) -> None:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (1.0, 1.0, 0.0),
+        "4": (0.0, 1.0, 0.0),
+        "5": (0.0, 0.0, 1.0),
+        "6": (1.0, 0.0, 1.0),
+        "7": (1.0, 1.0, 1.0),
+        "8": (0.0, 1.0, 1.0),
+        "9": (0.5, 0.0, 0.0),
+        "10": (1.0, 0.5, 0.0),
+        "11": (0.5, 1.0, 0.0),
+        "12": (0.0, 0.5, 0.0),
+        "13": (0.5, 0.0, 1.0),
+        "14": (1.0, 0.5, 1.0),
+        "15": (0.5, 1.0, 1.0),
+        "16": (0.0, 0.5, 1.0),
+        "17": (0.0, 0.0, 0.5),
+        "18": (1.0, 0.0, 0.5),
+        "19": (1.0, 1.0, 0.5),
+        "20": (0.0, 1.0, 0.5),
+    }
+    mesh = MeshSnapshot(
+        "mesh",
+        3,
+        _nodes(coordinates),
+        (CellRecord(_ref("cell", "1"), "hexa20", 1, tuple(coordinates), ORIGIN),),
+    )
+    active = ("UX", "UY", "UZ")
+    x0 = ("1", "4", "5", "8", "12", "16", "17", "20")
+    y0 = ("1", "2", "5", "6", "9", "13", "17", "18")
+    z0 = ("1", "2", "3", "4", "9", "10", "11", "12")
+    x1 = ("2", "3", "6", "7", "10", "14", "18", "19")
+    supports = (
+        _support("x0", "fixed", x0, (("UX", 0.0),), active),
+        _support("y0", "fixed", y0, (("UY", 0.0),), active),
+        _support("z0", "fixed", z0, (("UZ", 0.0),), active),
+        _support("x1", "prescribed_displacement", x1, (("UX", 0.001),), active),
+    )
+    analysis = AnalysisSettings(
+        "linear_static",
+        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
+        3,
+        nlgeom=nlgeom,
+    )
+    snapshot = DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        mesh,
+        (),
+        (_material(),),
+        (),
+        supports,
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+    )
+    outcome = _run(snapshot, tmp_path)
+    assert outcome.compilation.manifest["analysis"]["nlgeom"] is nlgeom
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    for node in x0:
+        assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
+    for node in x1:
+        assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-9)
+    for value in fields["S"].values.values():
+        assert value[0] == pytest.approx(210.0e6, rel=2.0e-3)
+        assert value[1] == pytest.approx(0.0, abs=1.0e4)
+        assert value[2] == pytest.approx(0.0, abs=1.0e4)
+    for value in fields["E"].values.values():
+        assert value[0] == pytest.approx(0.001, rel=2.0e-3)
+        assert value[1] == pytest.approx(-0.0003, rel=5.0e-2)
+        assert value[2] == pytest.approx(-0.0003, rel=5.0e-2)
+
+
+def _shell_snapshot(topology: str, formulation: str, *, nlgeom: bool) -> DocumentSnapshot:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (2.0, 0.0, 0.0),
+        "4": (0.0, 1.0, 0.0),
+        "5": (1.0, 1.0, 0.0),
+        "6": (2.0, 1.0, 0.0),
+    }
+    if topology == "tria3":
+        cells = (
+            CellRecord(_ref("cell", "1"), "tria3", 1, ("1", "2", "5"), ORIGIN),
+            CellRecord(_ref("cell", "2"), "tria3", 2, ("1", "5", "4"), ORIGIN),
+            CellRecord(_ref("cell", "3"), "tria3", 3, ("2", "3", "6"), ORIGIN),
+            CellRecord(_ref("cell", "4"), "tria3", 4, ("2", "6", "5"), ORIGIN),
+        )
+    else:
+        cells = (
+            CellRecord(_ref("cell", "1"), "quad4", 1, ("1", "2", "5", "4"), ORIGIN),
+            CellRecord(_ref("cell", "2"), "quad4", 2, ("2", "3", "6", "5"), ORIGIN),
+        )
+    cell_ids = tuple(cell.key for cell in cells)
+    mesh = MeshSnapshot("mesh", 2, _nodes(coordinates), cells)
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        "linear_elastic",
+        {"young_modulus": megapascal.quantity(210_000.0), "poissons_ratio": 0.3},
+        cell_ids,
+        ORIGIN,
+    )
+    section = _section(cell_ids)
+    formulation_assignment = FormulationAssignment(
+        _ref("formulation", "1"), formulation, cell_ids, ORIGIN
+    )
+    active = ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
+    supports = (
+        _support(
+            "x0",
+            "fixed",
+            ("1", "4"),
+            (("UX", 0.0), ("UY", 0.0), ("UZ", 0.0), ("ROTX", 0.0), ("ROTY", 0.0), ("ROTZ", 0.0)),
+            active,
+        ),
+        _support(
+            "x1",
+            "prescribed_displacement",
+            ("3", "6"),
+            (("UX", 0.001),),
+            active,
+        ),
+    )
+    analysis = AnalysisSettings(
+        "linear_static",
+        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
+        3,
+        nlgeom=nlgeom,
+    )
+    return DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        mesh,
+        (formulation_assignment,),
+        (material,),
+        (section,),
+        supports,
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("topology", "formulation"),
+    [("tria3", "shell.dkts3"), ("quad4", "shell.s4"), ("quad4", "shell.sgcms")],
+)
+@pytest.mark.parametrize("nlgeom", [False, True])
+def test_shell_formulations_export_displacement_stress_and_strain(
+    tmp_path: Path, topology: str, formulation: str, nlgeom: bool
+) -> None:
+    outcome = _run(_shell_snapshot(topology, formulation, nlgeom=nlgeom), tmp_path)
+    assert outcome.compilation.manifest["analysis"]["nlgeom"] is nlgeom
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    for node in ("3", "6"):
+        assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-6)
+    for node in ("1", "4"):
+        assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
+    assert max(abs(value[0]) for value in fields["S"].values.values()) > 10.0e6
+    assert max(abs(value[0]) for value in fields["E"].values.values()) > 1.0e-4
+    assert any(value[1] != 0.0 or value[2] != 0.0 for value in fields["S"].values.values())

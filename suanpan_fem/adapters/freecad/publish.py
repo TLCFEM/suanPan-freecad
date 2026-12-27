@@ -178,9 +178,16 @@ def _build_result_mesh(
             float(coordinates[2]) * _MM_PER_M,
             int(item["host_index"]),
         )
-    volume_topologies = {"tetra4", "hexa8"}
-    for element_id, topology, connectivity in cell_entries:
-        if topology in volume_topologies:
+    from ...catalog.registry import CATALOG
+
+    for element_id, topology_key, connectivity in cell_entries:
+        try:
+            topology = CATALOG.topology(topology_key)
+        except KeyError as error:
+            raise PublicationError(
+                f"manifest cell topology {topology_key!r} is not declared in the catalog"
+            ) from error
+        if topology.domain_dimension == 3:
             fem_mesh.addVolume(connectivity, int(element_id))
         else:
             fem_mesh.addFace(connectivity, int(element_id))

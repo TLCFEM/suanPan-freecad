@@ -28,8 +28,8 @@ class DlgSettingsSuanPan(QtWidgets.QWidget):
         layout.addRow("suanPan executable", row)
 
         hint = QtWidgets.QLabel(
-            "The solver object's Executable property takes precedence, then the "
-            "SUANPAN_EXECUTABLE environment variable, then this setting, then PATH.",
+            "The solver object's Executable property takes precedence, then this setting, "
+            "then the SUANPAN_EXECUTABLE environment variable, then PATH.",
             self,
         )
         hint.setWordWrap(True)

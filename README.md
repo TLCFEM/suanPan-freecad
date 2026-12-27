@@ -13,6 +13,74 @@ FreeCAD mesh, and publishes native FreeCAD FEM result objects.
 - a suanPan build with **VTK support enabled** (verified with suanPan 4.4.1 / VTK 9.7)
 - Python 3.13 or newer (matching the FreeCAD 26.3 interpreter)
 
+## Installation
+
+Install the package as a FreeCAD addon by linking the package directory into the user `Mod`
+directory:
+
+```bash
+ln -s "$PWD/suanpan_fem" "$HOME/.local/share/FreeCAD/Mod/suanpan_fem"
+```
+
+For a bundled host, link it next to the other modules instead, for example:
+
+```bash
+ln -s "$PWD/suanpan_fem" /path/to/FreeCAD/usr/Mod/suanpan_fem
+```
+
+The suanPan executable is looked up in this order:
+
+1. the solver object's `Executable` property,
+2. the suanPan preference page (`BaseApp/Preferences/Mod/SuanPan/Executable`),
+3. the `SUANPAN_EXECUTABLE` environment variable,
+4. `suanpan` / `suanpan.sh` on `PATH`.
+
+The executable is probed before every run. A build without VTK support is rejected, because the
+result contract requires suanPan's VTK XML multiblock export.
+
+## Usage
+
+1. Create a FreeCAD FEM analysis with a supported linear mesh, a material, constraints, and loads.
+2. Add the solver with **suanPan → Create suanPan solver**.
+3. Choose the exported fields in the solver's `Output` property (`U`, `S`, or `U,S`).
+4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
+   directory, live solver output, elapsed time, and diagnostics.
+5. The result is published as a native `Fem::FemResultObjectPython` with displacement, stress,
+   von Mises, principal stresses, and statistics, exactly like other FreeCAD solvers.
+
+The GUI run is asynchronous: the solver executes in a separate process, and the document is only
+touched on the host thread after the process has exited. **Cancel** terminates the process and
+never publishes a partial result. **Open log** opens `solver.log` from the run directory.
+
+### Run directories
+
+Every run gets a new directory below the per-user cache path
+(`~/.cache/suanpan_fem/runs/run-<timestamp>/`) containing:
+
+```text
+run-<timestamp>/
+  model.supan      deterministic input deck
+  manifest.json    identity, unit, mapping, output, and completion records
+  solver.log       complete terminal output
+  results/         VTM snapshots and referenced VTU leaf datasets
+```
+
+A cancelled or failed run keeps its directory for diagnosis. Workspace retention is controlled by
+`WorkspacePolicy`.
+
+### Headless use
+
+The same services are available from `freecadcmd`:
+
+```python
+from suanpan_fem.adapters.freecad.hostrun import run_blocking
+
+host_run, outcome = run_blocking(document, analysis, executable="/path/to/suanPan")
+if not outcome.succeeded:
+    for diagnostic in outcome.diagnostics:
+        print(diagnostic.render())
+```
+
 ## Architecture
 
 The package is split into strict layers:
@@ -27,20 +95,24 @@ The package is split into strict layers:
 | `suanpan_fem.application` | use-case orchestration, workspaces, process lifecycle | all of the above |
 | `suanpan_fem.gui` | workbench, commands, status panel | `application`, FreeCAD GUI |
 
-`framework` and `catalog` never import FreeCAD, Qt, or VTK.
+`framework` and `catalog` never import FreeCAD, Qt, or VTK. Extraction captures every value needed
+for a run in an immutable snapshot, so compilation, execution, mapping, and validation are
+FreeCAD-free and directly testable.
 
-## Installation
+### Units and conventions
 
-```bash
-# install as a FreeCAD addon
-ln -s "$PWD/suanpan_fem" "$HOME/.local/share/FreeCAD/Mod/suanpan_fem"
-```
+Framework values are SI (`m`, `N`, `Pa`, `kg/m³`) and are converted at the FreeCAD boundary
+(`mm`, `MPa`). Stress and strain use suanPan's `[xx, yy, zz, xy, yz, xz]` storage order, which is
+reordered to FreeCAD's `[xx, yy, zz, xy, xz, yz]` during recovery. Compiled decks contain no
+timestamps or absolute temporary paths.
 
-The suanPan executable is looked up in this order:
+### Validation
 
-1. the `SUANPAN_EXECUTABLE` environment variable,
-2. the solver object's `Executable` property,
-3. `suanpan` / `suanpan.sh` on `PATH`.
+A zero exit code is necessary but not sufficient. A run is only published when the process was not
+cancelled, the log contains no fatal solver error, every requested VTM and referenced leaf dataset
+exists and is readable, required arrays and VTK cell types validate, and every point and cell maps
+uniquely to the source mesh. Incomplete output is retained in the run directory but never attached
+to the document.
 
 ## Development
 
@@ -51,8 +123,22 @@ ruff format --check .
 pytest
 ```
 
-The framework and catalog test suite runs without FreeCAD. Host-integration tests run with the
-bundled `freecadcmd` interpreter and a VTK-enabled suanPan binary.
+The framework, catalog, compiler, mapping, backend, and status tests run without FreeCAD. The
+headless host integration test is opt-in:
+
+```bash
+SUANPAN_FREECADCMD=/path/to/freecadcmd \
+SUANPAN_EXECUTABLE=/path/to/suanPan \
+pytest tests/test_host_integration.py
+```
+
+It builds a linear tetrahedral analysis, extracts it, runs suanPan, publishes a result, saves the
+document, and reloads it to verify that the native result survives the round trip. The script can
+also be executed directly:
+
+```bash
+PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
+```
 
 ## Scope
 
@@ -60,3 +146,14 @@ Initial support covers linear static analysis, linear membrane/solid/shell formu
 linear-elastic materials, fixed constraints, prescribed displacements, nodal forces, lowered
 surface pressure, and final-state VTK snapshot export into native FreeCAD mechanical result
 objects.
+
+Current limitations:
+
+- linear `tria3`, `quad4`, `tetra4`, and `hexa8` cells; higher-order elements are skipped with a
+  diagnostic;
+- membrane results export `U` and `S`; `E` is not advertised because the current suanPan membrane
+  output is empty;
+- shell stress requires a shell formulation/material combination that suanPan exports as valid
+  point data, and through-thickness values are never synthesised;
+- surface pressure is lowered to consistent nodal forces on planar or faceted boundary faces;
+- time-history recording is not implemented; each run publishes one final-state frame.

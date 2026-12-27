@@ -15,7 +15,7 @@ from ..framework.execution.protocol import (
     RunHandle,
     RunState,
 )
-from ..framework.model import DocumentSnapshot
+from ..framework.model import CompilationResult, DocumentSnapshot
 from .service import ActiveRun, AnalysisService, RunOutcome
 from .status import StatusTracker
 from .workspace import WorkspacePolicy
@@ -122,17 +122,27 @@ class AnalysisRunner:
         self,
         snapshot: DocumentSnapshot,
         run_id: str | None = None,
+        compilation: CompilationResult | None = None,
+        publisher: object | None = None,
     ) -> RunSession:
-        """Compile, prepare, and start one run without waiting for it."""
+        """Compile, prepare, and start one run without waiting for it.
+
+        A caller that already compiled the snapshot passes *compilation* to keep the
+        publisher fingerprint consistent. An optional *publisher* is installed on the
+        service before the run starts and is used when the result is finalised.
+        """
         identifier = run_id or self.new_run_id()
         workspace = self.workspace_policy.create(identifier)
         tracker = StatusTracker()
         callbacks = RunCallbacks(on_output=tracker.output, on_state=tracker.set_state)
+        if publisher is not None:
+            self.service.publisher = publisher
         active = self.service.begin(
             snapshot,
             workspace.directory.parent,
             identifier,
             callbacks,
+            compilation=compilation,
             workspace=workspace,
         )
         tracker.prepared(active.prepared)

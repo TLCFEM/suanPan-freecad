@@ -1,0 +1,145 @@
+"""Start asynchronous suanPan runs from a FreeCAD analysis on the host thread."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from ...application.runner import AnalysisRunner, RunSession
+from ...application.service import AnalysisService, RunOutcome
+from ...application.workspace import WorkspacePolicy, default_root
+from ...catalog.registry import CATALOG
+from ...framework.diagnostics import Diagnostic
+from ...framework.model import CompilationResult, DocumentSnapshot
+from ..suanpan.backend import SuanPanBackend
+from ..vtk.reader import VtkXmlReader
+from .extract import extract_snapshot
+from .preferences import executable_preference
+from .publish import FreeCADPublisher
+
+__all__ = [
+    "HostRun",
+    "analysis_of",
+    "run_blocking",
+    "solver_object",
+    "start_run",
+]
+
+
+@dataclass(slots=True)
+class HostRun:
+    """A started run together with the snapshot and compilation it came from."""
+
+    snapshot: DocumentSnapshot
+    compilation: CompilationResult
+    session: RunSession
+    diagnostics: tuple[Diagnostic, ...] = ()
+
+
+_SOLVER_MODULE = "suanpan_fem.adapters.freecad.solver"
+
+
+def solver_object(analysis: object) -> object | None:
+    """Return the suanPan solver object attached to *analysis*, if any."""
+    for obj in getattr(analysis, "Group", ()):
+        proxy = getattr(obj, "Proxy", None)
+        if type(proxy).__module__ == _SOLVER_MODULE:
+            return obj
+    return None
+
+
+def analysis_of(document: object, selected: object = None) -> object | None:
+    """Return the analysis to run, preferring one that contains *selected*."""
+    analyses = [obj for obj in getattr(document, "Objects", ()) if obj.TypeId == "Fem::FemAnalysis"]
+    if not analyses:
+        return None
+    if selected is not None:
+        if selected in analyses:
+            return selected
+        for analysis in analyses:
+            if _contains(analysis, selected):
+                return analysis
+    return analyses[0]
+
+
+def _contains(analysis: object, obj: object) -> bool:
+    group = getattr(analysis, "Group", ())
+    if obj in group:
+        return True
+    stack = list(getattr(obj, "InList", ()))
+    seen: set[int] = set()
+    while stack:
+        candidate = stack.pop()
+        if id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        if candidate is analysis:
+            return True
+        stack.extend(getattr(candidate, "InList", ()))
+    return False
+
+
+def _executable(analysis: object, explicit: str | None) -> str | None:
+    if explicit:
+        return explicit
+    solver = solver_object(analysis)
+    if solver is not None:
+        value = str(getattr(solver, "Executable", "") or "").strip()
+        if value:
+            return value
+    return executable_preference()
+
+
+def start_run(
+    document: object,
+    analysis: object,
+    *,
+    executable: str | None = None,
+    parent_directory: str | Path | None = None,
+    run_id: str | None = None,
+) -> HostRun:
+    """Extract, compile, and start a run without blocking the caller.
+
+    The returned session must be polled on the host thread, typically from a Qt timer.
+    Publication therefore always happens on the thread that owns the document.
+    """
+    snapshot, diagnostics = extract_snapshot(document, analysis)
+    backend = SuanPanBackend(_executable(analysis, executable))
+    service = AnalysisService(CATALOG, backend, VtkXmlReader())
+    compilation = service.compile(snapshot)
+
+    publisher = FreeCADPublisher(document, analysis, compilation.fingerprint)
+    parent = Path(parent_directory) if parent_directory is not None else default_root()
+    runner = AnalysisRunner(service, WorkspacePolicy(parent))
+    collected = tuple(diagnostics) + tuple(compilation.diagnostics)
+    session = runner.create_session(
+        snapshot,
+        run_id,
+        compilation=compilation,
+        publisher=publisher,
+    )
+    return HostRun(
+        snapshot=snapshot,
+        compilation=compilation,
+        session=session,
+        diagnostics=collected,
+    )
+
+
+def run_blocking(
+    document: object,
+    analysis: object,
+    *,
+    executable: str | None = None,
+    parent_directory: str | Path | None = None,
+    run_id: str | None = None,
+) -> tuple[HostRun, RunOutcome]:
+    """Start a run and block until it is mapped, published, and finalised."""
+    host_run = start_run(
+        document,
+        analysis,
+        executable=executable,
+        parent_directory=parent_directory,
+        run_id=run_id,
+    )
+    return host_run, host_run.session.wait()

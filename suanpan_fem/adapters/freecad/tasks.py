@@ -16,6 +16,7 @@ from ...framework.diagnostics import Diagnostic, DiagnosticError, Severity
 from ...framework.execution.protocol import PreparedRun, RunCallbacks, RunHandle
 from ...framework.model import CompilationResult, DocumentSnapshot
 from .extract import ExtractionError, extract_snapshot
+from .preferences import executable_preference
 from .publish import FreeCADPublisher
 
 __all__ = ["Check", "Prepare", "Results", "Solve"]
@@ -43,7 +44,7 @@ def _state(directory: str) -> _Session:
 
 def _executable(solver: object) -> str | None:
     value = str(getattr(solver, "Executable", "") or "").strip()
-    return value or None
+    return value or executable_preference()
 
 
 def _report_diagnostics(task: run.BaseTask, diagnostics: tuple[Diagnostic, ...]) -> None:

@@ -6,14 +6,16 @@ import pytest
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.catalog.topology import QUAD4, TRIA3
 from suanpan_fem.framework.compiler import compile_snapshot, facet_nodal_forces
-from suanpan_fem.framework.diagnostics import DiagnosticBag
+from suanpan_fem.framework.diagnostics import Diagnostic, DiagnosticBag, Severity
 from suanpan_fem.framework.results.mapping import _CellEntry, _validate_grouping, map_datasets
 from suanpan_fem.framework.results.model import (
     DatasetCell,
     FieldArray,
+    MappedResult,
     NormalizedBlock,
     NormalizedDataset,
 )
+from suanpan_fem.framework.results.recovery import recover
 from suanpan_fem.framework.units import Vector3
 
 from .factories import hexa8_snapshot
@@ -259,3 +261,98 @@ def test_matching_grouping_is_accepted() -> None:
     entries = [_entry("1", "m1"), _entry("2", "m2")]
     _validate_grouping("results/S.vtm", "material", {"0": entries[:1], "1": entries[1:]}, bag)
     assert bag.items == ()
+
+
+def test_recovery_retains_mapping_diagnostics_once() -> None:
+    warning = Diagnostic(Severity.WARNING, "map.output.averaged", "averaged grouped values")
+    mapped = MappedResult(fields={}, node_count=1, cell_count=1, diagnostics=(warning,))
+    recovered = recover(mapped, {}, CATALOG)
+    assert [item.code for item in recovered.diagnostics] == ["map.output.averaged"]
+
+
+def test_grouped_blocks_average_interface_values_with_warning() -> None:
+    manifest = {
+        "nodes": [
+            {"tag": 1, "framework_id": "1", "coordinates": [0.0, 0.0, 0.0]},
+            {"tag": 2, "framework_id": "2", "coordinates": [1.0, 0.0, 0.0]},
+            {"tag": 3, "framework_id": "3", "coordinates": [1.0, 1.0, 0.0]},
+            {"tag": 4, "framework_id": "4", "coordinates": [0.0, 1.0, 0.0]},
+        ],
+        "cells": [
+            {
+                "tag": 1,
+                "framework_id": "1",
+                "topology": "tria3",
+                "connectivity": [1, 2, 3],
+                "material": "m1",
+            },
+            {
+                "tag": 2,
+                "framework_id": "2",
+                "topology": "tria3",
+                "connectivity": [1, 3, 4],
+                "material": "m2",
+            },
+        ],
+        "outputs": [
+            {
+                "key": "U",
+                "vtk_array_name": "U",
+                "association": "PointData",
+                "components": ["UX", "UY", "UZ"],
+                "source_component_indices": [0, 1, 2],
+                "grouping": "material",
+                "recovery": "point_direct",
+                "relative_path": "results/U.vtm",
+            }
+        ],
+    }
+
+    def block(name: str, points: tuple[tuple[float, float, float], ...], values):
+        return NormalizedBlock(
+            block_id=name,
+            block_name=name,
+            points=points,
+            cells=(DatasetCell(vtk_cell_type=5, point_indices=(0, 1, 2)),),
+            point_fields={
+                "U": FieldArray(
+                    name="U",
+                    association="PointData",
+                    components=tuple(str(index) for index in range(6)),
+                    values=values,
+                )
+            },
+        )
+
+    coordinates = {
+        1: (0.0, 0.0, 0.0),
+        2: (1.0, 0.0, 0.0),
+        3: (1.0, 1.0, 0.0),
+        4: (0.0, 1.0, 0.0),
+    }
+
+    def values_for(nodes: tuple[int, ...], scale: float):
+        return tuple((scale * node, 0.0, 0.0, 0.0, 0.0, 0.0) for node in nodes)
+
+    dataset = NormalizedDataset(
+        path="results/U.vtm",
+        blocks=(
+            block(
+                "Material 1",
+                tuple(coordinates[node] for node in (1, 2, 3)),
+                values_for((1, 2, 3), 1.0),
+            ),
+            block(
+                "Material 2",
+                tuple(coordinates[node] for node in (1, 3, 4)),
+                values_for((1, 3, 4), 10.0),
+            ),
+        ),
+    )
+    result, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    assert [item.code for item in diagnostics] == ["map.output.averaged"]
+    displacement = result.fields["U"].values
+    assert displacement["1"].value == pytest.approx((5.5, 0.0, 0.0))
+    assert displacement["3"].value == pytest.approx((16.5, 0.0, 0.0))
+    assert displacement["2"].value == pytest.approx((2.0, 0.0, 0.0))
+    assert displacement["4"].value == pytest.approx((40.0, 0.0, 0.0))

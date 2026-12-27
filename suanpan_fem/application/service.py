@@ -213,8 +213,7 @@ class AnalysisService:
             return outcome()
 
         callbacks.state(RunState.MAPPING)
-        mapped, mapping_diagnostics = map_datasets(datasets, manifest, self.catalog)
-        bag.extend(mapping_diagnostics)
+        mapped, _ = map_datasets(datasets, manifest, self.catalog)
         recovered = recover(mapped, manifest, self.catalog)
         bag.extend(recovered.diagnostics)
         if bag.has_errors():

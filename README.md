@@ -103,6 +103,14 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   meshed from the CAD face with Gmsh triangular membrane elements, fixed on the left edge and
   loaded in tension on the right edge. The solver stores `ModelSpace = "plane stress"` and the
   membrane material is compiled as `Elastic3D` wrapped by `PlaneStress`.
+- `examples/space_frame_beam_elastic.FCStd`: an L-shaped 500 + 600 + 400 mm spatial frame, meshed
+  from the CAD wire with Gmsh line elements. The solver stores `ModelSpace = "3D"` and
+  `LineBehavior = "beam"`, uses a 20 × 30 mm rectangular section and the default
+  `ElementRotation1D` orientation, and applies a 1 kN tip load to the fixed-base cantilever.
+- `examples/planar_truss_elastic.FCStd`: a 600 × 400 mm triangular truss, meshed from the closed CAD
+  wire with one Gmsh line element per member. The solver stores `ModelSpace = "plane stress"` and
+  `LineBehavior = "truss"`; the 400 mm² truss area is read from `ElementGeometry1D.TrussArea` and a
+  1 kN apex load acts on the pin-and-roller supported triangle.
 
 All example documents contain an uncomputed suanPan analysis and no result objects.
 

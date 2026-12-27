@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from suanpan_fem.adapters.suanpan.discovery import (
+    DEFAULT_CANDIDATES,
     TESTED_RELEASES,
     ProbeError,
     find_executable,
@@ -57,6 +58,33 @@ def test_find_executable_uses_environment(tmp_path: Path) -> None:
 
 def test_find_executable_returns_none_when_missing(tmp_path: Path) -> None:
     assert find_executable(None, environ={}, candidates=()) is None
+
+
+def test_find_executable_searches_supported_platform_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert DEFAULT_CANDIDATES == (
+        "suanPan",
+        "suanpan",
+        "sp",
+        "suanPan.exe",
+        "suanpan.exe",
+        "sp.exe",
+    )
+    searched: list[str] = []
+
+    def which(name: str, path: str | None = None) -> str | None:
+        searched.append(name)
+        return "/usr/local/bin/sp.exe" if name == "sp.exe" else None
+
+    monkeypatch.setattr("suanpan_fem.adapters.suanpan.discovery.shutil.which", which)
+    assert find_executable(None, environ={"PATH": "/usr/local/bin"}) == "/usr/local/bin/sp.exe"
+    assert tuple(searched) == DEFAULT_CANDIDATES
+
+
+def test_find_executable_uses_environment_path(tmp_path: Path) -> None:
+    candidate = tmp_path / "suanPan"
+    candidate.write_text("#!/bin/sh\n", encoding="utf-8")
+    candidate.chmod(0o755)
+    assert find_executable(None, environ={"PATH": str(tmp_path)}) == str(candidate)
 
 
 def test_release_note_accepts_tested_versions() -> None:

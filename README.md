@@ -35,7 +35,10 @@ The suanPan executable is looked up in this order:
 1. the solver object's `Executable` property,
 2. the suanPan preference page (`BaseApp/Preferences/Mod/SuanPan/Executable`),
 3. the `SUANPAN_EXECUTABLE` environment variable,
-4. `suanpan` / `suanpan.sh` on `PATH`.
+4. `suanPan`, `suanpan`, `sp`, `suanPan.exe`, `suanpan.exe`, or `sp.exe` on `PATH`.
+
+When **suanPan → Run suanPan analysis** finds no usable executable, it prompts for one and stores
+the selection on the solver object (or in the preference when the analysis has no solver object).
 
 The executable is probed before every run. A build without VTK support is rejected, because the
 result contract requires suanPan's VTK XML multiblock export. **suanPan → Check suanPan

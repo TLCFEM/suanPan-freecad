@@ -12,6 +12,7 @@ from pathlib import Path
 from ...framework.execution.protocol import BackendCapabilities
 
 __all__ = [
+    "DEFAULT_CANDIDATES",
     "TESTED_RELEASES",
     "ProbeError",
     "find_executable",
@@ -19,6 +20,16 @@ __all__ = [
     "release_note",
     "strip_terminal_sequences",
 ]
+
+#: Executable names searched on ``PATH`` across Linux, macOS, and Windows.
+DEFAULT_CANDIDATES = (
+    "suanPan",
+    "suanpan",
+    "sp",
+    "suanPan.exe",
+    "suanpan.exe",
+    "sp.exe",
+)
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _VERSION = re.compile(r"The binary \((?P<version>[^)]+)\) is compiled")
@@ -41,7 +52,7 @@ def find_executable(
     explicit: str | None = None,
     *,
     environ: Mapping[str, str] | None = None,
-    candidates: Sequence[str] = ("suanpan", "suanpan.sh"),
+    candidates: Sequence[str] = DEFAULT_CANDIDATES,
 ) -> str | None:
     """Resolve a suanPan executable by explicit path, environment, or ``PATH``."""
     environment = os.environ if environ is None else environ
@@ -51,8 +62,9 @@ def find_executable(
         path = Path(value).expanduser()
         if path.is_file():
             return str(path)
+    search_path = None if environ is None else environment.get("PATH", "")
     for name in candidates:
-        found = shutil.which(name)
+        found = shutil.which(name, path=search_path)
         if found:
             return found
     return None

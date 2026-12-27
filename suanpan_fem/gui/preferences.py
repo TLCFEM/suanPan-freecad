@@ -29,7 +29,8 @@ class DlgSettingsSuanPan(QtWidgets.QWidget):
 
         hint = QtWidgets.QLabel(
             "The solver object's Executable property takes precedence, then this setting, "
-            "then the SUANPAN_EXECUTABLE environment variable, then PATH.",
+            "then the SUANPAN_EXECUTABLE environment variable, then suanPan, suanpan, sp, "
+            "suanPan.exe, suanpan.exe, or sp.exe on PATH.",
             self,
         )
         hint.setWordWrap(True)

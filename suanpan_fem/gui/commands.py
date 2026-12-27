@@ -9,7 +9,9 @@ import FreeCADGui
 from PySide6 import QtCore, QtWidgets
 
 from ..adapters.freecad.hostrun import analysis_of, import_run_directory, solver_object
+from ..adapters.freecad.preferences import executable_preference, set_executable_preference
 from ..adapters.freecad.solver import create as create_solver
+from ..adapters.suanpan.discovery import ProbeError, find_executable, probe_executable
 from ..application.workspace import default_root
 from ..framework.diagnostics import Severity
 from .status_panel import StatusPanel
@@ -46,6 +48,65 @@ def _panel(create: bool = False) -> StatusPanel | None:
     if panel is None and create:
         panel = StatusPanel.show_panel()
     return panel
+
+
+def _configured_executable(analysis: object) -> str | None:
+    solver = solver_object(analysis)
+    if solver is not None:
+        value = str(getattr(solver, "Executable", "") or "").strip()
+        if value:
+            return value
+    return executable_preference()
+
+
+def _is_usable_executable(path: str | None) -> bool:
+    if not path:
+        return False
+    try:
+        capabilities = probe_executable(path)
+    except ProbeError:
+        return False
+    return capabilities.vtk
+
+
+def _prompt_executable(parent: QtWidgets.QWidget, initial: str | None) -> str | None:
+    directory = str(Path.home())
+    if initial:
+        path = Path(initial).expanduser()
+        directory = str(path if path.is_dir() else path.parent)
+    while True:
+        selected, _ = QtWidgets.QFileDialog.getOpenFileName(
+            parent,
+            "Select suanPan executable",
+            directory,
+            "All files (*)",
+        )
+        if not selected:
+            return None
+        if _is_usable_executable(selected):
+            return selected
+        QtWidgets.QMessageBox.warning(
+            parent,
+            "suanPan executable",
+            f"{selected} is not a VTK-enabled suanPan executable.",
+        )
+        directory = str(Path(selected).parent)
+
+
+def _resolve_executable(parent: QtWidgets.QWidget, analysis: object) -> str | None:
+    configured = _configured_executable(analysis)
+    candidate = find_executable(configured)
+    if _is_usable_executable(candidate):
+        return candidate
+    selected = _prompt_executable(parent, candidate or configured)
+    if selected is None:
+        return None
+    solver = solver_object(analysis)
+    if solver is not None:
+        solver.Executable = selected
+    else:
+        set_executable_preference(selected)
+    return selected
 
 
 class CreateSolverCommand:
@@ -98,9 +159,14 @@ class RunCommand:
                 panel, "suanPan", "A suanPan run is already in progress."
             )
             return
+        executable = _resolve_executable(panel, analysis)
+        if executable is None:
+            panel.show()
+            panel.raise_()
+            return
         panel.show()
         panel.raise_()
-        panel.start(document, analysis)
+        panel.start(document, analysis, executable=executable)
 
 
 class ImportResultsCommand:
@@ -209,16 +275,13 @@ class CheckInstallationCommand:
         """Run the smoke test and report the result."""
         import tempfile
 
-        from ..adapters.freecad.preferences import executable_preference
-        from ..adapters.suanpan.discovery import find_executable
         from ..adapters.suanpan.smoke import verify_executable
         from ..adapters.vtk.reader import VtkXmlReader
-        from ..framework.diagnostics import Severity
 
         _document, analysis = _active_analysis()
-        solver = None if analysis is None else solver_object(analysis)
-        executable = str(getattr(solver, "Executable", "") or "").strip() or None
-        executable = executable or executable_preference() or find_executable()
+        executable = find_executable(
+            _configured_executable(analysis) if analysis is not None else executable_preference()
+        )
         if executable is None:
             QtWidgets.QMessageBox.warning(
                 FreeCADGui.getMainWindow(),

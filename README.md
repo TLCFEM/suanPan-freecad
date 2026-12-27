@@ -57,7 +57,9 @@ Both example documents contain an uncomputed suanPan analysis and no result obje
 2. Add the solver with **suanPan → Create suanPan solver**.
 3. Choose the exported fields in the solver's `Output` property (`U`, `S`, or `U,S`).
 4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
-   directory, live solver output, elapsed time, and diagnostics.
+   directory, live solver output, elapsed time, and diagnostics. FreeCAD's standard
+   **Solve → Run Solver** action is also supported and uses the same extraction, solver, and
+   publication pipeline through the FEM solver framework.
 5. The result is published as a native `Fem::FemResultObjectPython` with displacement, stress,
    von Mises, principal stresses, and statistics, exactly like other FreeCAD solvers. Clear the
    solver's `KeepResults` property to remove earlier suanPan result objects after a newer run is

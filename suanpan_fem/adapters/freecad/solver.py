@@ -68,7 +68,7 @@ class Proxy(solverbase.Proxy):
 
     def createMachine(self, obj: object, directory: str, testmode: bool = False) -> run.Machine:
         """Return the solver-framework machine executing the run tasks."""
-        return run.Machine(
+        return tasks.Machine(
             solver=obj,
             directory=directory,
             check=tasks.Check(),

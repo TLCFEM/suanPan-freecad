@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ...framework.results.model import NormalizedBlock, NormalizedDataset
-from .normalize import normalize_block, normalize_dataset
+from .normalize import normalize_block, normalize_dataset, normalize_field_data
 
 __all__ = ["VtkXmlReader", "read_paths"]
 
@@ -52,6 +52,7 @@ def read_paths(paths: Sequence[Path | str]) -> tuple[NormalizedDataset, ...]:
                 str(path),
                 tuple(blocks),
                 {"unsupported_blocks": unsupported},
+                normalize_field_data(output.GetFieldData()),
             )
         )
     return tuple(datasets)

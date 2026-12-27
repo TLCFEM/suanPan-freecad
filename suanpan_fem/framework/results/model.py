@@ -54,6 +54,7 @@ class NormalizedBlock:
     cells: tuple[DatasetCell, ...]
     point_fields: Mapping[str, FieldArray] = field(default_factory=dict)
     cell_fields: Mapping[str, FieldArray] = field(default_factory=dict)
+    field_data: Mapping[str, FieldArray] = field(default_factory=dict)
     field_metadata: Mapping[str, object] = field(default_factory=dict)
     block_metadata: Mapping[str, object] = field(default_factory=dict)
 
@@ -64,6 +65,7 @@ class NormalizedDataset:
 
     path: str
     blocks: tuple[NormalizedBlock, ...]
+    field_data: Mapping[str, FieldArray] = field(default_factory=dict)
     metadata: Mapping[str, object] = field(default_factory=dict)
 
 

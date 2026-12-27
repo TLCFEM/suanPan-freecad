@@ -102,3 +102,19 @@ def test_real_suanpan_compressed_snapshot() -> None:
     displacement = block.point_fields["U"]
     assert displacement.component_count == 6
     assert displacement.values[0] == pytest.approx((0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+
+
+def test_field_and_cell_data_are_preserved() -> None:
+    dataset = _single("field_data.vtu")
+    block = dataset.blocks[0]
+    assert set(block.point_fields) == {"U"}
+    assert block.cell_fields["C"].values == ((42.0,),)
+    assert block.field_data["Time"].values == ((1.0,),)
+    assert block.field_data["Step"].values == ((3.0,),)
+
+
+def test_duplicate_cells_are_preserved_for_mapping_validation() -> None:
+    dataset = _single("duplicate_cells.vtu")
+    block = dataset.blocks[0]
+    assert len(block.cells) == 2
+    assert block.cells[0] == block.cells[1]

@@ -173,3 +173,39 @@ def test_missing_output_array_is_reported() -> None:
     _result, diagnostics = map_datasets((dataset,), manifest, CATALOG)
     codes = {diagnostic.code for diagnostic in diagnostics}
     assert "map.output.missing" in codes
+
+
+def test_duplicate_vtk_cells_are_rejected() -> None:
+    compiled = _compiled_hexa8("U")
+    manifest = compiled.manifest
+    coordinates = {node["framework_id"]: node["coordinates"] for node in manifest["nodes"]}
+    reversed_points = tuple(
+        tuple(coordinates[node][axis] for axis in range(3))
+        for node in sorted(coordinates, reverse=True)
+    )
+    u_values = tuple((0.0,) * 6 for _ in range(8))
+    dataset = NormalizedDataset(
+        path="results/U.vtm",
+        blocks=(
+            NormalizedBlock(
+                block_id="0",
+                block_name="Default",
+                points=reversed_points,
+                cells=(
+                    DatasetCell(vtk_cell_type=12, point_indices=(7, 6, 5, 4, 3, 2, 1, 0)),
+                    DatasetCell(vtk_cell_type=12, point_indices=(7, 6, 5, 4, 3, 2, 1, 0)),
+                ),
+                point_fields={
+                    "U": FieldArray(
+                        name="U",
+                        association="PointData",
+                        components=tuple(str(index) for index in range(6)),
+                        values=u_values,
+                    )
+                },
+            ),
+        ),
+    )
+    _result, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    codes = {diagnostic.code for diagnostic in diagnostics}
+    assert "map.cell.duplicate" in codes

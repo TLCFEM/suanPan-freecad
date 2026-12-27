@@ -150,18 +150,25 @@ PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
 
 ## Scope
 
-Initial support covers linear static analysis, linear membrane/solid/shell formulations,
+Initial support covers linear static analysis, linear membrane and solid formulations,
 linear-elastic materials, fixed constraints, prescribed displacements, nodal forces, lowered
 surface pressure, and final-state VTK snapshot export into native FreeCAD mechanical result
 objects.
 
 Current limitations:
 
-- linear `tria3`, `quad4`, `tetra4`, and `hexa8` cells; higher-order elements are skipped with a
-  diagnostic;
+- linear `tria3`, `quad4`, `tetra4`, and `hexa8` cells; higher-order elements are reported and
+  skipped with a diagnostic;
+- face meshes use the membrane formulations (`CP3`/`CP4`); the catalog reserves the shell `S4`
+  declaration, but it is not yet selectable from FreeCAD because suanPan's shell element is
+  geometrically nonlinear and did not pass the linear regression set;
 - membrane results export `U` and `S`; `E` is not advertised because the current suanPan membrane
   output is empty;
-- shell stress requires a shell formulation/material combination that suanPan exports as valid
-  point data, and through-thickness values are never synthesised;
+- stress and strain use a shared block for one material region and material-grouped blocks for
+  several material regions; where grouped blocks disagree at a shared node, the mapping reports a
+  warning and the node receives the mean of the block values rather than a duplicated interface
+  node;
 - surface pressure is lowered to consistent nodal forces on planar or faceted boundary faces;
+- synthetic `CellData`/`FieldData` arrays are read and preserved for future capabilities but are
+  not interpreted as mechanical results;
 - time-history recording is not implemented; each run publishes one final-state frame.

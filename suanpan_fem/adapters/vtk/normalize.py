@@ -18,9 +18,15 @@ def normalize_dataset(
     path: str,
     blocks: tuple[NormalizedBlock, ...],
     metadata: Mapping[str, object] | None = None,
+    field_data: Mapping[str, FieldArray] | None = None,
 ) -> NormalizedDataset:
     """Build a normalized dataset record."""
-    return NormalizedDataset(path=path, blocks=blocks, metadata=dict(metadata or {}))
+    return NormalizedDataset(
+        path=path,
+        blocks=blocks,
+        field_data=dict(field_data or {}),
+        metadata=dict(metadata or {}),
+    )
 
 
 def normalize_block(grid: object, block_id: str, block_name: str | None) -> NormalizedBlock:
@@ -48,6 +54,7 @@ def normalize_block(grid: object, block_id: str, block_name: str | None) -> Norm
     _validate_cells(cells, len(points), block_id)
     point_fields = _fields(grid.GetPointData(), "PointData", len(points))
     cell_fields = _fields(grid.GetCellData(), "CellData", len(cells))
+    field_data = normalize_field_data(grid.GetFieldData())
     return NormalizedBlock(
         block_id=block_id,
         block_name=block_name,
@@ -55,6 +62,7 @@ def normalize_block(grid: object, block_id: str, block_name: str | None) -> Norm
         cells=tuple(cells),
         point_fields=point_fields,
         cell_fields=cell_fields,
+        field_data=field_data,
         block_metadata={"vtk_class": grid.GetClassName()},
     )
 
@@ -76,7 +84,12 @@ def _validate_cells(
                 )
 
 
-def _fields(data: object, association: str, tuple_count: int) -> dict[str, FieldArray]:
+def normalize_field_data(data: object) -> dict[str, FieldArray]:
+    """Normalize dataset- or block-level ``FieldData`` arrays without association counts."""
+    return _fields(data, "FieldData", None)
+
+
+def _fields(data: object, association: str, tuple_count: int | None) -> dict[str, FieldArray]:
     fields: dict[str, FieldArray] = {}
     for index in range(data.GetNumberOfArrays()):
         array = data.GetArray(index)
@@ -90,7 +103,7 @@ def _fields(data: object, association: str, tuple_count: int) -> dict[str, Field
             )
             for tuple_index in range(array.GetNumberOfTuples())
         )
-        if len(values) != tuple_count:
+        if tuple_count is not None and len(values) != tuple_count:
             raise ValueError(f"array {name!r} has {len(values)} tuples, expected {tuple_count}")
         fields[name] = FieldArray(
             name=name,

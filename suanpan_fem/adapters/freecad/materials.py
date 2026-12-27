@@ -72,7 +72,6 @@ def _material_parameters(obj: object) -> dict[str, object]:
     if density not in (None, ""):
         rho = FreeCAD.Units.Quantity(density).getValueAs("kg/m^3")
         parameters["density"] = kilogram_per_cubic_metre.quantity(rho)
-    parameters.setdefault("plane_type", 0)
     return parameters
 
 

@@ -63,18 +63,36 @@ def test_manifest_records_mapping_and_identity() -> None:
     assert json.loads(json.dumps(manifest)) == manifest
 
 
-def test_quad4_uses_default_section_and_emits_warning() -> None:
-    result = compile_snapshot(quad4_snapshot(outputs=("U",), with_section=False), CATALOG)
+def test_quad4_uses_default_section_and_plane_stress_wrapper() -> None:
+    result = compile_snapshot(
+        quad4_snapshot(outputs=("U",), with_section=False, plane_type=None), CATALOG
+    )
     codes = {diagnostic.code for diagnostic in result.diagnostics}
     assert "resolve.section.default" in codes
-    assert "element CP4 1 1 2 3 4 1 0.001" in result.deck.splitlines()
-    assert "material Elastic2D 1 210000000000 0.3 0 0" in result.deck.splitlines()
+    lines = result.deck.splitlines()
+    assert "material Elastic3D 1 210000000000 0.3" in lines
+    assert "material PlaneStress 2 1" in lines
+    assert "element CP4 1 1 2 3 4 2 0.001" in lines
+    material = result.manifest["materials"][0]
+    assert material["tag"] == 2
+    assert material["model_tag"] == 1
+    assert material["model_command"] == "material.elastic3d"
+    assert material["wrapper"] == "material.plane_stress"
 
 
 def test_quad4_uses_explicit_section_thickness() -> None:
     result = compile_snapshot(quad4_snapshot(outputs=("U",)), CATALOG)
     assert "resolve.section.default" not in {item.code for item in result.diagnostics}
-    assert "element CP4 1 1 2 3 4 1 0.002" in result.deck.splitlines()
+    assert "element CP4 1 1 2 3 4 2 0.002" in result.deck.splitlines()
+
+
+def test_quad4_plane_strain_uses_plane_strain_wrapper() -> None:
+    result = compile_snapshot(quad4_snapshot(outputs=("U",), plane_type=1), CATALOG)
+    lines = result.deck.splitlines()
+    assert "material Elastic3D 1 210000000000 0.3" in lines
+    assert "material PlaneStrain 2 1" in lines
+    assert "element CP4 1 1 2 3 4 2 0.002" in lines
+    assert result.manifest["materials"][0]["wrapper"] == "material.plane_strain"
 
 
 def test_missing_material_is_an_error() -> None:

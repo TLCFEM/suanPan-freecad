@@ -66,21 +66,28 @@ def build_manifest(
             }
         )
 
-    material_entries = [
-        {
-            "tag": tag_of("material", material.id),
-            "id": material.id,
-            "source_id": material.source_id,
-            "law": material.law_key,
-            "realization": material.realization_key,
-            "dimension": material.material_dimension,
-            "parameters": {
-                key: _serialize_value(value) for key, value in material.parameters.items()
-            },
-            "cells": list(material.cell_ids),
-        }
-        for material in model.materials
-    ]
+    material_entries = []
+    for material in model.materials:
+        law = catalog.material(material.law_key)
+        realization = law.realizations[material.realization_key]
+        wrapper = realization.wrapper_for(law, material.parameters)
+        material_entries.append(
+            {
+                "tag": tag_of("material", material.id),
+                "model_tag": tag_of("material", realization.underlying_key(material.id)),
+                "id": material.id,
+                "source_id": material.source_id,
+                "law": material.law_key,
+                "realization": material.realization_key,
+                "model_command": realization.model_command.key,
+                "wrapper": None if wrapper is None else wrapper.key,
+                "dimension": material.material_dimension,
+                "parameters": {
+                    key: _serialize_value(value) for key, value in material.parameters.items()
+                },
+                "cells": list(material.cell_ids),
+            }
+        )
 
     section_entries = [
         {

@@ -174,7 +174,10 @@ def test_c3d8_uniaxial_patch_has_expected_displacement_stress_and_strain(
         assert value[5] == pytest.approx(0.0, abs=1.0e-6)
 
 
-def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(tmp_path: Path) -> None:
+@pytest.mark.parametrize("plane_type", [0, 1])
+def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(
+    tmp_path: Path, plane_type: int
+) -> None:
     coordinates = {
         "1": (0.0, 0.0, 0.0),
         "2": (1.0, 0.0, 0.0),
@@ -193,7 +196,7 @@ def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(tmp_path: Path) -
         {
             "young_modulus": megapascal.quantity(210_000.0),
             "poissons_ratio": 0.3,
-            "plane_type": 0,
+            "plane_type": plane_type,
         },
         ("1",),
         ORIGIN,
@@ -237,11 +240,19 @@ def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(tmp_path: Path) -
     assert outcome.recovered is not None
     fields = outcome.recovered.fields
     assert set(fields) == {"U", "S"}
-    assert fields["U"].values["3"][1] == pytest.approx(-0.0003, rel=1.0e-5)
+    if plane_type == 0:
+        expected_u = -0.0003
+        expected_xx = 210.0e6
+        expected_zz = 0.0
+    else:
+        expected_u = -0.3 / 0.7 * 0.001
+        expected_xx = 210000.0e6 / (1.0 - 0.3**2) * 0.001
+        expected_zz = 210000.0e6 * 0.3 / (1.3 * 0.7) * 0.001
+    assert fields["U"].values["3"][1] == pytest.approx(expected_u, rel=1.0e-5)
     for value in fields["S"].values.values():
-        assert value[0] == pytest.approx(210.0e6, rel=1.0e-6)
+        assert value[0] == pytest.approx(expected_xx, rel=1.0e-6)
         assert value[1] == pytest.approx(0.0, abs=1.0)
-        assert value[2] == pytest.approx(0.0, abs=1.0)
+        assert value[2] == pytest.approx(expected_zz, rel=1.0e-6, abs=1.0)
         assert value[3] == pytest.approx(0.0, abs=1.0)
         assert value[4] == pytest.approx(0.0, abs=1.0)
         assert value[5] == pytest.approx(0.0, abs=1.0)

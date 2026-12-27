@@ -169,13 +169,65 @@ class CapabilityCatalog:
                 )
             if not law.realizations:
                 bag.error("catalog.material.realization", f"material {key!r} has no realization")
-            for realization, command in law.realizations.items():
-                if command.tag_namespace != "material":
+            for realization_key, realization in law.realizations.items():
+                commands = [realization.model_command]
+                if realization.is_wrapped:
+                    commands.extend(realization.wrapper_commands.values())
+                    if realization.wrapper_parameter is None:
+                        bag.error(
+                            "catalog.material.wrapper",
+                            f"material {key!r} realization {realization_key!r} has wrappers "
+                            "but no wrapper parameter",
+                        )
+                    else:
+                        try:
+                            parameter = law.parameter(realization.wrapper_parameter)
+                        except KeyError:
+                            bag.error(
+                                "catalog.material.wrapper",
+                                f"material {key!r} realization {realization_key!r} references "
+                                f"unknown wrapper parameter {realization.wrapper_parameter!r}",
+                            )
+                        else:
+                            if parameter.choices and any(
+                                choice not in realization.wrapper_commands
+                                for choice in parameter.choices
+                            ):
+                                bag.error(
+                                    "catalog.material.wrapper",
+                                    f"material {key!r} realization {realization_key!r} does not "
+                                    f"declare wrappers for every {parameter.key!r} choice",
+                                )
+                            if (
+                                not parameter.required
+                                and parameter.default is not None
+                                and parameter.default not in realization.wrapper_commands
+                            ):
+                                bag.error(
+                                    "catalog.material.wrapper",
+                                    f"material {key!r} realization {realization_key!r} has no "
+                                    f"wrapper for default {parameter.key!r}",
+                                )
+                    for wrapper in realization.wrapper_commands.values():
+                        if realization.reference_field not in wrapper.field_names:
+                            bag.error(
+                                "catalog.material.wrapper",
+                                f"material {key!r} wrapper {wrapper.key!r} has no "
+                                f"{realization.reference_field!r} reference field",
+                            )
+                elif realization.wrapper_parameter is not None:
                     bag.error(
-                        "catalog.material.namespace",
-                        f"material {key!r} realization {realization!r} does not use the "
-                        "material tag namespace",
+                        "catalog.material.wrapper",
+                        f"material {key!r} realization {realization_key!r} declares a "
+                        "wrapper parameter without wrapper commands",
                     )
+                for command in commands:
+                    if command.tag_namespace != "material":
+                        bag.error(
+                            "catalog.material.namespace",
+                            f"material {key!r} realization {realization_key!r} command "
+                            f"{command.key!r} does not use the material tag namespace",
+                        )
 
     def _validate_sections(self, bag: DiagnosticBag) -> None:
         for key, section in self.sections.items():
@@ -273,6 +325,19 @@ class CapabilityCatalog:
                     + f"|{law.supported_responses}\n"
                 ).encode()
             )
+            for realization_key in sorted(law.realizations):
+                realization = law.realizations[realization_key]
+                wrappers = ",".join(
+                    f"{choice}={command.key}"
+                    for choice, command in sorted(realization.wrapper_commands.items())
+                )
+                digest.update(
+                    (
+                        f"R|{realization_key}|{realization.model_command.key}|"
+                        f"{realization.wrapper_parameter}|{wrappers}|"
+                        f"{realization.reference_field}\n"
+                    ).encode()
+                )
         for key in sorted(self.sections):
             digest.update(
                 f"S|{key}|{tuple(sorted(self.sections[key].default_parameters))}\n".encode()

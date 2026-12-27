@@ -15,8 +15,9 @@ __all__ = [
     "CLOAD_COMMAND",
     "DISPLACEMENT_COMMAND",
     "FIX_COMMAND",
-    "MATERIAL_ELASTIC2D",
     "MATERIAL_ELASTIC3D",
+    "MATERIAL_PLANE_STRAIN",
+    "MATERIAL_PLANE_STRESS",
     "NODE_COMMAND",
     "PLOT_SAVE_COMMAND",
     "STEP_STATIC_COMMAND",
@@ -34,29 +35,6 @@ NODE_COMMAND = CommandDefinition(
     ),
 )
 
-MATERIAL_ELASTIC2D = CommandDefinition(
-    key="material.elastic2d",
-    tokens=("material", "Elastic2D"),
-    tag_namespace="material",
-    fields=(
-        FieldDefinition("tag", ValueType.INTEGER),
-        FieldDefinition("young_modulus", ValueType.QUANTITY, PRESSURE),
-        FieldDefinition(
-            "poissons_ratio",
-            ValueType.REAL,
-            validators=(range_validator(-1.0, 0.5),),
-        ),
-        FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
-        FieldDefinition(
-            "plane_type",
-            ValueType.INTEGER,
-            required=False,
-            default=None,
-            choices=(0, 1),
-        ),
-    ),
-)
-
 MATERIAL_ELASTIC3D = CommandDefinition(
     key="material.elastic3d",
     tokens=("material", "Elastic3D"),
@@ -70,6 +48,26 @@ MATERIAL_ELASTIC3D = CommandDefinition(
             validators=(range_validator(-1.0, 0.5),),
         ),
         FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
+    ),
+)
+
+MATERIAL_PLANE_STRESS = CommandDefinition(
+    key="material.plane_stress",
+    tokens=("material", "PlaneStress"),
+    tag_namespace="material",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("material", ValueType.INTEGER),
+    ),
+)
+
+MATERIAL_PLANE_STRAIN = CommandDefinition(
+    key="material.plane_strain",
+    tokens=("material", "PlaneStrain"),
+    tag_namespace="material",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("material", ValueType.INTEGER),
     ),
 )
 

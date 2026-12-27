@@ -69,6 +69,19 @@ def test_vtk_cell_type_lookup() -> None:
     assert CATALOG.topology_for_vtk_cell_type(99) == ()
 
 
+def test_materials_use_3d_models_with_plane_wrappers() -> None:
+    law = CATALOG.material("linear_elastic")
+    assert set(law.realizations) == {"2d", "3d"}
+    solid = law.realizations["3d"]
+    assert solid.model_command.tokens == ("material", "Elastic3D")
+    assert not solid.is_wrapped
+    planar = law.realizations["2d"]
+    assert planar.model_command is solid.model_command
+    assert planar.wrapper_parameter == "plane_type"
+    assert planar.wrapper_commands[0].tokens == ("material", "PlaneStress")
+    assert planar.wrapper_commands[1].tokens == ("material", "PlaneStrain")
+
+
 def test_dof_tokens() -> None:
     assert CATALOG.dof_token("UX") == "1"
     assert CATALOG.dof_token("ROTZ") == "6"

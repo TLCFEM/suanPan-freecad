@@ -121,7 +121,10 @@ def hexa8_snapshot(
 
 
 def quad4_snapshot(
-    *, outputs: tuple[str, ...] = ("U", "S"), with_section: bool = True
+    *,
+    outputs: tuple[str, ...] = ("U", "S"),
+    with_section: bool = True,
+    plane_type: int | None = 0,
 ) -> DocumentSnapshot:
     """Build a single-quad membrane snapshot with an explicit thickness section."""
     coordinates = {
@@ -135,14 +138,16 @@ def quad4_snapshot(
     )
     cells = (CellRecord(ref("cell", "1"), "quad4", 1, ("1", "2", "3", "4"), ORIGIN),)
     mesh = MeshSnapshot("mesh", 2, nodes, cells)
+    parameters: dict[str, object] = {
+        "young_modulus": megapascal.quantity(210_000.0),
+        "poissons_ratio": 0.3,
+    }
+    if plane_type is not None:
+        parameters["plane_type"] = plane_type
     material = MaterialAssignment(
         ref("material", "1"),
         "linear_elastic",
-        {
-            "young_modulus": megapascal.quantity(210_000.0),
-            "poissons_ratio": 0.3,
-            "plane_type": 0,
-        },
+        parameters,
         ("1",),
         ORIGIN,
     )

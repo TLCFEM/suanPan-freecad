@@ -122,17 +122,16 @@ def _emit_material_commands(
 ) -> None:
     for material in model.materials:
         law = catalog.material(material.law_key)
-        command = law.realizations[material.realization_key]
+        realization = law.realizations[material.realization_key]
+        model_key = realization.underlying_key(material.id)
         parameters = material.parameters
-        values: dict[str, object] = {"tag": TagRef("material", material.id)}
-        for declaration in command.fields[1:]:
+        values: dict[str, object] = {"tag": TagRef("material", model_key)}
+        for declaration in realization.model_command.fields[1:]:
             if declaration.key in parameters:
                 values[declaration.key] = parameters[declaration.key]
-            elif declaration.key == "plane_type" and material.material_dimension == 2:
-                values[declaration.key] = parameters.get("plane_type", 0)
         missing = [
             declaration.key
-            for declaration in command.fields[1:]
+            for declaration in realization.model_command.fields[1:]
             if declaration.required and declaration.key not in values
         ]
         if missing:
@@ -141,7 +140,24 @@ def _emit_material_commands(
                 f"material {material.id!r} is missing parameters {missing}",
             )
             continue
-        emit(command, values)
+        emit(realization.model_command, values)
+        if not realization.is_wrapped:
+            continue
+        wrapper = realization.wrapper_for(law, parameters)
+        if wrapper is None:
+            bag.error(
+                "lower.material.wrapper",
+                f"material {material.id!r} selects no declared "
+                f"{realization.wrapper_parameter!r} wrapper",
+            )
+            continue
+        emit(
+            wrapper,
+            {
+                "tag": TagRef("material", material.id),
+                realization.reference_field: TagRef("material", model_key),
+            },
+        )
 
 
 def _emit_element_commands(

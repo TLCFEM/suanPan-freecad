@@ -12,15 +12,49 @@ from ..framework.fields import (
     range_validator,
 )
 from ..framework.units import DENSITY, PRESSURE
-from .commands import MATERIAL_ELASTIC2D, MATERIAL_ELASTIC3D
+from .commands import (
+    MATERIAL_ELASTIC3D,
+    MATERIAL_PLANE_STRAIN,
+    MATERIAL_PLANE_STRESS,
+)
 
 __all__ = [
     "ELASTIC",
     "MATERIALS",
     "MaterialLawDefinition",
-    "elastic_material",
-    "realization_for",
+    "MaterialRealization",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class MaterialRealization:
+    """A solver material realized by a 3D model and an optional stress wrapper."""
+
+    model_command: CommandDefinition
+    wrapper_parameter: str | None = None
+    wrapper_commands: Mapping[int, CommandDefinition] = field(default_factory=dict)
+    reference_field: str = "material"
+
+    @property
+    def is_wrapped(self) -> bool:
+        """Return whether the realization emits a wrapper around its model command."""
+        return bool(self.wrapper_commands)
+
+    def underlying_key(self, material_id: str) -> str:
+        """Return the deterministic material tag key for the underlying model."""
+        return f"{material_id}:model" if self.is_wrapped else material_id
+
+    def wrapper_for(
+        self,
+        law: MaterialLawDefinition,
+        parameters: Mapping[str, object],
+    ) -> CommandDefinition | None:
+        """Return the wrapper command selected by *parameters*, if any."""
+        if self.wrapper_parameter is None:
+            return None
+        declaration = law.parameter(self.wrapper_parameter)
+        selected = parameters.get(self.wrapper_parameter, declaration.default)
+        return self.wrapper_commands.get(selected)
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +64,7 @@ class MaterialLawDefinition:
     key: str
     parameters: tuple[FieldDefinition, ...]
     supported_responses: tuple[str, ...]
-    realizations: Mapping[str, CommandDefinition] = field(default_factory=dict)
+    realizations: Mapping[str, MaterialRealization] = field(default_factory=dict)
     description: str = ""
 
     def parameter(self, key: str) -> FieldDefinition:
@@ -75,26 +109,23 @@ ELASTIC = MaterialLawDefinition(
             required=False,
             default=0,
             choices=(0, 1),
-            doc="0 selects plane stress, 1 selects plane strain for 2D realizations",
+            doc="0 selects the plane-stress wrapper, 1 selects the plane-strain wrapper "
+            "for 2D formulations",
         ),
     ),
     supported_responses=("linear_elastic",),
-    realizations={"2d": MATERIAL_ELASTIC2D, "3d": MATERIAL_ELASTIC3D},
+    realizations={
+        "2d": MaterialRealization(
+            model_command=MATERIAL_ELASTIC3D,
+            wrapper_parameter="plane_type",
+            wrapper_commands={
+                0: MATERIAL_PLANE_STRESS,
+                1: MATERIAL_PLANE_STRAIN,
+            },
+        ),
+        "3d": MaterialRealization(model_command=MATERIAL_ELASTIC3D),
+    },
     description="Isotropic linear-elastic material",
 )
 
 MATERIALS: dict[str, MaterialLawDefinition] = {ELASTIC.key: ELASTIC}
-
-
-def realization_for(law_key: str, material_dimension: int) -> tuple[str, CommandDefinition]:
-    """Return the realization key and command for a law and material dimension."""
-    law = MATERIALS[law_key]
-    key = f"{material_dimension}d"
-    if key not in law.realizations:
-        raise KeyError(f"material {law_key!r} has no {key} realization")
-    return key, law.realizations[key]
-
-
-def elastic_material() -> MaterialLawDefinition:
-    """Return the linear-elastic catalog entry."""
-    return ELASTIC

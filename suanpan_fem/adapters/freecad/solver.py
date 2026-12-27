@@ -68,15 +68,7 @@ class Proxy(solverbase.Proxy):
 
     def createMachine(self, obj: object, directory: str, testmode: bool = False) -> run.Machine:
         """Return the solver-framework machine executing the run tasks."""
-        return tasks.Machine(
-            solver=obj,
-            directory=directory,
-            check=tasks.Check(),
-            prepare=tasks.Prepare(),
-            solve=tasks.Solve(),
-            results=tasks.Results(),
-            testmode=testmode,
-        )
+        return tasks.create_machine(obj, directory, testmode)
 
     def execute(self, obj: object) -> None:
         """Document recomputation performs no solver work."""

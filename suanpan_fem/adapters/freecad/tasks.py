@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import threading
 import time
-from collections import deque
 from collections.abc import Callable
-from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,10 +17,11 @@ from ...framework.diagnostics import Diagnostic, DiagnosticError, Severity
 from ...framework.execution.protocol import PreparedRun, RunCallbacks, RunHandle
 from ...framework.model import CompilationResult, DocumentSnapshot
 from .extract import ExtractionError, extract_snapshot
+from .hostthread import HostThread
 from .preferences import executable_preference
 from .publish import FreeCADPublisher
 
-__all__ = ["Check", "Machine", "Prepare", "Results", "Solve"]
+__all__ = ["Check", "Prepare", "Results", "Solve", "create_machine"]
 
 
 @dataclass(slots=True)
@@ -65,88 +63,19 @@ def _has_errors(diagnostics: tuple[Diagnostic, ...]) -> bool:
     return any(item.severity is Severity.ERROR for item in diagnostics)
 
 
-class _HostDispatcher:
-    """Run document-bound work on the thread that owns the FreeCAD document."""
-
-    def __init__(self) -> None:
-        self._host_thread = threading.get_ident()
-        self._lock = threading.Lock()
-        self._queue: deque[tuple[Callable[[], object], Future[object]]] = deque()
-        self._wake: Callable[[], None] | None = None
-        self._wake_owner: object | None = None
-
-    def bind(self, owner: object, wake: Callable[[], None]) -> None:
-        """Keep a Qt invoker alive and use *wake* to schedule host draining."""
-        self._wake_owner = owner
-        self._wake = wake
-
-    def call(self, function: Callable[[], object]) -> object:
-        """Execute *function* on the host thread and return its result."""
-        if threading.get_ident() == self._host_thread:
-            return function()
-        future: Future[object] = Future()
-        with self._lock:
-            self._queue.append((function, future))
-        wake = self._wake
-        if wake is not None:
-            wake()
-        return future.result()
-
-    def drain(self) -> None:
-        """Execute every queued host call on the host thread."""
-        while True:
-            with self._lock:
-                if not self._queue:
-                    return
-                function, future = self._queue.popleft()
-            if not future.set_running_or_notify_cancel():
-                continue
-            try:
-                result = function()
-            except BaseException as error:
-                future.set_exception(error)
-            else:
-                future.set_result(result)
-
-
-def _create_host_dispatcher() -> _HostDispatcher:
-    dispatcher = _HostDispatcher()
-    try:
-        import FreeCAD
-
-        if not getattr(FreeCAD, "GuiUp", False):
-            return dispatcher
-        from PySide6 import QtCore
-    except ImportError:
-        return dispatcher
-
-    class _HostInvoker(QtCore.QObject):
-        drain_requested = QtCore.Signal()
-
-        def __init__(self) -> None:
-            super().__init__()
-            self.drain_requested.connect(self._drain, QtCore.Qt.ConnectionType.QueuedConnection)
-
-        @QtCore.Slot()
-        def _drain(self) -> None:
-            dispatcher.drain()
-
-    invoker = _HostInvoker()
-    dispatcher.bind(invoker, invoker.drain_requested.emit)
-    return dispatcher
-
-
 class _HostTask:
     """Mixin routing a task body onto the host application thread."""
 
-    _host_call: Callable[[Callable[[], object]], object] | None = None
+    def __init__(self, host: HostThread | None = None) -> None:
+        super().__init__()
+        self._host = host
 
     def _run_on_host(self, function: Callable[[], None]) -> None:
-        call = self._host_call
-        if call is None:
+        host = self._host
+        if host is None:
             function()
         else:
-            call(function)
+            host.call(function)
 
 
 class Machine(run.Machine):
@@ -154,13 +83,12 @@ class Machine(run.Machine):
 
     FreeCAD's framework executes tasks in a worker thread. Document reads and
     result publication must happen on the host application thread, so the
-    machine hands those task bodies back to the thread that started it. In a
-    blocking run the host thread waits in :meth:`join` and drains the pending
-    work directly; in an asynchronous GUI run a queued Qt invocation drains it.
+    machine delegates those task bodies to its :class:`HostThread`.
     """
 
     def __init__(
         self,
+        host: HostThread,
         solver: object,
         directory: str,
         check: run.Check,
@@ -178,24 +106,11 @@ class Machine(run.Machine):
             results=results,
             testmode=testmode,
         )
-        self._host = _create_host_dispatcher()
-
-    def _confTasks(self) -> None:  # noqa: N802 - FreeCAD solver-framework hook
-        super()._confTasks()
-        for task in (self.check, self.prepare, self.solve, self.results):
-            task._host_call = self._host.call
+        self._host = host
 
     def join(self) -> None:
         """Wait for the worker while keeping host-thread work moving."""
-        thread = self._thread
-        if thread is None:
-            self._host.drain()
-            return
-        while thread.is_alive():
-            self._host.drain()
-            thread.join(timeout=0.01)
-        self._host.drain()
-        thread.join()
+        self._host.wait(self._thread)
 
 
 class Check(_HostTask, run.Check):
@@ -353,3 +268,22 @@ class Results(_HostTask, run.Results):
         self.pushStatus(f"Published result object {name!r}{analysis_time}.\n")
         if state.compilation is not None:
             self.pushStatus(f"Result fingerprint {state.compilation.fingerprint[:16]}...\n")
+
+
+def create_machine(
+    solver: object,
+    directory: str,
+    testmode: bool = False,
+) -> run.Machine:
+    """Build the solver-framework machine for one suanPan run."""
+    host = HostThread()
+    return Machine(
+        host=host,
+        solver=solver,
+        directory=directory,
+        check=Check(host),
+        prepare=Prepare(host),
+        solve=Solve(),
+        results=Results(host),
+        testmode=testmode,
+    )

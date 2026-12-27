@@ -19,7 +19,7 @@ from suanpan_fem.framework.model import (
     SolverPreferences,
 )
 
-from .factories import ORIGIN, hexa8_snapshot, quad4_snapshot, ref
+from .factories import ORIGIN, element_snapshot, hexa8_snapshot, quad4_snapshot, ref
 
 
 def test_hexa8_compilation_is_deterministic() -> None:
@@ -93,6 +93,110 @@ def test_quad4_plane_strain_uses_plane_strain_wrapper() -> None:
     assert "material PlaneStrain 2 1" in lines
     assert "element CP4 1 1 2 3 4 2 0.002" in lines
     assert result.manifest["materials"][0]["wrapper"] == "material.plane_strain"
+
+
+_ELEMENT_CASES = (
+    ("tria3", 2, None, ("U", "S"), "element CP3 1 1 2 3 2 0.01"),
+    ("tria3", 3, None, ("U", "S", "E"), "element DKTS3 1 1 2 3 2 0.01"),
+    ("tria6", 2, None, ("U", "S", "E"), "element CP6 1 1 2 3 4 5 6 2 0.01"),
+    ("quad4", 2, None, ("U", "S"), "element CP4 1 1 2 3 4 2 0.01"),
+    ("quad4", 3, None, ("U", "S", "E"), "element S4 1 1 2 3 4 2 0.01"),
+    (
+        "quad4",
+        3,
+        "shell.sgcms",
+        ("U", "S", "E"),
+        "element SGCMS 1 1 2 3 4 2 0.01",
+    ),
+    ("quad8", 2, None, ("U", "S", "E"), "element CP8 1 1 2 3 4 5 6 7 8 2 0.01"),
+    ("tetra4", 3, None, ("U", "S", "E"), "element C3D4 1 1 2 3 4 1"),
+    ("hexa8", 3, None, ("U", "S", "E"), "element C3D8 1 1 2 3 4 5 6 7 8 1"),
+    (
+        "hexa20",
+        3,
+        None,
+        ("U", "S", "E"),
+        "element C3D20 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 1",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("topology", "dimension", "formulation", "outputs", "expected_line"),
+    _ELEMENT_CASES,
+)
+def test_element_decks_omit_optional_defaults_when_nlgeom_is_off(
+    topology: str,
+    dimension: int,
+    formulation: str | None,
+    outputs: tuple[str, ...],
+    expected_line: str,
+) -> None:
+    snapshot = element_snapshot(
+        topology,
+        analysis_dimension=dimension,
+        formulation_key=formulation,
+        outputs=outputs,
+        plane_type=0 if dimension == 2 else None,
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    lines = result.deck.splitlines()
+    assert expected_line in lines
+    assert result.manifest["analysis"]["nlgeom"] is False
+    element_line = next(line for line in lines if line.startswith("element "))
+    assert "true" not in element_line
+
+
+_NLGEOM_SUFFIXES = {
+    "tria3:2": " true",
+    "tria3:3": " 3 true",
+    "tria6:2": " true",
+    "quad4:2": " false true",
+    "quad4:3": " true",
+    "quad8:2": " false true",
+    "tetra4:3": " true",
+    "hexa8:3": " I true",
+    "hexa20:3": " true true",
+}
+
+
+@pytest.mark.parametrize(
+    ("topology", "dimension", "formulation", "outputs", "expected_line"),
+    _ELEMENT_CASES,
+)
+def test_element_decks_materialize_intervening_defaults_for_nlgeom(
+    topology: str,
+    dimension: int,
+    formulation: str | None,
+    outputs: tuple[str, ...],
+    expected_line: str,
+) -> None:
+    snapshot = element_snapshot(
+        topology,
+        analysis_dimension=dimension,
+        formulation_key=formulation,
+        outputs=outputs,
+        nlgeom=True,
+        plane_type=0 if dimension == 2 else None,
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    lines = result.deck.splitlines()
+    suffix_key = f"{topology}:{dimension}"
+    suffix = " true" if formulation == "shell.sgcms" else _NLGEOM_SUFFIXES[suffix_key]
+    assert f"{expected_line}{suffix}" in lines
+    assert result.manifest["analysis"]["nlgeom"] is True
+
+
+def test_shell_uses_plane_stress_wrapper_by_default() -> None:
+    result = compile_snapshot(element_snapshot("quad4", analysis_dimension=3), CATALOG)
+    lines = result.deck.splitlines()
+    assert "material Elastic3D 1 210000000000 0.3" in lines
+    assert "material PlaneStress 2 1" in lines
+    assert result.manifest["cells"][0]["formulation"] == "shell.s4"
+    assert result.manifest["materials"][0]["dimension"] == 2
+    assert result.manifest["materials"][0]["wrapper"] == "material.plane_stress"
 
 
 def test_missing_material_is_an_error() -> None:

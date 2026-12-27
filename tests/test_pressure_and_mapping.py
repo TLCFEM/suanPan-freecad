@@ -4,9 +4,21 @@ from __future__ import annotations
 
 import pytest
 from suanpan_fem.catalog.registry import CATALOG
-from suanpan_fem.catalog.topology import QUAD4, TRIA3
+from suanpan_fem.catalog.topology import HEXA20, QUAD4, QUAD8, TRIA3, TRIA6
 from suanpan_fem.framework.compiler import compile_snapshot, facet_nodal_forces
 from suanpan_fem.framework.diagnostics import Diagnostic, DiagnosticBag, Severity
+from suanpan_fem.framework.model import (
+    AnalysisSettings,
+    CellRecord,
+    DocumentIdentity,
+    DocumentSnapshot,
+    MaterialAssignment,
+    MeshSnapshot,
+    NodeRecord,
+    OutputRequest,
+    SectionAssignment,
+    SolverPreferences,
+)
 from suanpan_fem.framework.results.mapping import _CellEntry, _validate_grouping, map_datasets
 from suanpan_fem.framework.results.model import (
     DatasetCell,
@@ -16,9 +28,9 @@ from suanpan_fem.framework.results.model import (
     NormalizedDataset,
 )
 from suanpan_fem.framework.results.recovery import recover
-from suanpan_fem.framework.units import Vector3
+from suanpan_fem.framework.units import Vector3, megapascal, millimetre
 
-from .factories import hexa8_snapshot
+from .factories import ORIGIN, hexa8_snapshot, ref
 
 
 def _resultant(forces: tuple[Vector3, ...]) -> Vector3:
@@ -96,6 +108,97 @@ def test_pressure_direction_follows_outward_reference() -> None:
     ]
     above = facet_nodal_forces(facet, coordinates, 10.0, Vector3(0.5, 0.5, 1.0))
     assert _resultant(above).z == pytest.approx(-10.0)
+
+
+def test_quadratic_triangle_pressure_conserves_force_and_moment() -> None:
+    facet = TRIA6.facets[0]
+    coordinates = [
+        Vector3(0.0, 0.0, 0.0),
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(0.0, 1.0, 0.0),
+        Vector3(0.5, 0.0, 0.0),
+        Vector3(0.5, 0.5, 0.0),
+        Vector3(0.0, 0.5, 0.0),
+    ]
+    forces = facet_nodal_forces(facet, coordinates, 10.0, None)
+    total = _resultant(forces)
+    assert total.x == pytest.approx(0.0)
+    assert total.y == pytest.approx(0.0)
+    assert total.z == pytest.approx(5.0)
+    # The serendipity corner shape functions integrate to zero over a constant field; the
+    # midside nodes carry equal shares of the resulting force.
+    for force in forces[:3]:
+        assert force.z == pytest.approx(0.0)
+    for force in forces[3:]:
+        assert force.z == pytest.approx(5.0 / 3.0)
+    moment = _moment(coordinates, forces, Vector3.zero())
+    assert moment.x == pytest.approx(5.0 / 3.0)
+    assert moment.y == pytest.approx(-5.0 / 3.0)
+    assert moment.z == pytest.approx(0.0)
+
+
+def test_quadratic_quad_pressure_conserves_force_and_moment() -> None:
+    facet = QUAD8.facets[0]
+    coordinates = [
+        Vector3(0.0, 0.0, 0.0),
+        Vector3(2.0, 0.0, 0.0),
+        Vector3(2.0, 1.0, 0.0),
+        Vector3(0.0, 1.0, 0.0),
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(2.0, 0.5, 0.0),
+        Vector3(1.0, 1.0, 0.0),
+        Vector3(0.0, 0.5, 0.0),
+    ]
+    forces = facet_nodal_forces(facet, coordinates, 10.0, Vector3(1.0, 0.5, -1.0))
+    total = _resultant(forces)
+    assert total.x == pytest.approx(0.0)
+    assert total.y == pytest.approx(0.0)
+    assert total.z == pytest.approx(20.0)
+    for force in forces[:4]:
+        assert force.z == pytest.approx(-20.0 / 12.0)
+    for force in forces[4:]:
+        assert force.z == pytest.approx(20.0 / 3.0)
+    moment = _moment(coordinates, forces, Vector3.zero())
+    assert moment.x == pytest.approx(10.0)
+    assert moment.y == pytest.approx(-20.0)
+    assert moment.z == pytest.approx(0.0)
+
+
+def test_hexa20_face_pressure_conserves_force_and_moment() -> None:
+    # Canonical 20-node hexahedron coordinates for the unit cube.
+    unit = {
+        0: Vector3(0.0, 0.0, 0.0),
+        1: Vector3(1.0, 0.0, 0.0),
+        2: Vector3(1.0, 1.0, 0.0),
+        3: Vector3(0.0, 1.0, 0.0),
+        4: Vector3(0.0, 0.0, 1.0),
+        5: Vector3(1.0, 0.0, 1.0),
+        6: Vector3(1.0, 1.0, 1.0),
+        7: Vector3(0.0, 1.0, 1.0),
+        8: Vector3(0.5, 0.0, 0.0),
+        9: Vector3(1.0, 0.5, 0.0),
+        10: Vector3(0.5, 1.0, 0.0),
+        11: Vector3(0.0, 0.5, 0.0),
+        12: Vector3(0.5, 0.0, 1.0),
+        13: Vector3(1.0, 0.5, 1.0),
+        14: Vector3(0.5, 1.0, 1.0),
+        15: Vector3(0.0, 0.5, 1.0),
+        16: Vector3(0.0, 0.0, 0.5),
+        17: Vector3(1.0, 0.0, 0.5),
+        18: Vector3(1.0, 1.0, 0.5),
+        19: Vector3(0.0, 1.0, 0.5),
+    }
+    facet = HEXA20.facets[0]
+    coordinates = [unit[index] for index in facet.node_indices]
+    forces = facet_nodal_forces(facet, coordinates, 10.0, Vector3(0.5, 0.5, 0.5))
+    total = _resultant(forces)
+    assert total.x == pytest.approx(0.0)
+    assert total.y == pytest.approx(0.0)
+    assert total.z == pytest.approx(-10.0)
+    moment = _moment(coordinates, forces, Vector3(0.5, 0.5, 0.0))
+    assert moment.x == pytest.approx(0.0)
+    assert moment.y == pytest.approx(0.0)
+    assert moment.z == pytest.approx(0.0)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -268,6 +371,181 @@ def test_recovery_retains_mapping_diagnostics_once() -> None:
     mapped = MappedResult(fields={}, node_count=1, cell_count=1, diagnostics=(warning,))
     recovered = recover(mapped, {}, CATALOG)
     assert [item.code for item in recovered.diagnostics] == ["map.output.averaged"]
+
+
+def _quadratic_snapshot(
+    topology_key: str,
+    coordinates: dict[str, tuple[float, float, float]],
+    *,
+    dimension: int,
+):
+    nodes = tuple(
+        NodeRecord(ref("node", key), value, int(key), ORIGIN) for key, value in coordinates.items()
+    )
+    cell = CellRecord(
+        ref("cell", "1"),
+        topology_key,
+        1,
+        tuple(coordinates),
+        ORIGIN,
+    )
+    mesh = MeshSnapshot("mesh", dimension, nodes, (cell,))
+    parameters: dict[str, object] = {
+        "young_modulus": megapascal.quantity(210_000.0),
+        "poissons_ratio": 0.3,
+    }
+    if dimension == 2:
+        parameters["plane_type"] = 0
+    material = MaterialAssignment(
+        ref("material", "1"),
+        "linear_elastic",
+        parameters,
+        ("1",),
+        ORIGIN,
+    )
+    section = (
+        SectionAssignment(
+            ref("section", "1"),
+            "shell_thickness",
+            {"thickness": millimetre.quantity(2.0)},
+            ("1",),
+            ORIGIN,
+        ),
+    )
+    analysis = AnalysisSettings(
+        "linear_static",
+        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
+        dimension,
+    )
+    return DocumentSnapshot(
+        DocumentIdentity("doc", "Document", "26.3"),
+        mesh,
+        (),
+        (material,),
+        section if dimension == 2 else (),
+        (),
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+    )
+
+
+_QUADRATIC_COORDINATES = {
+    "tria6": (
+        {
+            "1": (0.0, 0.0, 0.0),
+            "2": (1.0, 0.0, 0.0),
+            "3": (0.0, 1.0, 0.0),
+            "4": (0.5, 0.0, 0.0),
+            "5": (0.5, 0.5, 0.0),
+            "6": (0.0, 0.5, 0.0),
+        },
+        2,
+        22,
+    ),
+    "quad8": (
+        {
+            "1": (0.0, 0.0, 0.0),
+            "2": (1.0, 0.0, 0.0),
+            "3": (1.0, 1.0, 0.0),
+            "4": (0.0, 1.0, 0.0),
+            "5": (0.5, 0.0, 0.0),
+            "6": (1.0, 0.5, 0.0),
+            "7": (0.5, 1.0, 0.0),
+            "8": (0.0, 0.5, 0.0),
+        },
+        2,
+        23,
+    ),
+    "hexa20": (
+        {
+            "1": (0.0, 0.0, 0.0),
+            "2": (1.0, 0.0, 0.0),
+            "3": (1.0, 1.0, 0.0),
+            "4": (0.0, 1.0, 0.0),
+            "5": (0.0, 0.0, 1.0),
+            "6": (1.0, 0.0, 1.0),
+            "7": (1.0, 1.0, 1.0),
+            "8": (0.0, 1.0, 1.0),
+            "9": (0.5, 0.0, 0.0),
+            "10": (1.0, 0.5, 0.0),
+            "11": (0.5, 1.0, 0.0),
+            "12": (0.0, 0.5, 0.0),
+            "13": (0.5, 0.0, 1.0),
+            "14": (1.0, 0.5, 1.0),
+            "15": (0.5, 1.0, 1.0),
+            "16": (0.0, 0.5, 1.0),
+            "17": (0.0, 0.0, 0.5),
+            "18": (1.0, 0.0, 0.5),
+            "19": (1.0, 1.0, 0.5),
+            "20": (0.0, 1.0, 0.5),
+        },
+        3,
+        25,
+    ),
+}
+
+
+@pytest.mark.parametrize("topology_key", ["tria6", "quad8", "hexa20"])
+def test_quadratic_vtk_mapping_matches_by_connectivity_and_recovers_fields(
+    topology_key: str,
+) -> None:
+    coordinates, dimension, vtk_type = _QUADRATIC_COORDINATES[topology_key]
+    compiled = compile_snapshot(
+        _quadratic_snapshot(topology_key, coordinates, dimension=dimension), CATALOG
+    )
+    assert not compiled.diagnostics
+    manifest = compiled.manifest
+    node_ids = tuple(coordinates)
+    reversed_points = tuple(coordinates[node] for node in reversed(node_ids))
+    storage_values = tuple(
+        tuple(float(node) * 10.0 + component for component in range(6))
+        for node in reversed(node_ids)
+    )
+    datasets = []
+    for key in ("U", "S", "E"):
+        datasets.append(
+            NormalizedDataset(
+                path=f"results/{key}.vtm",
+                blocks=(
+                    NormalizedBlock(
+                        block_id="0",
+                        block_name="Default",
+                        points=reversed_points,
+                        cells=(
+                            DatasetCell(
+                                vtk_cell_type=vtk_type,
+                                point_indices=tuple(range(len(node_ids))),
+                            ),
+                        ),
+                        point_fields={
+                            key: FieldArray(
+                                name=key,
+                                association="PointData",
+                                components=tuple(str(index) for index in range(6)),
+                                values=storage_values,
+                            )
+                        },
+                    ),
+                ),
+            )
+        )
+    result, diagnostics = map_datasets(tuple(datasets), manifest, CATALOG)
+    assert [item.render() for item in diagnostics] == []
+    for node in node_ids:
+        base = float(node) * 10.0
+        assert result.fields["U"].values[node].value == pytest.approx(
+            (base, base + 1.0, base + 2.0)
+        )
+        assert result.fields["S"].values[node].value == pytest.approx(
+            (base, base + 1.0, base + 2.0, base + 3.0, base + 5.0, base + 4.0)
+        )
+        assert result.fields["E"].values[node].value == pytest.approx(
+            (base, base + 1.0, base + 2.0, base + 3.0, base + 5.0, base + 4.0)
+        )
+    recovered = recover(result, manifest, CATALOG)
+    assert not recovered.diagnostics
+    assert set(recovered.fields) == {"U", "S", "E"}
 
 
 def test_grouped_blocks_average_interface_values_with_warning() -> None:

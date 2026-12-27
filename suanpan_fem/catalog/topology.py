@@ -3,12 +3,48 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import sqrt
 
-__all__ = ["FacetDefinition", "TopologyDefinition"]
+__all__ = [
+    "HEXA8",
+    "HEXA20",
+    "QUAD4",
+    "QUAD8",
+    "TETRA4",
+    "TRIA3",
+    "TRIA6",
+    "FacetDefinition",
+    "TopologyDefinition",
+]
 
 
 def _reverse(count: int) -> tuple[int, ...]:
     return tuple(reversed(range(count)))
+
+
+_TRI_QUADRATURE_3 = (
+    ((1.0 / 6.0, 1.0 / 6.0), 1.0 / 6.0),
+    ((2.0 / 3.0, 1.0 / 6.0), 1.0 / 6.0),
+    ((1.0 / 6.0, 2.0 / 3.0), 1.0 / 6.0),
+)
+
+
+def _gauss_1d(order: int) -> tuple[tuple[float, float], ...]:
+    if order == 2:
+        a = 1.0 / sqrt(3.0)
+        return ((-a, 1.0), (a, 1.0))
+    if order == 3:
+        a = sqrt(3.0 / 5.0)
+        return ((-a, 5.0 / 9.0), (0.0, 8.0 / 9.0), (a, 5.0 / 9.0))
+    raise ValueError(f"unsupported Gaussian order {order}")
+
+
+def _quad_quadrature(order: int) -> tuple[tuple[tuple[float, float], float], ...]:
+    return tuple(((r, s), wr * ws) for r, wr in _gauss_1d(order) for s, ws in _gauss_1d(order))
+
+
+_QUAD_QUADRATURE_2 = _quad_quadrature(2)
+_QUAD_QUADRATURE_3 = _quad_quadrature(3)
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,29 +64,32 @@ class FacetDefinition:
         return len(self.node_indices)
 
     def triangles(self) -> tuple[tuple[int, int, int], ...]:
-        """Return a fan triangulation of the facet in canonical local indices."""
-        if len(self.node_indices) == 3:
-            return (self.node_indices,)
-        if len(self.node_indices) == 4:
-            a, b, c, d = self.node_indices
+        """Return a fan triangulation of the facet corner nodes in canonical local indices."""
+        if self.node_count in (3, 6):
+            return (self.node_indices[:3],)
+        if self.node_count in (4, 8):
+            a, b, c, d = self.node_indices[:4]
             return ((a, b, c), (a, c, d))
         raise ValueError(f"facet {self.key!r} has unsupported node count")
 
     def reference_shape(self) -> str:
         """Return the reference shape family of this facet."""
-        return "triangle" if self.node_count == 3 else "quad"
+        return "triangle" if self.node_count in (3, 6) else "quad"
 
     def integration_points(self) -> tuple[tuple[tuple[float, ...], float], ...]:
-        """Return reference integration points and weights for uniform surface integration.
+        """Return reference integration points and weights for surface integration.
 
         Reference domains are the unit triangle and the bi-unit quad. Weights sum to the domain
         measure, so a constant field integrates to the facet area.
         """
         if self.node_count == 3:
             return (((1.0 / 3.0, 1.0 / 3.0), 0.5),)
+        if self.node_count == 6:
+            return _TRI_QUADRATURE_3
         if self.node_count == 4:
-            a = 1.0 / 3.0**0.5
-            return tuple(((r, s), 1.0) for r in (-a, a) for s in (-a, a))
+            return _QUAD_QUADRATURE_2
+        if self.node_count == 8:
+            return _QUAD_QUADRATURE_3
         raise ValueError(f"facet {self.key!r} has unsupported node count")
 
     def shape_values(self, coordinates: tuple[float, ...]) -> tuple[float, ...]:
@@ -58,12 +97,35 @@ class FacetDefinition:
         r, s = coordinates
         if self.node_count == 3:
             return (1.0 - r - s, r, s)
+        if self.node_count == 6:
+            l1 = 1.0 - r - s
+            l2 = r
+            l3 = s
+            return (
+                l1 * (2.0 * l1 - 1.0),
+                l2 * (2.0 * l2 - 1.0),
+                l3 * (2.0 * l3 - 1.0),
+                4.0 * l1 * l2,
+                4.0 * l2 * l3,
+                4.0 * l3 * l1,
+            )
         if self.node_count == 4:
             return (
                 0.25 * (1.0 - r) * (1.0 - s),
                 0.25 * (1.0 + r) * (1.0 - s),
                 0.25 * (1.0 + r) * (1.0 + s),
                 0.25 * (1.0 - r) * (1.0 + s),
+            )
+        if self.node_count == 8:
+            return (
+                0.25 * (1.0 - r) * (1.0 - s) * (-r - s - 1.0),
+                0.25 * (1.0 + r) * (1.0 - s) * (r - s - 1.0),
+                0.25 * (1.0 + r) * (1.0 + s) * (r + s - 1.0),
+                0.25 * (1.0 - r) * (1.0 + s) * (-r + s - 1.0),
+                0.5 * (1.0 - r * r) * (1.0 - s),
+                0.5 * (1.0 + r) * (1.0 - s * s),
+                0.5 * (1.0 - r * r) * (1.0 + s),
+                0.5 * (1.0 - r) * (1.0 - s * s),
             )
         raise ValueError(f"facet {self.key!r} has unsupported node count")
 
@@ -72,12 +134,35 @@ class FacetDefinition:
         r, s = coordinates
         if self.node_count == 3:
             return ((-1.0, -1.0), (1.0, 0.0), (0.0, 1.0))
+        if self.node_count == 6:
+            l1 = 1.0 - r - s
+            l2 = r
+            l3 = s
+            return (
+                (-(4.0 * l1 - 1.0), -(4.0 * l1 - 1.0)),
+                (4.0 * l2 - 1.0, 0.0),
+                (0.0, 4.0 * l3 - 1.0),
+                (4.0 * (l1 - l2), -4.0 * l2),
+                (4.0 * l3, 4.0 * l2),
+                (-4.0 * l3, 4.0 * (l1 - l3)),
+            )
         if self.node_count == 4:
             return (
                 (-0.25 * (1.0 - s), -0.25 * (1.0 - r)),
                 (0.25 * (1.0 - s), -0.25 * (1.0 + r)),
                 (0.25 * (1.0 + s), 0.25 * (1.0 + r)),
                 (-0.25 * (1.0 + s), 0.25 * (1.0 - r)),
+            )
+        if self.node_count == 8:
+            return (
+                (0.25 * (1.0 - s) * (2.0 * r + s), 0.25 * (1.0 - r) * (r + 2.0 * s)),
+                (0.25 * (1.0 - s) * (2.0 * r - s), 0.25 * (1.0 + r) * (-r + 2.0 * s)),
+                (0.25 * (1.0 + s) * (2.0 * r + s), 0.25 * (1.0 + r) * (r + 2.0 * s)),
+                (0.25 * (1.0 + s) * (2.0 * r - s), 0.25 * (1.0 - r) * (-r + 2.0 * s)),
+                (-r * (1.0 - s), -0.5 * (1.0 - r * r)),
+                (0.5 * (1.0 - s * s), -(1.0 + r) * s),
+                (-r * (1.0 + s), 0.5 * (1.0 - r * r)),
+                (-0.5 * (1.0 - s * s), -(1.0 - r) * s),
             )
         raise ValueError(f"facet {self.key!r} has unsupported node count")
 
@@ -92,6 +177,7 @@ class TopologyDefinition:
 
     key: str
     node_count: int
+    domain_dimension: int
     vtk_cell_types: tuple[int, ...]
     host_to_canonical: tuple[int, ...]
     solver_to_canonical: tuple[int, ...]
@@ -109,11 +195,16 @@ class TopologyDefinition:
         ):
             if len(permutation) != self.node_count or set(permutation) != expected:
                 problems.append(f"topology {self.key!r}: {name} permutation is not a bijection")
+        if self.domain_dimension not in (2, 3):
+            problems.append(f"topology {self.key!r}: invalid domain dimension")
         if not self.vtk_cell_types:
             problems.append(f"topology {self.key!r}: no VTK cell type declared")
         for facet in self.facets:
-            if len(facet.node_indices) < 3:
-                problems.append(f"topology {self.key!r}: facet {facet.key!r} is degenerate")
+            if len(facet.node_indices) not in (3, 4, 6, 8):
+                problems.append(
+                    f"topology {self.key!r}: facet {facet.key!r} has unsupported node count "
+                    f"{len(facet.node_indices)}"
+                )
             if any(index not in expected for index in facet.node_indices):
                 problems.append(
                     f"topology {self.key!r}: facet {facet.key!r} uses an invalid node index"
@@ -163,11 +254,14 @@ def _apply(permutation: tuple[int, ...], connectivity: tuple[int, ...]) -> tuple
 
 _IDENTITY_3 = (0, 1, 2)
 _IDENTITY_4 = (0, 1, 2, 3)
+_IDENTITY_6 = (0, 1, 2, 3, 4, 5)
 _IDENTITY_8 = (0, 1, 2, 3, 4, 5, 6, 7)
+_IDENTITY_20 = tuple(range(20))
 
 TRIA3 = TopologyDefinition(
     key="tria3",
     node_count=3,
+    domain_dimension=2,
     vtk_cell_types=(5,),
     host_to_canonical=_IDENTITY_3,
     solver_to_canonical=_IDENTITY_3,
@@ -175,9 +269,21 @@ TRIA3 = TopologyDefinition(
     facets=(FacetDefinition("face", _IDENTITY_3, 5),),
 )
 
+TRIA6 = TopologyDefinition(
+    key="tria6",
+    node_count=6,
+    domain_dimension=2,
+    vtk_cell_types=(22,),
+    host_to_canonical=_IDENTITY_6,
+    solver_to_canonical=_IDENTITY_6,
+    vtk_to_canonical=_reverse(6),
+    facets=(FacetDefinition("face", _IDENTITY_6, 22),),
+)
+
 QUAD4 = TopologyDefinition(
     key="quad4",
     node_count=4,
+    domain_dimension=2,
     vtk_cell_types=(9,),
     host_to_canonical=_IDENTITY_4,
     solver_to_canonical=_IDENTITY_4,
@@ -185,9 +291,21 @@ QUAD4 = TopologyDefinition(
     facets=(FacetDefinition("face", _IDENTITY_4, 9),),
 )
 
+QUAD8 = TopologyDefinition(
+    key="quad8",
+    node_count=8,
+    domain_dimension=2,
+    vtk_cell_types=(23,),
+    host_to_canonical=_IDENTITY_8,
+    solver_to_canonical=_IDENTITY_8,
+    vtk_to_canonical=_reverse(8),
+    facets=(FacetDefinition("face", _IDENTITY_8, 23),),
+)
+
 TETRA4 = TopologyDefinition(
     key="tetra4",
     node_count=4,
+    domain_dimension=3,
     vtk_cell_types=(10,),
     host_to_canonical=_IDENTITY_4,
     solver_to_canonical=_IDENTITY_4,
@@ -203,6 +321,7 @@ TETRA4 = TopologyDefinition(
 HEXA8 = TopologyDefinition(
     key="hexa8",
     node_count=8,
+    domain_dimension=3,
     vtk_cell_types=(12,),
     host_to_canonical=_IDENTITY_8,
     solver_to_canonical=_IDENTITY_8,
@@ -214,5 +333,23 @@ HEXA8 = TopologyDefinition(
         FacetDefinition("face3", (1, 2, 6, 5), 9),
         FacetDefinition("face4", (2, 3, 7, 6), 9),
         FacetDefinition("face5", (3, 0, 4, 7), 9),
+    ),
+)
+
+HEXA20 = TopologyDefinition(
+    key="hexa20",
+    node_count=20,
+    domain_dimension=3,
+    vtk_cell_types=(25,),
+    host_to_canonical=_IDENTITY_20,
+    solver_to_canonical=_IDENTITY_20,
+    vtk_to_canonical=_reverse(20),
+    facets=(
+        FacetDefinition("face0", (0, 3, 2, 1, 11, 10, 9, 8), 23),
+        FacetDefinition("face1", (4, 5, 6, 7, 12, 13, 14, 15), 23),
+        FacetDefinition("face2", (0, 1, 5, 4, 8, 17, 12, 16), 23),
+        FacetDefinition("face3", (1, 2, 6, 5, 9, 18, 13, 17), 23),
+        FacetDefinition("face4", (2, 3, 7, 6, 10, 19, 14, 18), 23),
+        FacetDefinition("face5", (3, 0, 4, 7, 11, 16, 15, 19), 23),
     ),
 )

@@ -76,6 +76,8 @@ def _is_present(value: object) -> bool:
 
 
 def _placeholder(declaration: FieldDefinition) -> object:
+    if declaration.default is not REQUIRED and declaration.default is not None:
+        return declaration.default
     if declaration.value_type is ValueType.QUANTITY:
         from ..units import DIMENSIONLESS
 

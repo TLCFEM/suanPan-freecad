@@ -209,12 +209,17 @@ class OutputRequest:
 
 @dataclass(frozen=True, slots=True)
 class AnalysisSettings:
-    """Host-independent analysis intent and controls."""
+    """Host-independent analysis intent and controls.
+
+    ``nlgeom`` requests geometrically nonlinear kinematics; it defaults to off so every
+    formulation runs in the linear small-strain regime unless explicitly opted in.
+    """
 
     procedure: str
     outputs: tuple[OutputRequest, ...]
     dimension: int = 3
     controls: Mapping[str, object] = field(default_factory=dict)
+    nlgeom: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -149,6 +149,7 @@ def build_manifest(
         "analysis": {
             "procedure": snapshot.analysis.procedure,
             "dimension": model.dimension,
+            "nlgeom": bool(snapshot.analysis.nlgeom),
             "controls": {key: _serialize_value(value) for key, value in controls.items()},
         },
         "units": {

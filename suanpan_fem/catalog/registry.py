@@ -15,12 +15,21 @@ from .formulations import FORMULATIONS, FormulationDefinition, default_formulati
 from .materials import MATERIALS, MaterialLawDefinition
 from .outputs import OUTPUT_DEFINITIONS, OutputDefinition
 from .sections import SECTIONS, SectionDefinition
-from .topology import HEXA8, QUAD4, TETRA4, TRIA3, TopologyDefinition
+from .topology import (
+    HEXA8,
+    HEXA20,
+    QUAD4,
+    QUAD8,
+    TETRA4,
+    TRIA3,
+    TRIA6,
+    TopologyDefinition,
+)
 
 __all__ = ["CATALOG", "CapabilityCatalog"]
 
 _TOPOLOGIES: Mapping[str, TopologyDefinition] = {
-    topology.key: topology for topology in (TRIA3, QUAD4, TETRA4, HEXA8)
+    topology.key: topology for topology in (TRIA3, TRIA6, QUAD4, QUAD8, TETRA4, HEXA8, HEXA20)
 }
 
 
@@ -302,7 +311,8 @@ class CapabilityCatalog:
             topology = self.topologies[key]
             digest.update(
                 (
-                    f"T|{key}|{topology.node_count}|{topology.vtk_cell_types}|"
+                    f"T|{key}|{topology.node_count}|{topology.domain_dimension}|"
+                    f"{topology.vtk_cell_types}|"
                     f"{topology.host_to_canonical}|{topology.solver_to_canonical}|"
                     f"{topology.vtk_to_canonical}\n"
                 ).encode()

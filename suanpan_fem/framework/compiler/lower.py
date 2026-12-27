@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ..diagnostics import Diagnostic, DiagnosticBag
-from ..fields import CommandDefinition, CommandEntity, TagRef
+from ..fields import REQUIRED, CommandDefinition, CommandEntity, TagRef
 from ..identity import OriginRef
 from ..model import (
     CompiledOutput,
@@ -203,7 +203,26 @@ def _emit_element_commands(
                 )
             else:
                 values["thickness"] = thickness
+        if model.snapshot.analysis.nlgeom:
+            values["nlgeom"] = True
+        _materialize_optional_defaults(formulation.command, values)
         emit(formulation.command, values, record.origin)
+
+
+def _materialize_optional_defaults(
+    command: CommandDefinition,
+    values: dict[str, object],
+) -> None:
+    """Fill omitted fields that precede a supplied positional field with their defaults."""
+    last = max(
+        (index for index, declaration in enumerate(command.fields) if declaration.key in values),
+        default=-1,
+    )
+    for declaration in command.fields[:last]:
+        if declaration.key in values:
+            continue
+        if declaration.default is not REQUIRED and declaration.default is not None:
+            values[declaration.key] = declaration.default
 
 
 # --------------------------------------------------------------------------------------------------
@@ -532,26 +551,34 @@ def facet_nodal_forces(
 ) -> tuple[Vector3, ...]:
     """Integrate uniform pressure over a facet and return consistent nodal forces.
 
-    The facet is triangulated. Each triangle uses one-point integration, which integrates a
-    constant traction exactly over a flat triangle. For a planar quad the two triangles share the
-    same normal, so the result is exact; for a warped quad it is a bounded approximation.
+    The facet's declared shape functions and quadrature rule integrate the traction field over
+    the reference domain. Using the vector area element ``dA = (dx/dr x dx/ds) dr ds`` makes the
+    resultant and moment exact for flat facets and a consistent approximation for curved
+    quadratic facets.
     """
+    if len(coordinates) != facet.node_count:
+        raise ValueError(
+            f"facet {facet.key!r} expects {facet.node_count} coordinates, got {len(coordinates)}"
+        )
     forces = [Vector3.zero() for _ in coordinates]
-    for triangle in facet.triangles():
-        p0, p1, p2 = (coordinates[index] for index in triangle)
-        cross = (p1 - p0).cross(p2 - p0)
-        doubled_area = cross.norm()
-        if doubled_area == 0.0:
+    for reference, weight in facet.integration_points():
+        shape = facet.shape_values(reference)
+        derivatives = facet.shape_derivatives(reference)
+        point = Vector3.zero()
+        tangent_r = Vector3.zero()
+        tangent_s = Vector3.zero()
+        for coordinate, value, (d_r, d_s) in zip(coordinates, shape, derivatives, strict=True):
+            point = point + coordinate * value
+            tangent_r = tangent_r + coordinate * d_r
+            tangent_s = tangent_s + coordinate * d_s
+        cross = tangent_r.cross(tangent_s)
+        if cross.dot(cross) == 0.0:
             continue
-        normal = cross / doubled_area
-        if outward_reference is not None:
-            centroid = (p0 + p1 + p2) / 3.0
-            if normal.dot(centroid - outward_reference) < 0.0:
-                normal = normal * -1.0
-        area = 0.5 * doubled_area
-        nodal = normal * (pressure * area / 3.0)
-        for index in triangle:
-            forces[index] = forces[index] + nodal
+        area_traction = cross * (pressure * weight)
+        if outward_reference is not None and cross.dot(point - outward_reference) < 0.0:
+            area_traction = area_traction * -1.0
+        for index, value in enumerate(shape):
+            forces[index] = forces[index] + area_traction * value
     return tuple(forces)
 
 

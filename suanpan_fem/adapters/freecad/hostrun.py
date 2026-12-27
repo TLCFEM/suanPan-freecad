@@ -10,17 +10,20 @@ from ...application.runner import AnalysisRunner, RunSession
 from ...application.service import AnalysisService, RunOutcome
 from ...application.workspace import WorkspacePolicy, default_root
 from ...catalog.registry import CATALOG
-from ...framework.diagnostics import Diagnostic, DiagnosticBag
+from ...framework.diagnostics import Diagnostic, DiagnosticBag, Severity
 from ...framework.model import CompilationResult, DocumentSnapshot
 from ..suanpan.backend import SuanPanBackend
+from ..suanpan.writer import ExportedInput, write_exported_input
 from ..vtk.reader import VtkXmlReader
 from .extract import extract_snapshot
 from .preferences import executable_preference
 from .publish import FreeCADPublisher
 
 __all__ = [
+    "ExportOutcome",
     "HostRun",
     "analysis_of",
+    "export_model_input",
     "import_run_directory",
     "run_blocking",
     "solver_object",
@@ -36,6 +39,30 @@ class HostRun:
     compilation: CompilationResult
     session: RunSession
     diagnostics: tuple[Diagnostic, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ExportOutcome:
+    """A compiled input deck written to a user-designated location."""
+
+    compilation: CompilationResult
+    exported: ExportedInput
+    diagnostics: tuple[Diagnostic, ...] = ()
+
+    @property
+    def succeeded(self) -> bool:
+        """Return whether export completed without an error diagnostic."""
+        return not any(item.severity is Severity.ERROR for item in self.diagnostics)
+
+    @property
+    def input_path(self) -> Path:
+        """Return the path of the exported input deck."""
+        return self.exported.input_path
+
+    @property
+    def manifest_path(self) -> Path | None:
+        """Return the exported manifest path when a directory destination was used."""
+        return self.exported.manifest_path
 
 
 _SOLVER_MODULE = "suanpan_fem.adapters.freecad.solver"
@@ -133,6 +160,34 @@ def start_run(
         compilation=compilation,
         session=session,
         diagnostics=collected,
+    )
+
+
+def export_model_input(
+    document: object,
+    analysis: object,
+    destination: str | Path,
+    *,
+    as_directory: bool | None = None,
+) -> ExportOutcome:
+    """Compile *analysis* and export its suanPan input deck to *destination*.
+
+    Extraction and compilation follow the same pipeline as a solver run, but no executable is
+    probed and no solver process is started. Extraction and compilation errors raise
+    :class:`DiagnosticError` before anything is written. A directory destination receives
+    ``model.supan`` and ``manifest.json``; a file destination receives only the deck.
+    """
+    snapshot, diagnostics = extract_snapshot(document, analysis)
+    extraction = DiagnosticBag()
+    extraction.extend(diagnostics)
+    extraction.raise_if_errors()
+    service = AnalysisService(CATALOG, SuanPanBackend(), VtkXmlReader())
+    compilation = service.compile(snapshot)
+    exported = write_exported_input(compilation, destination, as_directory=as_directory)
+    return ExportOutcome(
+        compilation=compilation,
+        exported=exported,
+        diagnostics=tuple(diagnostics) + tuple(compilation.diagnostics),
     )
 
 

@@ -8,12 +8,17 @@ import FreeCAD
 import FreeCADGui
 from PySide6 import QtCore, QtWidgets
 
-from ..adapters.freecad.hostrun import analysis_of, import_run_directory, solver_object
+from ..adapters.freecad.hostrun import (
+    analysis_of,
+    export_model_input,
+    import_run_directory,
+    solver_object,
+)
 from ..adapters.freecad.preferences import executable_preference, set_executable_preference
 from ..adapters.freecad.solver import create as create_solver
 from ..adapters.suanpan.discovery import ProbeError, find_executable, probe_executable
 from ..application.workspace import default_root
-from ..framework.diagnostics import Severity
+from ..framework.diagnostics import Diagnostic, DiagnosticError, Severity
 from .status_panel import StatusPanel
 
 __all__ = ["COMMANDS", "register"]
@@ -21,6 +26,7 @@ __all__ = ["COMMANDS", "register"]
 COMMANDS = (
     "SuanPan_CreateSolver",
     "SuanPan_Run",
+    "SuanPan_ExportInput",
     "SuanPan_ImportResults",
     "SuanPan_Cancel",
     "SuanPan_Status",
@@ -220,6 +226,84 @@ class ImportResultsCommand:
         )
 
 
+class ExportInputCommand:
+    """Compile the active analysis and export its suanPan input deck."""
+
+    def GetResources(self) -> dict[str, str]:
+        """Return command presentation metadata."""
+        return _resources(
+            "Export suanPan model input",
+            "Compile the active analysis and export the suanPan input deck to a chosen file",
+        )
+
+    def IsActive(self) -> bool:
+        """Return whether a document with an analysis is open."""
+        return _active_analysis()[1] is not None
+
+    def Activated(self) -> None:
+        """Choose a destination and write the deterministic input deck."""
+        document, analysis = _active_analysis()
+        if document is None or analysis is None:
+            return
+        initial = _export_start_path(document)
+        selected, _ = QtWidgets.QFileDialog.getSaveFileName(
+            FreeCADGui.getMainWindow(),
+            "Export suanPan model input",
+            str(initial),
+            "suanPan model input (*.supan);;All files (*)",
+        )
+        if not selected:
+            return
+        destination = Path(selected)
+        if not destination.exists() and not destination.suffix:
+            destination = destination.with_name(f"{destination.name}.supan")
+        panel = _panel(create=True)
+        assert panel is not None
+        try:
+            outcome = export_model_input(document, analysis, destination, as_directory=False)
+        except DiagnosticError as error:
+            _show_export_diagnostics(panel, error.diagnostics, "model input export failed")
+            return
+        except Exception as error:
+            panel.report((), summary=f"model input export failed: {error}")
+            panel.show()
+            panel.raise_()
+            QtWidgets.QMessageBox.critical(
+                FreeCADGui.getMainWindow(),
+                "suanPan export",
+                f"Could not export the suanPan model input:\n{error}",
+            )
+            return
+        panel.report(
+            outcome.diagnostics,
+            summary=f"exported suanPan model input to {outcome.input_path}",
+        )
+        panel.show()
+        panel.raise_()
+
+
+def _export_start_path(document: object) -> Path:
+    filename = str(getattr(document, "FileName", "") or "")
+    directory = Path(filename).parent if filename else Path.home()
+    return directory / "model.supan"
+
+
+def _show_export_diagnostics(
+    panel: StatusPanel,
+    diagnostics: tuple[Diagnostic, ...],
+    summary: str,
+) -> None:
+    panel.report(diagnostics, summary=summary)
+    panel.show()
+    panel.raise_()
+    errors = [item.render() for item in diagnostics if item.severity is Severity.ERROR]
+    QtWidgets.QMessageBox.critical(
+        FreeCADGui.getMainWindow(),
+        "suanPan export",
+        "\n".join(errors) or "the suanPan model input could not be exported",
+    )
+
+
 class CancelCommand:
     """Cancel the running suanPan process."""
 
@@ -321,6 +405,7 @@ def register() -> None:
     commands = {
         "SuanPan_CreateSolver": CreateSolverCommand(),
         "SuanPan_Run": RunCommand(),
+        "SuanPan_ExportInput": ExportInputCommand(),
         "SuanPan_ImportResults": ImportResultsCommand(),
         "SuanPan_Cancel": CancelCommand(),
         "SuanPan_Status": StatusCommand(),

@@ -1,8 +1,13 @@
-"""Write compiled runs into a run workspace."""
+"""Write compiled runs into a run workspace or an exported destination."""
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
 
 from ...framework.execution.protocol import (
     BackendCapabilities,
@@ -11,7 +16,16 @@ from ...framework.execution.protocol import (
 )
 from ...framework.model import CompilationResult
 
-__all__ = ["write_prepared_run"]
+__all__ = ["ExportedInput", "write_exported_input", "write_prepared_run"]
+
+
+@dataclass(frozen=True, slots=True)
+class ExportedInput:
+    """Files written by :func:`write_exported_input`."""
+
+    destination: Path
+    input_path: Path
+    manifest_path: Path | None = None
 
 
 def write_prepared_run(
@@ -49,6 +63,76 @@ def write_prepared_run(
         compilation=compilation,
         command_line=command_line,
     )
+
+
+def write_exported_input(
+    compilation: CompilationResult,
+    destination: str | Path,
+    *,
+    as_directory: bool | None = None,
+) -> ExportedInput:
+    """Write a compiled input deck to *destination* without running the solver.
+
+    A directory destination receives ``model.supan`` and ``manifest.json``. A file destination
+    receives only the deck. When *as_directory* is omitted, an existing directory, or a
+    non-existing path without a suffix, is treated as a directory destination; every other path
+    is treated as an explicit file.
+    """
+    target = Path(destination).expanduser()
+    directory = _is_directory_destination(target, as_directory)
+    if directory:
+        target.mkdir(parents=True, exist_ok=True)
+        input_path = target / "model.supan"
+        manifest_path = target / "manifest.json"
+        manifest = json.loads(json.dumps(compilation.manifest))
+        manifest.setdefault("input", {})
+        manifest["input"]["filename"] = input_path.name
+        manifest["input"]["path"] = str(input_path)
+        _write_atomic(
+            (
+                (input_path, compilation.deck),
+                (
+                    manifest_path,
+                    json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                ),
+            )
+        )
+        return ExportedInput(target, input_path, manifest_path)
+
+    input_path = target
+    input_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(((input_path, compilation.deck),))
+    return ExportedInput(input_path.parent, input_path, None)
+
+
+def _is_directory_destination(target: Path, as_directory: bool | None) -> bool:
+    if as_directory is not None:
+        return as_directory
+    if target.is_dir():
+        return True
+    return not target.exists() and not target.suffix
+
+
+def _write_atomic(entries: tuple[tuple[Path, str], ...]) -> None:
+    """Atomically replace each target file after staging all contents successfully."""
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for path, text in entries:
+            handle, temporary = tempfile.mkstemp(
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+                dir=path.parent,
+            )
+            temporary_path = Path(temporary)
+            staged.append((temporary_path, path))
+            with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(text)
+        for temporary_path, path in staged:
+            os.replace(temporary_path, path)
+    finally:
+        for temporary_path, _path in staged:
+            with contextlib.suppress(FileNotFoundError):
+                temporary_path.unlink()
 
 
 def update_manifest(workspace: RunWorkspace, **updates: object) -> None:

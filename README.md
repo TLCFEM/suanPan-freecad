@@ -60,21 +60,37 @@ are never silently skipped.
 | `hexa8` | — | — | `C3D8` |
 | `hexa20` | — | — | `C3D20` |
 
+Line elements use a two-node edge mesh (`line2`). The solver object's `LineBehavior` property picks
+trusses or beams, while `ModelSpace` picks the planar or spatial form.
+
+| Behavior | Planar (`plane stress`/`plane strain`) | Spatial (`3D`) |
+| --- | --- | --- |
+| `truss` | `T2D2` | `T3D2` |
+| `beam` | `B21` | `B31` |
+
 - **Model space.** The solver object's `ModelSpace` property defaults to `3D`. Volume meshes are
   always solids. Face meshes in `3D` are shells with translational and rotational degrees of
   freedom (`UX`, `UY`, `UZ`, `ROTX`, `ROTY`, `ROTZ`). `plane stress` and `plane strain` use face
-  meshes as 2D membranes with `UX`, `UY` degrees of freedom. Analyses saved before `ModelSpace`
-  existed fall back to `plane stress` for face meshes and `3D` for volume meshes.
+  meshes as 2D membranes with `UX`, `UY` degrees of freedom. Edge meshes follow `LineBehavior`:
+  planar edge meshes in `plane stress`/`plane strain` use the 2D truss or beam element, while `3D`
+  uses the spatial form. Analyses saved before `ModelSpace` existed fall back to `plane stress`
+  for face meshes and `3D` for volume meshes.
 - **Geometry linearity.** Every element is linear small strain by default. Set the solver's
   `nlgeom` property (default off) to enable geometrically nonlinear kinematics; `nlgeom` is a
-  catalogue-wide solver option, never a default, and is recorded in the run manifest.
+  catalogue-wide solver option, never a default, and is recorded in the run manifest. For spatial
+  beams the catalog emits the matching `B3DL`/`B3DC` orientation command.
 - **Output fields.** Solver `Output` requests are `U,S` (default) or `U,S,E`. `CP3` and `CP4`
-  advertise `U` and `S`; `CP6`, `CP8`, shells, and solids advertise `U`, `S`, and `E`. Only
-  fields verified in the solver regression suite are advertised by the catalog.
+  advertise `U` and `S`; `CP6`, `CP8`, shells, solids, and line elements advertise `U`, `S`, and
+  `E`. Only fields verified in the solver regression suite are advertised by the catalog.
 - **2D materials.** Membrane and shell formulations use suanPan's 2D material interface. The
   catalog compiles a 3D `Elastic3D` material model and wraps it with suanPan's `PlaneStress` or
   `PlaneStrain` material according to the model space (`plane stress` is `plane_type = 0`,
   `plane strain` is `plane_type = 1`). `Elastic2D` is never emitted.
+- **1D materials and line sections.** Trusses and beams use a 1D `Elastic1D` material. Trusses read
+  their area from `ElementGeometry1D.TrussArea`; beams read `Rectangular` or `Circular` sections
+  from `ElementGeometry1D`, which the catalog emits as the matching `*2D`/`*3D` section command.
+  Spatial beams derive their orientation from `ElementRotation1D`; `Pipe`, `Elliptical`, and `Box`
+  sections are reported as unsupported rather than approximated.
 
 ## Examples
 
@@ -92,11 +108,12 @@ All example documents contain an uncomputed suanPan analysis and no result objec
 
 ## Usage
 
-1. Create a FreeCAD FEM analysis with a supported mesh, a material, section geometry for 2D
-   formulations, constraints, and loads.
+1. Create a FreeCAD FEM analysis with a supported mesh, a material, section geometry for 2D or 1D
+   formulations, constraints, and loads. Line analyses also accept an `ElementRotation1D` for
+   spatial beam orientation.
 2. Add the solver with **suanPan → Create suanPan solver**.
-3. Choose `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `nlgeom` (off by default), and
-   the exported fields in the solver's `Output` property.
+3. Choose `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `LineBehavior` (`beam` or
+   `truss`), `nlgeom` (off by default), and the exported fields in the solver's `Output` property.
 4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
    directory, live solver output, elapsed time, and diagnostics. To inspect or share the generated
    model without solving, use **suanPan → Export suanPan model input**. FreeCAD's standard
@@ -104,9 +121,9 @@ All example documents contain an uncomputed suanPan analysis and no result objec
    publication pipeline through the FEM solver framework.
 5. The result is published as a native `Fem::FemResultObjectPython` with displacement, stress,
    strain when requested, von Mises, principal stresses, and statistics, exactly like other
-   FreeCAD solvers. Face results are published as shell/membrane result faces and solid results
-   as result volumes. Clear the solver's `KeepResults` property to remove earlier suanPan result
-   objects after a newer run is published successfully.
+   FreeCAD solvers. Face results are published as shell/membrane result faces, volume results as
+   result volumes, and line results as result edges. Clear the solver's `KeepResults` property to
+   remove earlier suanPan result objects after a newer run is published successfully.
 
 The GUI run is asynchronous: the solver executes in a separate process, and the document is only
 touched on the host thread after the process has exited. **Cancel** terminates the process and
@@ -225,8 +242,9 @@ pytest tests/test_host_integration.py
 ```
 
 The FreeCAD adapter tests verify solver properties, shell and membrane extraction, plane-type
-injection, legacy face-mesh fallback, quadratic mesh extraction, model-input export to file and
-folder destinations, and quadratic/shell result publication; they need only `freecadcmd`:
+injection, legacy face-mesh fallback, quadratic mesh extraction, line/truss/beam section and
+orientation extraction, model-input export to file and folder destinations, and
+quadratic/shell/line result publication; they need only `freecadcmd`:
 
 ```bash
 SUANPAN_FREECADCMD=/path/to/freecadcmd \
@@ -234,8 +252,8 @@ pytest tests/test_host_adapters.py
 ```
 
 Solver-backed regression tests exercise the advertised elements, fields, and `nlgeom` variants for
-membranes (including plane strain), solids, and shells. They need a VTK-enabled suanPan executable
-and an interpreter with VTK (such as FreeCAD's bundled Python):
+membranes (including plane strain), solids, shells, trusses, and beams. They need a VTK-enabled
+suanPan executable and an interpreter with VTK (such as FreeCAD's bundled Python):
 
 ```bash
 SUANPAN_EXECUTABLE=/path/to/suanPan \

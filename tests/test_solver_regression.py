@@ -25,12 +25,13 @@ from suanpan_fem.framework.model import (
     MaterialAssignment,
     MeshSnapshot,
     NodeRecord,
+    OrientationAssignment,
     OutputRequest,
     SectionAssignment,
     SolverPreferences,
     SupportCondition,
 )
-from suanpan_fem.framework.units import megapascal, millimetre
+from suanpan_fem.framework.units import megapascal, millimetre, square_millimetre
 
 ORIGIN = OriginRef("doc", 1, "Regression", "Part::Feature", None)
 
@@ -743,3 +744,127 @@ def test_shell_formulations_export_displacement_stress_and_strain(
     assert max(abs(value[0]) for value in fields["S"].values.values()) > 10.0e6
     assert max(abs(value[0]) for value in fields["E"].values.values()) > 1.0e-4
     assert any(value[1] != 0.0 or value[2] != 0.0 for value in fields["S"].values.values())
+
+
+def _line_snapshot(
+    behavior: str,
+    dimension: int,
+    *,
+    nlgeom: bool = False,
+) -> DocumentSnapshot:
+    coordinates = {"1": (0.0, 0.0, 0.0), "2": (1.0, 0.0, 0.0)}
+    mesh = MeshSnapshot(
+        "mesh",
+        dimension,
+        _nodes(coordinates),
+        (CellRecord(_ref("cell", "1"), "line2", 1, ("1", "2"), ORIGIN),),
+    )
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        "linear_elastic",
+        {"young_modulus": megapascal.quantity(210_000.0), "poissons_ratio": 0.3},
+        ("1",),
+        ORIGIN,
+    )
+    if behavior == "truss":
+        section = SectionAssignment(
+            _ref("section", "1"),
+            "truss_area",
+            {"area": square_millimetre.quantity(100.0)},
+            ("1",),
+            ORIGIN,
+        )
+        active = ("UX", "UY") if dimension == 2 else ("UX", "UY", "UZ")
+    else:
+        section = SectionAssignment(
+            _ref("section", "1"),
+            "rectangle_2d" if dimension == 2 else "rectangle_3d",
+            {"width": millimetre.quantity(20.0), "height": millimetre.quantity(30.0)},
+            ("1",),
+            ORIGIN,
+        )
+        active = (
+            ("UX", "UY", "ROTZ") if dimension == 2 else ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
+        )
+    supports = (
+        _support("fix", "fixed", ("1",), tuple((dof, 0.0) for dof in active), active),
+        _support(
+            "guide",
+            "fixed",
+            ("2",),
+            tuple((dof, 0.0) for dof in active if dof != "UX"),
+            active,
+        ),
+        _support(
+            "tip",
+            "prescribed_displacement",
+            ("2",),
+            (("UX", 0.001),),
+            active,
+        ),
+    )
+    orientations = (
+        (
+            OrientationAssignment(
+                _ref("orientation", "1"),
+                "beam_3d",
+                (0.0, 0.0, 1.0),
+                ("1",),
+                ORIGIN,
+            ),
+        )
+        if behavior == "beam" and dimension == 3
+        else ()
+    )
+    analysis = AnalysisSettings(
+        "linear_static",
+        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
+        dimension,
+        nlgeom=nlgeom,
+    )
+    return DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        mesh,
+        (),
+        (material,),
+        (section,),
+        supports,
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+        orientations=orientations,
+    )
+
+
+@pytest.mark.parametrize(
+    ("behavior", "dimension", "formulation"),
+    [
+        ("truss", 2, "truss.t2d2"),
+        ("truss", 3, "truss.t3d2"),
+        ("beam", 2, "beam.b21"),
+        ("beam", 3, "beam.b31"),
+    ],
+)
+def test_line_formulations_export_displacement_stress_and_strain(
+    tmp_path: Path, behavior: str, dimension: int, formulation: str
+) -> None:
+    outcome = _run(_line_snapshot(behavior, dimension), tmp_path)
+    assert outcome.compilation.manifest["cells"][0]["formulation"] == formulation
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    assert fields["U"].values["1"][0] == pytest.approx(0.0, abs=1.0e-12)
+    assert fields["U"].values["2"][0] == pytest.approx(0.001, rel=1.0e-6)
+    assert max(abs(value[0]) for value in fields["S"].values.values()) > 1.0e4
+    assert max(abs(value[0]) for value in fields["E"].values.values()) > 1.0e-5
+
+
+def test_spatial_beam_nlgeom_reports_line_results(tmp_path: Path) -> None:
+    outcome = _run(_line_snapshot("beam", 3, nlgeom=True), tmp_path)
+    assert outcome.compilation.manifest["analysis"]["nlgeom"] is True
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    assert fields["U"].values["2"][0] == pytest.approx(0.001, rel=1.0e-5)
+    assert max(abs(value[0]) for value in fields["S"].values.values()) > 1.0e4
+    assert max(abs(value[0]) for value in fields["E"].values.values()) > 1.0e-5

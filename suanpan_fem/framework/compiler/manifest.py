@@ -68,6 +68,7 @@ def build_manifest(
 
     material_entries = [
         {
+            "tag": tag_of("material", material.id),
             "id": material.id,
             "source_id": material.source_id,
             "law": material.law_key,

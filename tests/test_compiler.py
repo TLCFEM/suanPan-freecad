@@ -55,6 +55,8 @@ def test_manifest_records_mapping_and_identity() -> None:
     assert [node["tag"] for node in manifest["nodes"]] == list(range(1, 9))
     assert manifest["cells"][0]["connectivity"] == list(range(1, 9))
     assert manifest["cells"][0]["formulation"] == "solid.c3d8"
+    assert manifest["materials"][0]["tag"] == 1
+    assert manifest["materials"][0]["id"] == manifest["cells"][0]["material"]
     assert manifest["artifacts"]["expected"] == ["results/U.vtm", "results/S.vtm"]
     assert manifest["outputs"][1]["source_component_indices"] == [0, 1, 2, 3, 5, 4]
     # The manifest must be JSON serializable and free of host objects.

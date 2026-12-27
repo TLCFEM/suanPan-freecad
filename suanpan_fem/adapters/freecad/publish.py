@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -52,22 +53,41 @@ class FreeCADPublisher:
 
         fem_mesh = _build_result_mesh(manifest, cell_entries)
         base = self._unique_name()
-        result_mesh = ObjectsFem.makeMeshResult(self.document, f"{base}_Mesh")
-        result_mesh.FemMesh = fem_mesh
-        result_obj = ObjectsFem.makeResultMechanical(self.document, base)
-        result_obj.Mesh = result_mesh
+        created: list[object] = []
+        try:
+            result_mesh = ObjectsFem.makeMeshResult(self.document, f"{base}_Mesh")
+            created.append(result_mesh)
+            result_mesh.FemMesh = fem_mesh
+            result_obj = ObjectsFem.makeResultMechanical(self.document, base)
+            created.append(result_obj)
+            result_obj.Mesh = result_mesh
 
-        result_set = _result_set(recovered, node_index)
-        importToolsFem.fill_femresult_mechanical(result_obj, result_set)
-        self.analysis.addObject(result_obj)
+            result_set = _result_set(recovered, node_index)
+            importToolsFem.fill_femresult_mechanical(result_obj, result_set)
+            self.analysis.addObject(result_obj)
 
-        result_obj = resulttools.add_disp_apps(result_obj)
-        if result_obj.NodeStressXX:
-            result_obj = resulttools.add_von_mises(result_obj)
-            result_obj = resulttools.add_principal_stress_std(result_obj)
-        resulttools.fill_femresult_stats(result_obj)
-        result_obj.recompute()
+            result_obj = resulttools.add_disp_apps(result_obj)
+            if result_obj.NodeStressXX:
+                result_obj = resulttools.add_von_mises(result_obj)
+                result_obj = resulttools.add_principal_stress_std(result_obj)
+            resulttools.fill_femresult_stats(result_obj)
+            result_obj.recompute()
+        except Exception:
+            self._discard(created)
+            raise
         return result_obj
+
+    def _discard(self, objects: Sequence[object]) -> None:
+        """Remove partially created result objects after a failed publication."""
+        for obj in reversed(objects):
+            name = getattr(obj, "Name", None)
+            if not name:
+                continue
+            with contextlib.suppress(Exception):
+                self.analysis.removeObject(obj)
+            with contextlib.suppress(Exception):
+                if name in {item.Name for item in self.document.Objects}:
+                    self.document.removeObject(name)
 
     def _unique_name(self) -> str:
         existing = {obj.Name for obj in self.document.Objects}

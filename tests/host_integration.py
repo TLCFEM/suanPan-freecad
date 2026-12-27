@@ -112,6 +112,32 @@ def _check_unsupported_member(
         document.recompute()
 
 
+def _check_failed_publication_is_atomic(document: object, host_run: object) -> None:
+    """A publication failure must not leave partial result objects behind."""
+    from suanpan_fem.adapters.freecad.publish import PublicationError
+    from suanpan_fem.framework.results.model import RecoveredResult
+
+    before = {obj.Name for obj in document.Objects}
+    publisher = host_run.session.service.publisher
+    if publisher is None:
+        raise RuntimeError("the run did not install a publisher")
+    bad = RecoveredResult(
+        fields={},
+        node_count=len(host_run.compilation.manifest.get("nodes", ())),
+        cell_count=len(host_run.compilation.manifest.get("cells", ())),
+        fingerprint=host_run.compilation.fingerprint,
+    )
+    try:
+        publisher.publish(bad, host_run.session.prepared.workspace)
+    except PublicationError:
+        pass
+    else:
+        raise RuntimeError("an incomplete result was published")
+    after = {obj.Name for obj in document.Objects}
+    if after != before:
+        raise RuntimeError(f"failed publication left objects behind: {sorted(after - before)}")
+
+
 def check(out: Path) -> None:
     import FreeCAD
     from suanpan_fem.adapters.freecad.hostrun import run_blocking
@@ -144,6 +170,7 @@ def check(out: Path) -> None:
     if _magnitude(published.vonMises) <= 0.0:
         raise RuntimeError("published von Mises stress is all zero")
 
+    _check_failed_publication_is_atomic(document, host_run)
     _check_unsupported_member(document, analysis, executable, out)
 
     path = out / "host_model.FCStd"

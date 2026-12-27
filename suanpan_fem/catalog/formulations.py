@@ -92,7 +92,6 @@ CP3 = FormulationDefinition(
         constitutive_requirements=("linear_elastic",),
         section_requirements=("thickness",),
         output_capabilities=("U", "S"),
-        supports_pressure=True,
     ),
 )
 
@@ -108,7 +107,6 @@ CP4 = FormulationDefinition(
         constitutive_requirements=("linear_elastic",),
         section_requirements=("thickness",),
         output_capabilities=("U", "S"),
-        supports_pressure=True,
     ),
 )
 

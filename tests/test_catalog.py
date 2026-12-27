@@ -54,6 +54,13 @@ def test_default_formulations() -> None:
     assert CATALOG.default_formulation("hexa8", None, 2) is None
 
 
+def test_pressure_support_matches_the_available_facets() -> None:
+    assert CATALOG.formulation("membrane.cp4").traits.supports_pressure is False
+    assert CATALOG.formulation("membrane.cp3").traits.supports_pressure is False
+    assert CATALOG.formulation("solid.c3d8").traits.supports_pressure is True
+    assert CATALOG.formulation("solid.c3d4").traits.supports_pressure is True
+
+
 def test_vtk_cell_type_lookup() -> None:
     assert CATALOG.topology_for_vtk_cell_type(12) == ("hexa8",)
     assert CATALOG.topology_for_vtk_cell_type(9) == ("quad4",)

@@ -216,6 +216,8 @@ class StatusPanel(QtWidgets.QDockWidget):
         if status.executable:
             version = f" {status.version}" if status.version else ""
             details.append(f"suanPan{version}: {status.executable}")
+        if status.capabilities is not None and not status.capabilities.vtk:
+            details.append("Warning: this build does not report VTK support")
         if status.run_directory:
             details.append(f"Run directory: {status.run_directory}")
         if status.command_line:

@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<VTKFile type="vtkMultiBlockDataSet" version="1.0" byte_order="LittleEndian" header_type="UInt64">
+  <vtkMultiBlockDataSet>
+    <DataSet index="0" name="Material 1" file="grouped_hexa8/m1_0.vtu"/>
+    <DataSet index="1" name="Material 2" file="grouped_hexa8/m2_0.vtu"/>
+  </vtkMultiBlockDataSet>
+</VTKFile>

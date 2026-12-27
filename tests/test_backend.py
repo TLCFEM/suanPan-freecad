@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from suanpan_fem.adapters.suanpan.discovery import (
@@ -12,7 +13,9 @@ from suanpan_fem.adapters.suanpan.discovery import (
     probe_executable,
     strip_terminal_sequences,
 )
-from suanpan_fem.adapters.suanpan.inventory import referenced_datasets
+from suanpan_fem.adapters.suanpan.inventory import collect_outputs, referenced_datasets
+from suanpan_fem.adapters.suanpan.smoke import run_smoke, verify_executable
+from suanpan_fem.framework.execution.protocol import RunWorkspace
 
 BINARY = Path(
     os.environ.get(
@@ -76,3 +79,56 @@ def test_referenced_datasets_ignores_non_multiblock(tmp_path: Path) -> None:
     leaf = tmp_path / "u.vtu"
     leaf.write_text("<VTKFile/>\n", encoding="utf-8")
     assert referenced_datasets(leaf) == ()
+
+
+def _compilation(relative_path: str) -> SimpleNamespace:
+    outputs = [SimpleNamespace(relative_path=relative_path)]
+    return SimpleNamespace(compiled=SimpleNamespace(outputs=outputs))
+
+
+def test_collect_outputs_reports_missing_leaf_dataset(tmp_path: Path) -> None:
+    workspace = RunWorkspace.create(tmp_path, "leaf")
+    (workspace.results_directory / "U.vtm").write_text(
+        '<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet>'
+        '<DataSet index="0" name="Default" file="U/missing_0.vtu"/>'
+        "</vtkMultiBlockDataSet></VTKFile>\n",
+        encoding="utf-8",
+    )
+    inventory = collect_outputs(workspace, _compilation("results/U.vtm"), 0)
+    assert len(inventory.artifacts) == 1
+    assert [path.name for path in inventory.missing] == ["missing_0.vtu"]
+
+
+def test_collect_outputs_rejects_leaves_outside_the_run(tmp_path: Path) -> None:
+    workspace = RunWorkspace.create(tmp_path, "external")
+    outside = tmp_path / "outside.vtu"
+    outside.write_text("<VTKFile/>\n", encoding="utf-8")
+    (workspace.results_directory / "U.vtm").write_text(
+        '<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet>'
+        '<DataSet index="0" name="Default" file="../../outside.vtu"/>'
+        "</vtkMultiBlockDataSet></VTKFile>\n",
+        encoding="utf-8",
+    )
+    inventory = collect_outputs(workspace, _compilation("results/U.vtm"), 0)
+    assert inventory.leaf_files == ()
+    assert inventory.missing == (outside.resolve(),)
+
+
+@pytest.mark.skipif(not BINARY.is_file(), reason="suanPan binary is not available")
+def test_smoke_run_writes_multiblock_artifact(tmp_path: Path) -> None:
+    artifact = run_smoke(str(BINARY), tmp_path)
+    assert artifact.is_file()
+    text = artifact.read_text(encoding="utf-8")
+    assert 'name="Default"' in text
+    assert "smoke/smoke_0.vtu" in text
+    assert (artifact.parent / "smoke" / "smoke_0.vtu").is_file()
+
+
+@pytest.mark.skipif(not BINARY.is_file(), reason="suanPan binary is not available")
+def test_verify_executable_reads_smoke_dataset(tmp_path: Path) -> None:
+    pytest.importorskip("vtk")
+    from suanpan_fem.adapters.vtk.reader import VtkXmlReader
+    from suanpan_fem.framework.diagnostics import Severity
+
+    diagnostics = verify_executable(str(BINARY), VtkXmlReader(), tmp_path)
+    assert not any(item.severity is Severity.ERROR for item in diagnostics)

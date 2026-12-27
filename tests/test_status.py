@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from suanpan_fem.application.status import StatusTracker, parse_log, strip_terminal_sequences
 from suanpan_fem.framework.diagnostics import Diagnostic, Severity
-from suanpan_fem.framework.execution.protocol import RunState
+from suanpan_fem.framework.execution.protocol import BackendCapabilities, RunState
 
 SAMPLE = (
     "\x1b[38;2;000;255;127m+-----+\x1b[0m\n"
@@ -58,6 +58,20 @@ def test_status_tracker_collects_output_and_diagnostics() -> None:
     assert tracker.fatal_errors[0].message == "boom"
     tracker.add_diagnostics([Diagnostic(Severity.WARNING, "run.extra", "extra")])
     assert len(tracker.status().diagnostics) == 2
+
+
+def test_status_tracker_records_capabilities() -> None:
+    tracker = StatusTracker()
+    capabilities = BackendCapabilities(
+        name="suanPan", executable="/opt/suanpan", version="4.4.1", vtk=True
+    )
+    tracker.probe(capabilities)
+    status = tracker.status()
+    assert status.capabilities is capabilities
+    assert status.executable == capabilities.executable
+    assert status.version == capabilities.version
+    tracker.reset()
+    assert tracker.status().capabilities is None
 
 
 def test_status_tracker_reset() -> None:

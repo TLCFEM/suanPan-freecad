@@ -6,7 +6,7 @@ from pathlib import Path
 
 import FreeCAD
 import FreeCADGui
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from ..adapters.freecad.hostrun import analysis_of, solver_object
 from ..adapters.freecad.solver import create as create_solver
@@ -19,6 +19,7 @@ COMMANDS = (
     "SuanPan_Run",
     "SuanPan_Cancel",
     "SuanPan_Status",
+    "SuanPan_CheckInstallation",
 )
 
 ICON = str(Path(__file__).resolve().parents[1] / "resources" / "icons" / "suanpan.svg")
@@ -136,6 +137,67 @@ class StatusCommand:
         panel.setVisible(not panel.isVisible())
 
 
+class CheckInstallationCommand:
+    """Run the VTK export smoke test against the configured executable."""
+
+    def GetResources(self) -> dict[str, str]:
+        """Return command presentation metadata."""
+        return _resources(
+            "Check suanPan installation",
+            "Verify that the configured suanPan build writes a readable VTK dataset",
+        )
+
+    def IsActive(self) -> bool:
+        """Return whether the command is available."""
+        return True
+
+    def Activated(self) -> None:
+        """Run the smoke test and report the result."""
+        import tempfile
+
+        from ..adapters.freecad.preferences import executable_preference
+        from ..adapters.suanpan.discovery import find_executable
+        from ..adapters.suanpan.smoke import verify_executable
+        from ..adapters.vtk.reader import VtkXmlReader
+        from ..framework.diagnostics import Severity
+
+        _document, analysis = _active_analysis()
+        solver = None if analysis is None else solver_object(analysis)
+        executable = str(getattr(solver, "Executable", "") or "").strip() or None
+        executable = executable or executable_preference() or find_executable()
+        if executable is None:
+            QtWidgets.QMessageBox.warning(
+                FreeCADGui.getMainWindow(),
+                "suanPan",
+                "No suanPan executable was found. Set it in the preference page or the "
+                "SUANPAN_EXECUTABLE environment variable.",
+            )
+            return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        failed = False
+        try:
+            diagnostics = verify_executable(
+                executable, VtkXmlReader(), tempfile.mkdtemp(prefix="suanpan-smoke-")
+            )
+            message = "\n".join(item.render() for item in diagnostics)
+            failed = any(item.severity is Severity.ERROR for item in diagnostics)
+        except Exception as error:
+            message = str(error)
+            failed = True
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if failed:
+            QtWidgets.QMessageBox.critical(
+                FreeCADGui.getMainWindow(), "suanPan installation", message
+            )
+        else:
+            QtWidgets.QMessageBox.information(
+                FreeCADGui.getMainWindow(),
+                "suanPan installation",
+                f"{executable} produced a readable VTK multiblock dataset.",
+            )
+
+
 def register() -> None:
     """Register every suanPan command with the GUI once."""
     existing = set(FreeCADGui.listCommands())
@@ -144,6 +206,7 @@ def register() -> None:
         "SuanPan_Run": RunCommand(),
         "SuanPan_Cancel": CancelCommand(),
         "SuanPan_Status": StatusCommand(),
+        "SuanPan_CheckInstallation": CheckInstallationCommand(),
     }
     for name in COMMANDS:
         if name not in existing:

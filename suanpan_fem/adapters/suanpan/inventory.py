@@ -49,7 +49,10 @@ def collect_outputs(
         if candidate.is_file():
             artifacts.append(candidate)
             for leaf in referenced_datasets(candidate):
-                if leaf.is_file() and _within(leaf, root) and leaf not in leaves:
+                if not _within(leaf, root) or not leaf.is_file():
+                    if leaf not in missing:
+                        missing.append(leaf)
+                elif leaf not in leaves:
                     leaves.append(leaf)
         else:
             missing.append(candidate)

@@ -145,6 +145,7 @@ class BackendStatus:
     state: RunState
     executable: str | None = None
     version: str | None = None
+    capabilities: BackendCapabilities | None = None
     run_directory: str | None = None
     input_path: str | None = None
     command_line: tuple[str, ...] = ()

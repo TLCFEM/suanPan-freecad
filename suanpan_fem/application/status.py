@@ -10,7 +10,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..framework.diagnostics import Diagnostic, DiagnosticBag, Severity
-from ..framework.execution.protocol import BackendStatus, PreparedRun, RunState
+from ..framework.execution.protocol import (
+    BackendCapabilities,
+    BackendStatus,
+    PreparedRun,
+    RunState,
+)
 
 __all__ = [
     "LogScan",
@@ -83,6 +88,7 @@ class StatusTracker:
 
     executable: str | None = None
     version: str | None = None
+    capabilities: BackendCapabilities | None = None
     log_lines: int = 200
     clock: Callable[[], float] = time.monotonic
     _state: RunState = RunState.IDLE
@@ -138,6 +144,12 @@ class StatusTracker:
         if scan.analysis_time is not None:
             self._analysis_time = scan.analysis_time
 
+    def probe(self, capabilities: BackendCapabilities) -> None:
+        """Record the probed executable and its capabilities."""
+        self.capabilities = capabilities
+        self.executable = capabilities.executable
+        self.version = capabilities.version
+
     def prepared(self, prepared: PreparedRun) -> None:
         """Record the prepared workspace and command line."""
         workspace = prepared.workspace
@@ -158,6 +170,9 @@ class StatusTracker:
     def reset(self) -> None:
         """Return the tracker to its idle state, clearing output and diagnostics."""
         self._state = RunState.IDLE
+        self.executable = None
+        self.version = None
+        self.capabilities = None
         self._run_directory = None
         self._input_path = None
         self._command_line = ()
@@ -174,6 +189,7 @@ class StatusTracker:
             state=self._state,
             executable=self.executable,
             version=self.version,
+            capabilities=self.capabilities,
             run_directory=self._run_directory,
             input_path=self._input_path,
             command_line=self._command_line,

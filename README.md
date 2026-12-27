@@ -36,7 +36,8 @@ The suanPan executable is looked up in this order:
 4. `suanpan` / `suanpan.sh` on `PATH`.
 
 The executable is probed before every run. A build without VTK support is rejected, because the
-result contract requires suanPan's VTK XML multiblock export.
+result contract requires suanPan's VTK XML multiblock export. **suanPan → Check suanPan
+installation** runs a one-element deck and verifies that the resulting VTM dataset is readable.
 
 ## Usage
 
@@ -123,8 +124,15 @@ ruff format --check .
 pytest
 ```
 
-The framework, catalog, compiler, mapping, backend, and status tests run without FreeCAD. The
-headless host integration test is opt-in:
+The framework, catalog, compiler, mapping, backend, and status tests run without FreeCAD. VTK XML
+fixture tests are skipped when `vtk` is not importable; run them with a VTK-enabled interpreter,
+for example FreeCAD's bundled Python:
+
+```bash
+PYTHONPATH="$PWD" /path/to/FreeCAD/usr/bin/python -m pytest tests/test_vtk_reader.py
+```
+
+The headless host integration test is opt-in:
 
 ```bash
 SUANPAN_FREECADCMD=/path/to/freecadcmd \

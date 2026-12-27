@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from ...framework.results.model import (
     DatasetCell,
@@ -45,6 +45,7 @@ def normalize_block(grid: object, block_id: str, block_name: str | None) -> Norm
                 ),
             )
         )
+    _validate_cells(cells, len(points), block_id)
     point_fields = _fields(grid.GetPointData(), "PointData", len(points))
     cell_fields = _fields(grid.GetCellData(), "CellData", len(cells))
     return NormalizedBlock(
@@ -56,6 +57,23 @@ def normalize_block(grid: object, block_id: str, block_name: str | None) -> Norm
         cell_fields=cell_fields,
         block_metadata={"vtk_class": grid.GetClassName()},
     )
+
+
+def _validate_cells(
+    cells: Sequence[DatasetCell],
+    point_count: int,
+    block_id: str,
+) -> None:
+    """Reject empty or out-of-range cell connectivity before normalization is accepted."""
+    for cell_index, cell in enumerate(cells):
+        if not cell.point_indices:
+            raise ValueError(f"block {block_id!r} cell {cell_index} has no point ids")
+        for point_index in cell.point_indices:
+            if point_index < 0 or point_index >= point_count:
+                raise ValueError(
+                    f"block {block_id!r} cell {cell_index} references point {point_index}, "
+                    f"but the block has {point_count} points"
+                )
 
 
 def _fields(data: object, association: str, tuple_count: int) -> dict[str, FieldArray]:

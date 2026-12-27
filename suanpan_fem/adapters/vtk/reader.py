@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -37,8 +38,11 @@ def read_paths(paths: Sequence[Path | str]) -> tuple[NormalizedDataset, ...]:
             reader = vtk.vtkXMLUnstructuredGridReader()
         else:
             raise ValueError(f"unsupported VTK file extension {path.suffix!r}")
+        _check_references(path)
         reader.SetFileName(str(path))
         reader.Update()
+        if reader.GetErrorCode():
+            raise ValueError(f"VTK could not read {path} (error code {reader.GetErrorCode()})")
         output = reader.GetOutput()
         blocks: list[NormalizedBlock] = []
         unsupported: list[str] = []
@@ -51,6 +55,27 @@ def read_paths(paths: Sequence[Path | str]) -> tuple[NormalizedDataset, ...]:
             )
         )
     return tuple(datasets)
+
+
+def _check_references(path: Path) -> None:
+    """Reject a multiblock file that points to a missing or external leaf dataset."""
+    if path.suffix.lower() != ".vtm":
+        return
+    base = path.parent.resolve()
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as error:
+        raise ValueError(f"VTK multiblock dataset {path} is not valid XML: {error}") from error
+    for element in root.iter():
+        reference = element.get("file")
+        if not reference:
+            continue
+        candidate = (path.parent / reference).resolve()
+        if not candidate.is_relative_to(base) or not candidate.is_file():
+            raise ValueError(
+                f"VTK multiblock dataset {path} references a missing or external file: "
+                f"{reference!r}"
+            )
 
 
 def _walk(

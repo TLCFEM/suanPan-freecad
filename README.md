@@ -15,18 +15,20 @@ FreeCAD mesh, and publishes native FreeCAD FEM result objects.
 
 ## Installation
 
-Install the package as a FreeCAD addon by linking the package directory into the user `Mod`
-directory:
+Install the plugin as a FreeCAD addon by linking the repository root (which contains `Init.py`,
+`InitGui.py`, and the `suanpan_fem` package) into the user `Mod` directory:
 
 ```bash
-ln -s "$PWD/suanpan_fem" "$HOME/.local/share/FreeCAD/Mod/suanpan_fem"
+ln -s "$PWD" "$HOME/.local/share/FreeCAD/v26-3/Mod/suanpan_fem"
 ```
 
 For a bundled host, link it next to the other modules instead, for example:
 
 ```bash
-ln -s "$PWD/suanpan_fem" /path/to/FreeCAD/usr/Mod/suanpan_fem
+ln -s "$PWD" /path/to/FreeCAD/usr/Mod/suanpan_fem
 ```
+
+Linking the `suanpan_fem` package directory itself into `Mod` is also supported.
 
 The suanPan executable is looked up in this order:
 

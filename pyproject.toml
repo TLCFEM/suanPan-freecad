@@ -53,6 +53,8 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["D", "ANN"]
+"Init.py" = ["D", "F", "N999"]
+"InitGui.py" = ["D", "F", "N999"]
 "suanpan_fem/Init.py" = ["D", "F", "N999"]
 "suanpan_fem/InitGui.py" = ["D", "F", "N999"]
 "suanpan_fem/adapters/freecad/solver.py" = ["N802"]

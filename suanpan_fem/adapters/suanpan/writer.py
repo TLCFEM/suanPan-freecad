@@ -22,10 +22,12 @@ def write_prepared_run(
 ) -> PreparedRun:
     """Write the canonical deck and updated manifest, returning a prepared run."""
     manifest = json.loads(json.dumps(compilation.manifest))
+    command_line = (executable, "-f", workspace.input_path.name, "-nu")
     manifest.setdefault("solver", {})
     manifest["solver"]["version"] = capabilities.version
     manifest["solver"]["executable"] = executable
     manifest["solver"]["probe_notes"] = list(capabilities.notes)
+    manifest["solver"]["command_line"] = list(command_line)
     manifest.setdefault("input", {})
     manifest["input"]["filename"] = workspace.input_path.name
     manifest["input"]["path"] = str(workspace.input_path)
@@ -33,6 +35,7 @@ def write_prepared_run(
         "directory": str(workspace.directory),
         "log": str(workspace.log_path),
         "results": str(workspace.results_directory),
+        "command_line": list(command_line),
     }
     manifest["completion"] = {"status": "prepared"}
 
@@ -41,7 +44,6 @@ def write_prepared_run(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    command_line = (executable, "-f", workspace.input_path.name, "-nu")
     return PreparedRun(
         workspace=workspace,
         compilation=compilation,

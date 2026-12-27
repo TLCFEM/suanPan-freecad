@@ -231,5 +231,7 @@ def test_write_prepared_run_records_solver_probe(tmp_path: Path) -> None:
     assert manifest["solver"]["version"] == "0.0.1"
     assert manifest["solver"]["executable"] == "/opt/suanpan"
     assert manifest["solver"]["probe_notes"] == ["untested release"]
+    assert manifest["solver"]["command_line"] == ["/opt/suanpan", "-f", "model.supan", "-nu"]
+    assert manifest["run"]["command_line"] == ["/opt/suanpan", "-f", "model.supan", "-nu"]
     assert manifest["input"]["filename"] == "model.supan"
     assert prepared.command_line == ("/opt/suanpan", "-f", "model.supan", "-nu")

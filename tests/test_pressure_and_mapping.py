@@ -67,6 +67,23 @@ def test_triangle_pressure_conserves_force() -> None:
         assert force.z == pytest.approx(5.0 / 3.0)
 
 
+def test_warped_quad_pressure_matches_projected_area() -> None:
+    facet = QUAD4.facets[0]
+    coordinates = [
+        Vector3(0.0, 0.0, 0.0),
+        Vector3(1.0, 0.0, 0.0),
+        Vector3(1.0, 1.0, 0.1),
+        Vector3(0.0, 1.0, 0.0),
+    ]
+    reference = Vector3(0.5, 0.5, -1.0)
+    forces = facet_nodal_forces(facet, coordinates, 10.0, reference)
+    total = _resultant(forces)
+    # A constant pressure over a non-planar patch has a vertical resultant equal to the
+    # pressure times the projected area, independent of the triangulation.
+    assert total.z == pytest.approx(10.0)
+    assert all(force.norm() < 5.0 for force in forces)
+
+
 def test_pressure_direction_follows_outward_reference() -> None:
     facet = QUAD4.facets[0]
     coordinates = [

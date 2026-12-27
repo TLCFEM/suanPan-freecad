@@ -9,7 +9,7 @@ from ...application.runner import AnalysisRunner, RunSession
 from ...application.service import AnalysisService, RunOutcome
 from ...application.workspace import WorkspacePolicy, default_root
 from ...catalog.registry import CATALOG
-from ...framework.diagnostics import Diagnostic
+from ...framework.diagnostics import Diagnostic, DiagnosticBag
 from ...framework.model import CompilationResult, DocumentSnapshot
 from ..suanpan.backend import SuanPanBackend
 from ..vtk.reader import VtkXmlReader
@@ -104,6 +104,9 @@ def start_run(
     Publication therefore always happens on the thread that owns the document.
     """
     snapshot, diagnostics = extract_snapshot(document, analysis)
+    extraction = DiagnosticBag()
+    extraction.extend(diagnostics)
+    extraction.raise_if_errors()
     backend = SuanPanBackend(_executable(analysis, executable))
     service = AnalysisService(CATALOG, backend, VtkXmlReader())
     compilation = service.compile(snapshot)

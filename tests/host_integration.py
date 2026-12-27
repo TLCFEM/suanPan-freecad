@@ -82,6 +82,36 @@ def _magnitude(values: object) -> float:
     return max((abs(float(value)) for value in values or ()), default=0.0)
 
 
+def _check_unsupported_member(
+    document: object, analysis: object, executable: str, out: Path
+) -> None:
+    """An unsupported analysis member must stop extraction before any run starts."""
+    import FreeCAD
+    import ObjectsFem
+    from suanpan_fem.adapters.freecad.hostrun import start_run
+    from suanpan_fem.framework.diagnostics import DiagnosticError
+
+    box = FreeCAD.ActiveDocument.getObject("Box") or document.getObject("Box")
+    bearing = ObjectsFem.makeConstraintBearing(document, "Bearing")
+    bearing.References = [(box, ("Face1",))]
+    analysis.addObject(bearing)
+    document.recompute()
+    try:
+        start_run(
+            document, analysis, executable=executable or None, parent_directory=out / "reject"
+        )
+    except DiagnosticError as error:
+        codes = {item.code for item in error.diagnostics}
+        if "freecad.member.unsupported" not in codes:
+            raise RuntimeError(f"unexpected extraction diagnostics: {sorted(codes)}") from error
+    else:
+        raise RuntimeError("an unsupported analysis member did not stop the run")
+    finally:
+        analysis.removeObject(bearing)
+        document.removeObject("Bearing")
+        document.recompute()
+
+
 def check(out: Path) -> None:
     import FreeCAD
     from suanpan_fem.adapters.freecad.hostrun import run_blocking
@@ -113,6 +143,8 @@ def check(out: Path) -> None:
         raise RuntimeError("published displacement is all zero")
     if _magnitude(published.vonMises) <= 0.0:
         raise RuntimeError("published von Mises stress is all zero")
+
+    _check_unsupported_member(document, analysis, executable, out)
 
     path = out / "host_model.FCStd"
     document.saveAs(str(path))

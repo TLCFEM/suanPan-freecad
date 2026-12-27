@@ -106,10 +106,11 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
     if extraction is None:
         raise ExtractionError(_first_error(mesh_diagnostics, "mesh extraction failed"))
     if mesh_error is not None:
-        bag.error(
+        bag.warning(
             "freecad.mesh.sets",
             f"could not resolve mesh sets with FreeCAD helpers: {mesh_error}",
             _origin(document_id, mesh_obj),
+            hint="material and condition references are still read from each analysis member",
         )
 
     snapshot_mesh = extraction.snapshot

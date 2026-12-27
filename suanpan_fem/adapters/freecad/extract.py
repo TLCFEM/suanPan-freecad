@@ -1,0 +1,229 @@
+"""Document-to-snapshot extraction for FreeCAD FEM analyses."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import FreeCAD
+from femmesh import meshsetsgetter
+from femtools import femutils, membertools
+
+from ...framework.diagnostics import DiagnosticBag
+from ...framework.identity import EntityRef, OriginRef
+from ...framework.model import (
+    AnalysisMemberRecord,
+    AnalysisSettings,
+    DocumentIdentity,
+    DocumentSnapshot,
+    OutputRequest,
+    OutputStrategy,
+    SolverPreferences,
+)
+from . import conditions, materials, mesh
+
+__all__ = ["ExtractionError", "extract_snapshot", "select_mesh"]
+
+_SOLID_DOFS = ("UX", "UY", "UZ")
+_MEMBRANE_DOFS = ("UX", "UY")
+
+_SUPPORTED_TYPES = (
+    "Fem::FemMeshObject",
+    "App::MaterialObject",
+    "Fem::ConstraintFixed",
+    "Fem::ConstraintDisplacement",
+    "Fem::ConstraintForce",
+    "Fem::ConstraintPressure",
+    "Fem::ElementGeometry2D",
+    "Fem::FemSolverObject",
+)
+
+_IGNORED_TYPES = (
+    "Fem::FemResultObject",
+    "Fem::FemPostObject",
+)
+
+
+class ExtractionError(RuntimeError):
+    """Raised when a document cannot be converted into a snapshot."""
+
+
+def _origin(document: str, obj: object) -> OriginRef:
+    return OriginRef(
+        document=document,
+        object_id=int(getattr(obj, "ID", 0) or 0),
+        label=str(getattr(obj, "Label", "")),
+        object_type=str(getattr(obj, "TypeId", "")),
+    )
+
+
+def _host_version() -> str:
+    version = FreeCAD.Version()
+    return ".".join(str(part) for part in version[:3])
+
+
+def select_mesh(analysis: object) -> object | None:
+    """Return the single mesh object referenced by an analysis."""
+    try:
+        return membertools.get_mesh_to_solve(analysis)
+    except Exception:
+        return None
+
+
+def _select_solver(analysis: object) -> object | None:
+    solvers = [
+        obj
+        for obj in getattr(analysis, "Group", ())
+        if femutils.is_derived_from(obj, "Fem::FemSolverObject")
+    ]
+    return solvers[0] if solvers else None
+
+
+def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapshot, tuple]:
+    """Extract an immutable snapshot from a FreeCAD analysis on the host thread."""
+    bag = DiagnosticBag()
+    document_id = str(getattr(document, "Name", "document"))
+    mesh_obj = select_mesh(analysis)
+    if mesh_obj is None:
+        raise ExtractionError("the analysis contains no FEM mesh object")
+    solver = _select_solver(analysis)
+    member = membertools.AnalysisMember(analysis)
+    mesh_error = None
+    try:
+        sets = meshsetsgetter.MeshSetsGetter(analysis, solver, mesh_obj, member)
+        sets.get_mesh_sets()
+    except Exception as error:
+        mesh_error = str(error)
+
+    extraction, mesh_diagnostics = mesh.extract_mesh(mesh_obj, document_id)
+    bag.extend(mesh_diagnostics)
+    if extraction is None:
+        raise ExtractionError(_first_error(mesh_diagnostics, "mesh extraction failed"))
+    if mesh_error is not None:
+        bag.error(
+            "freecad.mesh.sets",
+            f"could not resolve mesh sets with FreeCAD helpers: {mesh_error}",
+            _origin(document_id, mesh_obj),
+        )
+
+    snapshot_mesh = extraction.snapshot
+    cell_ids = tuple(cell.key for cell in snapshot_mesh.cells)
+    active_dofs = _active_dofs(extraction)
+
+    material_assignments, material_diagnostics = materials.extract_materials(
+        member, cell_ids, document_id
+    )
+    bag.extend(material_diagnostics)
+    section_assignments, section_diagnostics = materials.extract_sections(
+        member, cell_ids, snapshot_mesh.dimension, document_id
+    )
+    bag.extend(section_diagnostics)
+    supports, support_diagnostics = conditions.extract_supports(
+        member, snapshot_mesh, active_dofs, document_id
+    )
+    bag.extend(support_diagnostics)
+    loads, load_diagnostics = conditions.extract_loads(
+        member, snapshot_mesh, getattr(mesh_obj, "FemMesh", None), document_id
+    )
+    bag.extend(load_diagnostics)
+
+    outputs = _requested_outputs(solver)
+    analysis_settings = AnalysisSettings(
+        procedure="linear_static",
+        outputs=tuple(OutputRequest(key, OutputStrategy.FINAL_SNAPSHOT) for key in outputs),
+        dimension=snapshot_mesh.dimension,
+        controls={},
+    )
+    preferences = SolverPreferences(
+        name="suanPan",
+        executable=_solver_executable(solver) or None,
+        keep_results=bool(getattr(solver, "KeepResults", False)),
+    )
+    members = _member_records(analysis, document_id, solver, bag)
+
+    snapshot = DocumentSnapshot(
+        DocumentIdentity(document_id, str(getattr(document, "Label", "")), _host_version()),
+        snapshot_mesh,
+        (),
+        material_assignments,
+        section_assignments,
+        supports,
+        loads,
+        analysis_settings,
+        preferences,
+        members,
+    )
+    return snapshot, bag.items
+
+
+def _active_dofs(extraction: mesh.MeshExtraction) -> tuple[str, ...]:
+    if extraction.dimension == 2:
+        return _MEMBRANE_DOFS
+    return _SOLID_DOFS
+
+
+def _requested_outputs(solver: object | None) -> tuple[str, ...]:
+    raw = getattr(solver, "Output", None) if solver is not None else None
+    if raw is None or raw == "":
+        return ("U", "S")
+    if isinstance(raw, str):
+        tokens = [token.strip().upper() for token in raw.replace(";", ",").split(",")]
+    else:
+        tokens = [str(token).strip().upper() for token in raw]
+    tokens = [token for token in tokens if token in {"U", "S", "E"}]
+    return tuple(dict.fromkeys(tokens)) or ("U", "S")
+
+
+def _solver_executable(solver: object | None) -> str:
+    if solver is None:
+        return ""
+    value = getattr(solver, "Executable", "")
+    return str(value or "")
+
+
+def _member_records(
+    analysis: object,
+    document: str,
+    solver: object | None,
+    bag: DiagnosticBag,
+) -> tuple[AnalysisMemberRecord, ...]:
+    records: list[AnalysisMemberRecord] = []
+    for index, obj in enumerate(getattr(analysis, "Group", ()) or (), start=1):
+        origin = _origin(document, obj)
+        label = str(getattr(obj, "Label", ""))
+        object_type = str(getattr(obj, "TypeId", ""))
+        if obj is solver:
+            disposition, reason = "supported", None
+        elif _matches(obj, _IGNORED_TYPES):
+            disposition, reason = "ignored", "not part of the solver input"
+        elif _matches(obj, _SUPPORTED_TYPES):
+            disposition, reason = "supported", None
+        else:
+            disposition, reason = "unsupported", f"{object_type} is not supported"
+            bag.error(
+                "freecad.member.unsupported",
+                f"analysis member {label!r} of type {object_type} is not supported",
+                origin,
+            )
+        records.append(
+            AnalysisMemberRecord(
+                EntityRef("member", str(getattr(obj, "Name", index)), origin),
+                label,
+                object_type,
+                disposition,
+                reason,
+            )
+        )
+    return tuple(records)
+
+
+def _matches(obj: object, types: Sequence[str]) -> bool:
+    return any(femutils.is_derived_from(obj, type_name) for type_name in types)
+
+
+def _first_error(diagnostics: Sequence, fallback: str) -> str:
+    from ...framework.diagnostics import Severity
+
+    for diagnostic in diagnostics:
+        if diagnostic.severity is Severity.ERROR:
+            return diagnostic.message
+    return fallback

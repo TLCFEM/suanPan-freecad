@@ -1,0 +1,183 @@
+"""Create native FreeCAD FEM result objects from recovered framework fields."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import Fem
+import FreeCAD
+import ObjectsFem
+from feminout import importToolsFem
+from femresult import resulttools
+
+from ...framework.results.model import RecoveredResult
+
+__all__ = ["FreeCADPublisher", "PublicationError"]
+
+_MM_PER_M = 1000.0
+_MPA_PER_PA = 1.0e-6
+
+
+class PublicationError(RuntimeError):
+    """Raised when a recovered result cannot be attached to the document."""
+
+
+class FreeCADPublisher:
+    """Publish one recovered result as a native FreeCAD mechanical result object."""
+
+    def __init__(
+        self,
+        document: object,
+        analysis: object,
+        expected_fingerprint: str,
+        base_name: str = "suanPan_results",
+    ) -> None:
+        self.document = document
+        self.analysis = analysis
+        self.expected_fingerprint = expected_fingerprint
+        self.base_name = base_name
+
+    def publish(self, recovered: RecoveredResult, workspace: object) -> object:
+        """Validate the mesh fingerprint and create the result objects."""
+        if self.expected_fingerprint and recovered.fingerprint != self.expected_fingerprint:
+            raise PublicationError(
+                "the result source-mesh fingerprint does not match the open document; "
+                "refusing to publish a stale result"
+            )
+        manifest = _load_manifest(workspace)
+        node_index = _node_index(manifest)
+        cell_entries = _cell_entries(manifest, node_index)
+
+        fem_mesh = _build_result_mesh(manifest, cell_entries)
+        base = self._unique_name()
+        result_mesh = ObjectsFem.makeMeshResult(self.document, f"{base}_Mesh")
+        result_mesh.FemMesh = fem_mesh
+        result_obj = ObjectsFem.makeResultMechanical(self.document, base)
+        result_obj.Mesh = result_mesh
+
+        result_set = _result_set(recovered, node_index)
+        importToolsFem.fill_femresult_mechanical(result_obj, result_set)
+        self.analysis.addObject(result_obj)
+
+        result_obj = resulttools.add_disp_apps(result_obj)
+        if result_obj.NodeStressXX:
+            result_obj = resulttools.add_von_mises(result_obj)
+            result_obj = resulttools.add_principal_stress_std(result_obj)
+        resulttools.fill_femresult_stats(result_obj)
+        result_obj.recompute()
+        return result_obj
+
+    def _unique_name(self) -> str:
+        existing = {obj.Name for obj in self.document.Objects}
+        if self.base_name not in existing:
+            return self.base_name
+        index = 1
+        while f"{self.base_name}_{index:03d}" in existing:
+            index += 1
+        return f"{self.base_name}_{index:03d}"
+
+
+def _load_manifest(workspace: object) -> Mapping[str, object]:
+    path = getattr(workspace, "manifest_path", None)
+    if path is None or not Path(path).is_file():
+        raise PublicationError("the run manifest is missing; cannot publish results")
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _node_index(manifest: Mapping[str, object]) -> list[tuple[str, int]]:
+    entries: list[tuple[str, int]] = []
+    for item in manifest.get("nodes", ()):  # type: ignore[union-attr]
+        if isinstance(item, Mapping):
+            entries.append((str(item["framework_id"]), int(item["host_index"])))
+    return entries
+
+
+def _cell_entries(
+    manifest: Mapping[str, object],
+    node_index: Sequence[tuple[str, int]],
+) -> list[tuple[str, str, list[int]]]:
+    tag_to_host = {
+        int(item["tag"]): int(item["host_index"])
+        for item in manifest.get("nodes", ())  # type: ignore[union-attr]
+        if isinstance(item, Mapping)
+    }
+    entries: list[tuple[str, str, list[int]]] = []
+    for item in manifest.get("cells", ()):  # type: ignore[union-attr]
+        if not isinstance(item, Mapping):
+            continue
+        connectivity = [tag_to_host[int(tag)] for tag in item["connectivity"]]
+        entries.append((str(item["framework_id"]), str(item["topology"]), connectivity))
+    return entries
+
+
+def _build_result_mesh(
+    manifest: Mapping[str, object],
+    cell_entries: Sequence[tuple[str, str, list[int]]],
+) -> object:
+    fem_mesh = Fem.FemMesh()
+    for item in manifest.get("nodes", ()):  # type: ignore[union-attr]
+        if not isinstance(item, Mapping):
+            continue
+        coordinates = item["coordinates"]
+        fem_mesh.addNode(
+            float(coordinates[0]) * _MM_PER_M,
+            float(coordinates[1]) * _MM_PER_M,
+            float(coordinates[2]) * _MM_PER_M,
+            int(item["host_index"]),
+        )
+    volume_topologies = {"tetra4", "hexa8"}
+    for element_id, topology, connectivity in cell_entries:
+        if topology in volume_topologies:
+            fem_mesh.addVolume(connectivity, int(element_id))
+        else:
+            fem_mesh.addFace(connectivity, int(element_id))
+    return fem_mesh
+
+
+def _result_set(
+    recovered: RecoveredResult,
+    node_index: Sequence[tuple[str, int]],
+) -> dict[str, object]:
+    displacement = recovered.fields.get("U")
+    if displacement is None:
+        raise PublicationError("a displacement field is required to publish a result")
+    order = [framework_id for framework_id, _ in node_index]
+    host_of = dict(node_index)
+
+    disp: dict[int, object] = {}
+    for framework_id in order:
+        host = host_of[framework_id]
+        value = displacement.values.get(framework_id)
+        if value is None:
+            disp[host] = FreeCAD.Vector(0.0, 0.0, 0.0)
+        else:
+            disp[host] = FreeCAD.Vector(
+                value[0] * _MM_PER_M,
+                value[1] * _MM_PER_M,
+                value[2] * _MM_PER_M,
+            )
+    result: dict[str, object] = {"disp": disp}
+
+    stress = recovered.fields.get("S")
+    if stress is not None:
+        result["stress"] = {
+            host: tuple(component * _MPA_PER_PA for component in _components(stress, framework_id))
+            for framework_id, host in node_index
+            if framework_id in stress.values
+        }
+    strain = recovered.fields.get("E")
+    if strain is not None:
+        result["strain"] = {
+            host: _components(strain, framework_id)
+            for framework_id, host in node_index
+            if framework_id in strain.values
+        }
+    return result
+
+
+def _components(field: object, framework_id: str) -> tuple[float, ...]:
+    values = getattr(field, "values", {})
+    value = values.get(framework_id)
+    return tuple(value) if value is not None else (0.0,) * 6

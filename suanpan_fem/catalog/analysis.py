@@ -63,6 +63,21 @@ INI_STEP_SIZE = ControlDefinition(
     description="Initial pseudo-time step size",
 )
 
+SPARSE_STORAGE = ControlDefinition(
+    key="sparse_mat",
+    command=CommandDefinition(
+        key="analysis.set_sparse_mat",
+        tokens=("set", "sparse_mat"),
+        tag_namespace=None,
+        fields=(FieldDefinition("value", ValueType.FLAG),),
+    ),
+    default={"value": True},
+    description=(
+        "Assemble and factorise the system matrix in sparse form; the default banded "
+        "LAPACK storage fails to solve larger three-dimensional meshes"
+    ),
+)
+
 CONVERGER = ControlDefinition(
     key="converger",
     command=CommandDefinition(
@@ -98,7 +113,7 @@ LINEAR_STATIC = AnalysisDefinition(
     key="linear_static",
     procedure="static",
     step_command=STEP_STATIC_COMMAND,
-    controls=(FIXED_STEP_SIZE, INI_STEP_SIZE, CONVERGER),
+    controls=(FIXED_STEP_SIZE, INI_STEP_SIZE, SPARSE_STORAGE, CONVERGER),
     analyze_command=ANALYZE_COMMAND,
     exit_command=EXIT_COMMAND,
     description="Linear static analysis using the default linear integrator",

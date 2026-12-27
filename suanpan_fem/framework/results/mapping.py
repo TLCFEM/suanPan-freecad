@@ -336,7 +336,9 @@ def _coordinate_tolerance(entries: Sequence[_NodeEntry]) -> float:
     ys = [entry.coordinates[1] for entry in entries]
     zs = [entry.coordinates[2] for entry in entries]
     extent = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
-    return max(extent * 1.0e-8, 1.0e-12)
+    # VTK XML default point storage is single precision, so allow a tolerance that covers
+    # float32 round-off while remaining far below realistic element spacing.
+    return max(extent * 1.0e-6, 1.0e-12)
 
 
 def _distance(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:

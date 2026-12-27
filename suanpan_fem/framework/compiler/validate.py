@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..diagnostics import Diagnostic, DiagnosticBag
-from ..model import ResolvedModel
+from ..model import CellRecord, ResolvedModel
 
 __all__ = ["validate"]
 
@@ -86,6 +86,8 @@ def validate(
             "no result outputs were requested; the run will not produce a dataset",
         )
 
+    _check_fully_constrained(model, catalog, mesh_cells, bag)
+
     seen_nodes: set[str] = set()
     for node in model.snapshot.mesh.nodes:
         if node.key in seen_nodes:
@@ -103,3 +105,36 @@ def validate(
             )
 
     return bag.items
+
+
+def _check_fully_constrained(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    mesh_cells: dict[str, CellRecord],
+    bag: DiagnosticBag,
+) -> None:
+    """Warn when the model leaves no free degree of freedom under active loading."""
+    active: dict[str, set[str]] = {}
+    for cell in model.cells:
+        formulation = catalog.formulation(cell.formulation_key)
+        record = mesh_cells.get(cell.cell_id)
+        if record is None:
+            continue
+        for node in record.node_ids:
+            active.setdefault(node, set()).update(formulation.traits.nodal_dofs)
+    if not active:
+        return
+    constrained: dict[str, set[str]] = {}
+    for support in model.snapshot.supports:
+        for node in support.node_ids:
+            constrained.setdefault(node, set()).update(dof.dof for dof in support.dofs)
+    if any(active.get(node, set()) - constrained.get(node, set()) for node in active):
+        return
+    if not model.snapshot.loads:
+        return
+    bag.warning(
+        "validate.support.fully_constrained",
+        "every active degree of freedom is constrained; a static solve may return a "
+        "degenerate displacement field instead of the prescribed deformation",
+        hint="leave at least one free degree of freedom or verify the exported displacement field",
+    )

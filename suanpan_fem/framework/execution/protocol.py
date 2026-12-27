@@ -15,6 +15,7 @@ from ..results.model import MappedResult, NormalizedDataset
 __all__ = [
     "BackendCapabilities",
     "BackendStatus",
+    "BlockReference",
     "DatasetReader",
     "OutputInventory",
     "PreparedRun",
@@ -127,12 +128,22 @@ class RunHandle:
 
 
 @dataclass(frozen=True, slots=True)
+class BlockReference:
+    """One named multiblock entry and the leaf dataset it references."""
+
+    artifact: Path
+    name: str
+    dataset: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class OutputInventory:
     """Artifacts discovered after a run, including referenced leaf datasets."""
 
     root: Path
     artifacts: tuple[Path, ...]
     leaf_files: tuple[Path, ...] = ()
+    blocks: tuple[BlockReference, ...] = ()
     unclaimed: tuple[Path, ...] = ()
     missing: tuple[Path, ...] = ()
     log_path: Path | None = None

@@ -119,6 +119,78 @@ def test_prescribed_displacement_lowering() -> None:
     )
 
 
+def test_fixed_and_prescribed_conflict_is_an_error() -> None:
+    from suanpan_fem.framework.model import DofValue, SupportCondition
+
+    snapshot = hexa8_snapshot()
+    prescribed = SupportCondition(
+        ref("support", "disp"),
+        "prescribed_displacement",
+        ("1",),
+        (DofValue("UX", 0.001),),
+        ORIGIN,
+        ("UX", "UY", "UZ"),
+    )
+    snapshot = _replace_supports(snapshot, (prescribed, *snapshot.supports))
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "lower.support.conflict" in {item.code for item in info.value.diagnostics}
+
+
+def test_conflicting_prescribed_values_are_an_error() -> None:
+    from suanpan_fem.framework.model import DofValue, SupportCondition
+
+    snapshot = hexa8_snapshot(with_support=False)
+    first = SupportCondition(
+        ref("support", "disp1"),
+        "prescribed_displacement",
+        ("2",),
+        (DofValue("UX", 0.001),),
+        ORIGIN,
+        ("UX", "UY", "UZ"),
+    )
+    second = SupportCondition(
+        ref("support", "disp2"),
+        "prescribed_displacement",
+        ("2",),
+        (DofValue("UX", 0.002),),
+        ORIGIN,
+        ("UX", "UY", "UZ"),
+    )
+    snapshot = _replace_supports(snapshot, (first, second))
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "lower.support.value_conflict" in {item.code for item in info.value.diagnostics}
+
+
+def test_fully_constrained_model_is_reported() -> None:
+    from suanpan_fem.framework.model import DofValue, SupportCondition
+
+    snapshot = hexa8_snapshot(with_support=False)
+    conditions = tuple(
+        SupportCondition(
+            ref("support", f"s{key}"),
+            "prescribed_displacement",
+            (key,),
+            tuple(
+                DofValue(dof, 0.001 if key == "8" and dof == "UZ" else 0.0)
+                for dof in ("UX", "UY", "UZ")
+            ),
+            ORIGIN,
+            ("UX", "UY", "UZ"),
+        )
+        for key in (str(index) for index in range(1, 9))
+    )
+    snapshot = _replace_supports(snapshot, conditions)
+    result = compile_snapshot(snapshot, CATALOG)
+    assert "validate.support.fully_constrained" in {item.code for item in result.diagnostics}
+
+
+def test_partially_constrained_model_is_not_reported() -> None:
+    result = compile_snapshot(hexa8_snapshot(), CATALOG)
+    assert "validate.support.fully_constrained" not in {item.code for item in result.diagnostics}
+
+
 def test_multiple_materials_switch_stress_grouping() -> None:
     snapshot = _two_material_snapshot()
     result = compile_snapshot(snapshot, CATALOG)

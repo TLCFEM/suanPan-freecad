@@ -176,6 +176,19 @@ class SuanPanBackend:
             for path in (*inventory.artifacts, *inventory.leaf_files)
             if path.is_file()
         ]
+        blocks = [
+            {
+                "artifact": str(block.artifact.relative_to(root)),
+                "name": block.name,
+                "dataset": None if block.dataset is None else str(block.dataset.relative_to(root)),
+            }
+            for block in inventory.blocks
+            if _within(block.artifact, root)
+            and (block.dataset is None or _within(block.dataset, root))
+        ]
+        unclaimed = [
+            str(path.relative_to(root)) for path in inventory.unclaimed if _within(path, root)
+        ]
         if handle.cancelled:
             status = "cancelled"
         elif inventory.exit_code == 0 and not inventory.missing:
@@ -187,6 +200,8 @@ class SuanPanBackend:
             files,
             exit_code=inventory.exit_code,
             status=status,
+            blocks=blocks,
+            unclaimed=unclaimed,
         )
         return inventory
 
@@ -225,6 +240,14 @@ def _pump_output(
             log.flush()
             callbacks.output(line)
     stream.close()
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
 
 
 def elapsed_seconds(started: float) -> float:

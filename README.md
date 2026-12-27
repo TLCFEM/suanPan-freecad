@@ -169,6 +169,10 @@ Current limitations:
   warning and the node receives the mean of the block values rather than a duplicated interface
   node;
 - surface pressure is lowered to consistent nodal forces on planar or faceted boundary faces;
+- a model that constrains every active degree of freedom while carrying load or nonzero prescribed
+  displacements is reported with a warning; the current solver may return a degenerate uniform
+  displacement field instead of the prescribed deformation, so leave at least one free degree of
+  freedom and verify the exported field;
 - synthetic `CellData`/`FieldData` arrays are read and preserved for future capabilities but are
   not interpreted as mechanical results;
 - time-history recording is not implemented; each run publishes one final-state frame.

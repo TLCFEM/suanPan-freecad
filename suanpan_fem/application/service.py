@@ -180,6 +180,19 @@ class AnalysisService:
             bag.error("run.missing", f"expected result artifacts are missing: {names}")
         if not inventory.artifacts:
             bag.error("run.artifacts", "the solver produced no result artifacts")
+        if inventory.unclaimed:
+            names = ", ".join(
+                str(item.relative_to(inventory.root))
+                if item.is_relative_to(inventory.root)
+                else str(item)
+                for item in inventory.unclaimed
+            )
+            bag.warning(
+                "run.unclaimed",
+                f"the solver produced result files that are not part of the output contract: "
+                f"{names}",
+                hint="unexpected artifacts are retained in the run directory for inspection",
+            )
 
         if bag.has_errors():
             return outcome()
@@ -188,6 +201,9 @@ class AnalysisService:
             bag.error("run.manifest", "the run manifest is missing")
             return outcome()
         manifest = json.loads(handle.workspace.manifest_path.read_text(encoding="utf-8"))
+        solver = manifest.get("solver", {})
+        for note in solver.get("probe_notes", ()):
+            bag.warning("run.solver.probe", str(note))
 
         callbacks.state(RunState.COLLECTING)
         try:

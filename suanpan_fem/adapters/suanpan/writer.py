@@ -25,6 +25,7 @@ def write_prepared_run(
     manifest.setdefault("solver", {})
     manifest["solver"]["version"] = capabilities.version
     manifest["solver"]["executable"] = executable
+    manifest["solver"]["probe_notes"] = list(capabilities.notes)
     manifest.setdefault("input", {})
     manifest["input"]["filename"] = workspace.input_path.name
     manifest["input"]["path"] = str(workspace.input_path)
@@ -65,11 +66,15 @@ def mark_inventory(
     *,
     exit_code: int | None,
     status: str,
+    blocks: list[dict[str, object]] | None = None,
+    unclaimed: list[str] | None = None,
 ) -> None:
     """Record the collected artifact inventory and completion status."""
     manifest = json.loads(workspace.manifest_path.read_text(encoding="utf-8"))
     manifest.setdefault("artifacts", {})
     manifest["artifacts"]["inventory"] = inventory_files
+    manifest["artifacts"]["blocks"] = blocks or []
+    manifest["artifacts"]["unclaimed"] = unclaimed or []
     manifest["completion"] = {
         "status": status,
         "exit_code": exit_code,

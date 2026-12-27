@@ -5,19 +5,40 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from ...framework.execution.protocol import OutputInventory, RunWorkspace
+from ...framework.execution.protocol import BlockReference, OutputInventory, RunWorkspace
 from ...framework.model import CompilationResult
 
-__all__ = ["collect_outputs", "referenced_datasets"]
+__all__ = ["block_references", "collect_outputs", "referenced_datasets"]
+
+
+def block_references(path: Path) -> tuple[BlockReference, ...]:
+    """Return every named multiblock entry and its referenced leaf dataset."""
+    root = _parse_vtm(path)
+    if root is None:
+        return ()
+    artifact = path.resolve()
+    references: list[BlockReference] = []
+
+    def walk(element: ET.Element, inherited: str) -> None:
+        for child in element:
+            if child.tag == "Block":
+                name = child.get("name") or inherited
+                walk(child, name)
+            elif child.tag == "DataSet":
+                reference = child.get("file")
+                dataset = (path.parent / reference).resolve() if reference else None
+                references.append(BlockReference(artifact, child.get("name") or inherited, dataset))
+            else:
+                walk(child, inherited)
+
+    walk(root, "")
+    return tuple(references)
 
 
 def referenced_datasets(path: Path) -> tuple[Path, ...]:
     """Return every dataset referenced by a VTK XML file, recursively."""
-    if path.suffix.lower() != ".vtm" or not path.is_file():
-        return ()
-    try:
-        root = ET.parse(path).getroot()
-    except ET.ParseError:
+    root = _parse_vtm(path)
+    if root is None:
         return ()
     found: list[Path] = []
     seen: set[Path] = set()
@@ -34,6 +55,15 @@ def referenced_datasets(path: Path) -> tuple[Path, ...]:
     return tuple(found)
 
 
+def _parse_vtm(path: Path) -> ET.Element | None:
+    if path.suffix.lower() != ".vtm" or not path.is_file():
+        return None
+    try:
+        return ET.parse(path).getroot()
+    except ET.ParseError:
+        return None
+
+
 def collect_outputs(
     workspace: RunWorkspace,
     compilation: CompilationResult,
@@ -44,10 +74,12 @@ def collect_outputs(
     artifacts: list[Path] = []
     missing: list[Path] = []
     leaves: list[Path] = []
+    blocks: list[BlockReference] = []
     for output in compilation.compiled.outputs:
         candidate = (workspace.directory / output.relative_path).resolve()
         if candidate.is_file():
             artifacts.append(candidate)
+            blocks.extend(block_references(candidate))
             for leaf in referenced_datasets(candidate):
                 if not _within(leaf, root) or not leaf.is_file():
                     if leaf not in missing:
@@ -69,6 +101,7 @@ def collect_outputs(
         root=root,
         artifacts=tuple(artifacts),
         leaf_files=tuple(leaves),
+        blocks=tuple(blocks),
         unclaimed=tuple(unclaimed),
         missing=tuple(missing),
         log_path=workspace.log_path if workspace.log_path.is_file() else None,

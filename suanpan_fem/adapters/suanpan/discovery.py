@@ -11,11 +11,21 @@ from pathlib import Path
 
 from ...framework.execution.protocol import BackendCapabilities
 
-__all__ = ["ProbeError", "find_executable", "probe_executable", "strip_terminal_sequences"]
+__all__ = [
+    "TESTED_RELEASES",
+    "ProbeError",
+    "find_executable",
+    "probe_executable",
+    "release_note",
+    "strip_terminal_sequences",
+]
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _VERSION = re.compile(r"The binary \((?P<version>[^)]+)\) is compiled")
 _VTK = re.compile(r"visualisation support is implemented via VTK \((?P<version>[^)]+)\)")
+
+#: suanPan releases whose command and VTK export contract are covered by the test suite.
+TESTED_RELEASES = ("4.4.1",)
 
 
 class ProbeError(RuntimeError):
@@ -48,6 +58,17 @@ def find_executable(
     return None
 
 
+def release_note(version: str) -> str | None:
+    """Return a warning note when *version* is outside the tested release set."""
+    if version in TESTED_RELEASES:
+        return None
+    tested = ", ".join(TESTED_RELEASES)
+    return (
+        f"suanPan {version} is not in the tested release set ({tested}); "
+        "validate its command and VTK output contract before relying on results"
+    )
+
+
 def probe_executable(executable: str, *, timeout: float = 20.0) -> BackendCapabilities:
     """Run the executable's version command and report its capabilities."""
     try:
@@ -67,13 +88,17 @@ def probe_executable(executable: str, *, timeout: float = 20.0) -> BackendCapabi
             f"{executable!r} did not report a suanPan version; output was:\n{output.strip()}"
         )
     vtk_match = _VTK.search(output)
+    version = version_match.group("version").strip()
     notes: list[str] = []
     if vtk_match is None:
         notes.append("VTK support was not reported by the version probe")
+    note = release_note(version)
+    if note:
+        notes.append(note)
     return BackendCapabilities(
         name="suanPan",
         executable=executable,
-        version=version_match.group("version").strip(),
+        version=version,
         vtk=vtk_match is not None,
         notes=tuple(notes),
     )

@@ -164,8 +164,7 @@ class AnalysisRunner:
         workspace = self.workspace_policy.create(identifier)
         tracker = StatusTracker()
         callbacks = RunCallbacks(on_output=tracker.output, on_state=tracker.set_state)
-        if publisher is not None:
-            self.service.publisher = publisher
+        self.service.publisher = publisher
         active = self.service.begin(
             snapshot,
             workspace.directory.parent,

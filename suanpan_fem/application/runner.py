@@ -72,11 +72,15 @@ class RunSession:
         poll = getattr(process, "poll", None)
         return True if poll is None else poll() is None
 
+    #: Seconds a terminating process may run before it is killed outright.
+    CANCEL_GRACE = 3.0
+
     def poll(self) -> RunOutcome | None:
         """Finalise and return the outcome once the process has exited, otherwise ``None``."""
         if self._outcome is not None:
             return self._outcome
         if self.running():
+            self._escalate_cancel()
             return None
         self._outcome = self.service.complete(self.active)
         self.tracker.add_diagnostics(self._outcome.diagnostics)
@@ -99,12 +103,37 @@ class RunSession:
         assert outcome is not None
         return outcome
 
-    def cancel(self) -> RunOutcome:
-        """Cancel the solver process and return the cancelled outcome."""
+    def request_cancel(self) -> RunOutcome | None:
+        """Ask the backend to stop the process without blocking the host thread.
+
+        Returns the final outcome when the run had already finished, otherwise ``None``.
+        The GUI timer keeps calling :meth:`poll`, which finalises the cancelled run and
+        never publishes a partial result.
+        """
         if self._outcome is not None:
             return self._outcome
-        self.service.backend.cancel(self.active.handle)
+        handle = self.active.handle
+        request = getattr(self.service.backend, "request_cancel", None)
+        if callable(request):
+            request(handle)
+        else:
+            self.service.backend.cancel(handle)
+        return self._outcome
+
+    def cancel(self) -> RunOutcome:
+        """Cancel the solver process and block until the cancelled outcome is final."""
+        self.request_cancel()
         return self.wait()
+
+    def _escalate_cancel(self) -> None:
+        handle = self.active.handle
+        if not handle.cancelled or handle.cancel_requested is None:
+            return
+        if time.monotonic() - handle.cancel_requested < self.CANCEL_GRACE:
+            return
+        force = getattr(self.service.backend, "force_cancel", None)
+        if callable(force):
+            force(handle)
 
 
 @dataclass(slots=True)

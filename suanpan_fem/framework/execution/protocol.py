@@ -123,6 +123,7 @@ class RunHandle:
     reader: object | None = None
     exit_code: int | None = None
     cancelled: bool = False
+    cancel_requested: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

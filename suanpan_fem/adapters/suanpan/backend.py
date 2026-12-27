@@ -120,20 +120,45 @@ class SuanPanBackend:
         handle.exit_code = code
         return code
 
-    def cancel(self, handle: RunHandle) -> None:
-        """Terminate a running process, escalating to a hard kill."""
+    def request_cancel(self, handle: RunHandle) -> None:
+        """Ask the process to stop without waiting for it to exit.
+
+        The GUI polls the handle from its timer, so blocking here would freeze the
+        application for the process' shutdown time. :meth:`force_cancel` escalates when
+        the process does not exit within the runner's grace period.
+        """
         process = handle.process
         if process is None:
             return
         assert isinstance(process, subprocess.Popen)
         handle.cancelled = True
+        if handle.cancel_requested is None:
+            handle.cancel_requested = time.monotonic()
+        if process.poll() is None:
+            process.terminate()
+
+    def force_cancel(self, handle: RunHandle) -> None:
+        """Kill a process that ignored the termination request."""
+        process = handle.process
+        if process is None:
+            return
+        assert isinstance(process, subprocess.Popen)
+        if process.poll() is None:
+            process.kill()
+
+    def cancel(self, handle: RunHandle) -> None:
+        """Terminate a running process, escalating to a hard kill."""
+        self.request_cancel(handle)
+        process = handle.process
+        if process is None:
+            return
+        assert isinstance(process, subprocess.Popen)
         if process.poll() is not None:
             return
-        process.terminate()
         try:
             process.wait(timeout=5.0)
         except subprocess.TimeoutExpired:
-            process.kill()
+            self.force_cancel(handle)
             process.wait(timeout=5.0)
 
     def collect_outputs(self, handle: RunHandle) -> OutputInventory:

@@ -168,8 +168,7 @@ class StatusPanel(QtWidgets.QDockWidget):
             return
         self._cancel_button.setEnabled(False)
         self._append_output("\n[suanPan] cancelling the solver process\n")
-        session.cancel()
-        self._finish()
+        session.request_cancel()
 
     def attach(self, session: RunSession) -> None:
         """Observe an already started session, for example from a scripted run."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -134,5 +135,55 @@ def test_cancel_marks_session_cancelled(tmp_path: Path) -> None:
     session = runner.create_session(object(), "run")
     outcome = session.cancel()
     assert service.backend.cancelled
+    assert not outcome.succeeded
+    assert session.status.state is RunState.CANCELLED
+
+
+class _AsyncBackend(_Backend):
+    def __init__(self) -> None:
+        super().__init__()
+        self.force_called = False
+
+    def request_cancel(self, handle: RunHandle) -> None:
+        handle.cancelled = True
+        if handle.cancel_requested is None:
+            handle.cancel_requested = time.monotonic()
+
+    def force_cancel(self, handle: RunHandle) -> None:
+        self.force_called = True
+        if isinstance(handle.process, _Process):
+            handle.process.code = -9
+
+
+class _AsyncService(_Service):
+    def __init__(self) -> None:
+        super().__init__()
+        self.backend = _AsyncBackend()
+
+
+def _async_runner(tmp_path: Path) -> tuple[AnalysisRunner, _AsyncService]:
+    service = _AsyncService()
+    return AnalysisRunner(service=service, workspace_policy=WorkspacePolicy(tmp_path)), service
+
+
+def test_request_cancel_does_not_block_the_host_thread(tmp_path: Path) -> None:
+    runner, service = _async_runner(tmp_path)
+    session = runner.create_session(object(), "run")
+    assert session.request_cancel() is None
+    assert session.handle.cancelled
+    assert session.running()
+    assert session.poll() is None
+    assert not service.backend.force_called
+
+
+def test_poll_escalates_a_hung_cancelled_process(tmp_path: Path) -> None:
+    runner, service = _async_runner(tmp_path)
+    session = runner.create_session(object(), "run")
+    session.request_cancel()
+    session.handle.cancel_requested = time.monotonic() - 10.0
+    assert session.poll() is None
+    assert service.backend.force_called
+    outcome = session.poll()
+    assert outcome is not None
     assert not outcome.succeeded
     assert session.status.state is RunState.CANCELLED

@@ -47,7 +47,9 @@ installation** runs a one-element deck and verifies that the resulting VTM datas
 4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
    directory, live solver output, elapsed time, and diagnostics.
 5. The result is published as a native `Fem::FemResultObjectPython` with displacement, stress,
-   von Mises, principal stresses, and statistics, exactly like other FreeCAD solvers.
+   von Mises, principal stresses, and statistics, exactly like other FreeCAD solvers. Clear the
+   solver's `KeepResults` property to remove earlier suanPan result objects after a newer run is
+   published successfully.
 
 The GUI run is asynchronous: the solver executes in a separate process, and the document is only
 touched on the host thread after the process has exited. **Cancel** terminates the process and

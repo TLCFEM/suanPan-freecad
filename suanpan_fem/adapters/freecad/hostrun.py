@@ -113,7 +113,12 @@ def start_run(
     service = AnalysisService(CATALOG, backend, VtkXmlReader())
     compilation = service.compile(snapshot)
 
-    publisher = FreeCADPublisher(document, analysis, compilation.fingerprint)
+    publisher = FreeCADPublisher(
+        document,
+        analysis,
+        compilation.fingerprint,
+        keep_results=snapshot.solver.keep_results,
+    )
     parent = Path(parent_directory) if parent_directory is not None else default_root()
     runner = AnalysisRunner(service, WorkspacePolicy(parent))
     collected = tuple(diagnostics) + tuple(compilation.diagnostics)

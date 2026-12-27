@@ -119,7 +119,12 @@ class Prepare(run.Prepare):
             self.fail()
             return
 
-        service.publisher = FreeCADPublisher(document, self.analysis, compilation.fingerprint)
+        service.publisher = FreeCADPublisher(
+            document,
+            self.analysis,
+            compilation.fingerprint,
+            keep_results=snapshot.solver.keep_results,
+        )
         try:
             prepared = service.prepare(
                 snapshot,

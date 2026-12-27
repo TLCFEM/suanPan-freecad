@@ -34,11 +34,13 @@ class FreeCADPublisher:
         analysis: object,
         expected_fingerprint: str,
         base_name: str = "suanPan_results",
+        keep_results: bool = True,
     ) -> None:
         self.document = document
         self.analysis = analysis
         self.expected_fingerprint = expected_fingerprint
         self.base_name = base_name
+        self.keep_results = keep_results
 
     def publish(self, recovered: RecoveredResult, workspace: object) -> object:
         """Validate the mesh fingerprint and create the result objects."""
@@ -75,7 +77,36 @@ class FreeCADPublisher:
         except Exception:
             self._discard(created)
             raise
+        if not self.keep_results:
+            self._purge_previous(result_obj)
         return result_obj
+
+    def _purge_previous(self, current: object) -> None:
+        """Remove earlier suanPan result objects now that the new result is valid."""
+        prefix = self.base_name
+        previous = [
+            obj
+            for obj in list(getattr(self.analysis, "Group", ()))
+            if obj is not current
+            and getattr(obj, "TypeId", "") == "Fem::FemResultObjectPython"
+            and (
+                getattr(obj, "Name", "") == prefix
+                or str(getattr(obj, "Name", "")).startswith(f"{prefix}_")
+            )
+        ]
+        for obj in previous:
+            mesh = getattr(obj, "Mesh", None)
+            with contextlib.suppress(Exception):
+                self.analysis.removeObject(obj)
+            with contextlib.suppress(Exception):
+                self.document.removeObject(obj.Name)
+            if mesh is not None:
+                with contextlib.suppress(Exception):
+                    self.analysis.removeObject(mesh)
+                mesh_name = getattr(mesh, "Name", None)
+                if mesh_name and mesh_name in {item.Name for item in self.document.Objects}:
+                    with contextlib.suppress(Exception):
+                        self.document.removeObject(mesh_name)
 
     def _discard(self, objects: Sequence[object]) -> None:
         """Remove partially created result objects after a failed publication."""

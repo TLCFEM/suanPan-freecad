@@ -166,10 +166,19 @@ def _check_detached_import(host_run: object, out: Path) -> None:
 
 def check(out: Path) -> None:
     import FreeCAD
-    from suanpan_fem.adapters.freecad.hostrun import run_blocking
+    import ObjectsFem
+    from suanpan_fem.adapters.freecad.hostrun import run_blocking, solver_object
 
     executable = sys.argv[3] if len(sys.argv) > 3 else ""
     document, analysis = _build_document(executable)
+    solver = solver_object(analysis)
+    if solver is not None:
+        solver.KeepResults = False
+    earlier_mesh = ObjectsFem.makeMeshResult(document, "suanPan_results_Mesh")
+    earlier = ObjectsFem.makeResultMechanical(document, "suanPan_results")
+    earlier.Mesh = earlier_mesh
+    analysis.addObject(earlier)
+    document.recompute()
     host_run, outcome = run_blocking(
         document,
         analysis,
@@ -195,6 +204,11 @@ def check(out: Path) -> None:
         raise RuntimeError("published displacement is all zero")
     if _magnitude(published.vonMises) <= 0.0:
         raise RuntimeError("published von Mises stress is all zero")
+    if (
+        document.getObject("suanPan_results") is not None
+        or document.getObject("suanPan_results_Mesh") is not None
+    ):
+        raise RuntimeError("KeepResults=False did not remove the earlier suanPan result")
 
     _check_failed_publication_is_atomic(document, host_run)
     _check_unsupported_member(document, analysis, executable, out)

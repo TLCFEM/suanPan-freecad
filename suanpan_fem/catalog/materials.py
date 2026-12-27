@@ -13,6 +13,7 @@ from ..framework.fields import (
 )
 from ..framework.units import DENSITY, PRESSURE
 from .commands import (
+    MATERIAL_ELASTIC1D,
     MATERIAL_ELASTIC3D,
     MATERIAL_PLANE_STRAIN,
     MATERIAL_PLANE_STRESS,
@@ -28,7 +29,7 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class MaterialRealization:
-    """A solver material realized by a 3D model and an optional stress wrapper."""
+    """A solver material realized by a dimension-specific model and optional stress wrapper."""
 
     model_command: CommandDefinition
     wrapper_parameter: str | None = None
@@ -115,6 +116,7 @@ ELASTIC = MaterialLawDefinition(
     ),
     supported_responses=("linear_elastic",),
     realizations={
+        "1d": MaterialRealization(model_command=MATERIAL_ELASTIC1D),
         "2d": MaterialRealization(
             model_command=MATERIAL_ELASTIC3D,
             wrapper_parameter="plane_type",

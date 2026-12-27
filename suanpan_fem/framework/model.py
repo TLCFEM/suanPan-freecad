@@ -28,11 +28,13 @@ __all__ = [
     "MeshSnapshot",
     "NodalLoad",
     "NodeRecord",
+    "OrientationAssignment",
     "OutputRequest",
     "OutputStrategy",
     "ResolvedCell",
     "ResolvedMaterial",
     "ResolvedModel",
+    "ResolvedOrientation",
     "ResolvedSection",
     "SectionAssignment",
     "SolverPreferences",
@@ -126,6 +128,21 @@ class SectionAssignment:
     id: EntityRef
     section_key: str
     parameters: Mapping[str, object]
+    cell_ids: tuple[str, ...]
+    origin: OriginRef
+
+
+@dataclass(frozen=True, slots=True)
+class OrientationAssignment:
+    """Assignment of a reference axis to a set of line cells.
+
+    The vector is the local section-orientation reference in global coordinates. It is not a
+    normalized direction; adapters supply the vector produced by the host beam-rotation object.
+    """
+
+    id: EntityRef
+    orientation_key: str
+    vector: tuple[float, float, float]
     cell_ids: tuple[str, ...]
     origin: OriginRef
 
@@ -256,6 +273,7 @@ class DocumentSnapshot:
     analysis: AnalysisSettings
     solver: SolverPreferences
     members: tuple[AnalysisMemberRecord, ...] = ()
+    orientations: tuple[OrientationAssignment, ...] = ()
 
 
 # --------------------------------------------------------------------------------------------------
@@ -277,13 +295,29 @@ class ResolvedMaterial:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSection:
-    """A section assignment with validated parameters."""
+    """A section assignment with validated parameters.
+
+    ``material_id`` is set when the section is emitted as a standalone solver section that owns
+    its material reference. A section spanning several materials is split into one record per
+    material during resolution.
+    """
 
     id: str
     section_key: str
     parameters: Mapping[str, object]
     cell_ids: tuple[str, ...]
     is_default: bool = False
+    material_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedOrientation:
+    """An orientation reference vector shared by one or more line cells."""
+
+    id: str
+    orientation_key: str
+    vector: tuple[float, float, float]
+    cell_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +330,7 @@ class ResolvedCell:
     material_id: str
     section_id: str | None = None
     section_parameters: Mapping[str, object] = field(default_factory=dict)
+    orientation_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,6 +343,7 @@ class ResolvedModel:
     sections: tuple[ResolvedSection, ...]
     outputs: tuple[OutputRequest, ...]
     dimension: int
+    orientations: tuple[ResolvedOrientation, ...] = ()
 
 
 # --------------------------------------------------------------------------------------------------
@@ -383,11 +419,19 @@ def source_mesh_fingerprint(model: DocumentSnapshot | ResolvedModel) -> str:
             digest.update(
                 (
                     f"A|{cell.cell_id}|{cell.topology_key}|{cell.formulation_key}|"
-                    f"{cell.material_id}|{cell.section_id or ''}\n"
+                    f"{cell.material_id}|{cell.section_id or ''}|{cell.orientation_id or ''}\n"
                 ).encode()
             )
     else:
         for assignment in (*snapshot.formulations, *snapshot.materials, *snapshot.sections):
             digest.update((f"A|{assignment.id.key}|{','.join(assignment.cell_ids)}\n").encode())
+        for orientation in snapshot.orientations:
+            vector = ",".join(format_number(value) for value in orientation.vector)
+            digest.update(
+                (
+                    f"O|{orientation.id.key}|{orientation.orientation_key}|{vector}|"
+                    f"{','.join(orientation.cell_ids)}\n"
+                ).encode()
+            )
 
     return digest.hexdigest()

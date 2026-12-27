@@ -51,6 +51,7 @@ def validate(
 
     materials = {material.id: material for material in model.materials}
     sections = {section.id: section for section in model.sections}
+    orientations = {orientation.id: orientation for orientation in model.orientations}
     for cell in model.cells:
         formulation = catalog.formulation(cell.formulation_key)
         if cell.material_id not in materials:
@@ -58,7 +59,7 @@ def validate(
                 "validate.cell.material",
                 f"cell {cell.cell_id!r} references unknown material {cell.material_id!r}",
             )
-        if formulation.traits.section_requirements and cell.section_id is None:
+        if formulation.traits.requires_section and cell.section_id is None:
             bag.error(
                 "validate.cell.section",
                 f"cell {cell.cell_id!r} requires a section but none is assigned",
@@ -68,6 +69,17 @@ def validate(
                 "validate.cell.section",
                 f"cell {cell.cell_id!r} references unknown section {cell.section_id!r}",
             )
+        if "orientation" in formulation.command.field_names:
+            if cell.orientation_id is None:
+                bag.error(
+                    "validate.cell.orientation",
+                    f"cell {cell.cell_id!r} requires an orientation but none is assigned",
+                )
+            elif cell.orientation_id not in orientations:
+                bag.error(
+                    "validate.cell.orientation",
+                    f"cell {cell.cell_id!r} references unknown orientation {cell.orientation_id!r}",
+                )
         for requirement in formulation.traits.constitutive_requirements:
             material = materials.get(cell.material_id)
             if material is None:

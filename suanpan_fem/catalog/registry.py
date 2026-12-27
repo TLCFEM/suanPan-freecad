@@ -13,11 +13,13 @@ from .commands import NODE_COMMAND, PLOT_SAVE_COMMAND
 from .conditions import CONDITIONS, ConditionDefinition, dof_token
 from .formulations import FORMULATIONS, FormulationDefinition, default_formulation
 from .materials import MATERIALS, MaterialLawDefinition
+from .orientations import ORIENTATIONS, OrientationDefinition
 from .outputs import OUTPUT_DEFINITIONS, OutputDefinition
 from .sections import SECTIONS, SectionDefinition
 from .topology import (
     HEXA8,
     HEXA20,
+    LINE2,
     QUAD4,
     QUAD8,
     TETRA4,
@@ -29,7 +31,8 @@ from .topology import (
 __all__ = ["CATALOG", "CapabilityCatalog"]
 
 _TOPOLOGIES: Mapping[str, TopologyDefinition] = {
-    topology.key: topology for topology in (TRIA3, TRIA6, QUAD4, QUAD8, TETRA4, HEXA8, HEXA20)
+    topology.key: topology
+    for topology in (LINE2, TRIA3, TRIA6, QUAD4, QUAD8, TETRA4, HEXA8, HEXA20)
 }
 
 
@@ -41,6 +44,7 @@ class CapabilityCatalog:
     formulations: Mapping[str, FormulationDefinition]
     materials: Mapping[str, MaterialLawDefinition]
     sections: Mapping[str, SectionDefinition]
+    orientations: Mapping[str, OrientationDefinition]
     conditions: Mapping[str, ConditionDefinition]
     analyses: Mapping[str, AnalysisDefinition]
     outputs: Mapping[str, OutputDefinition]
@@ -64,6 +68,10 @@ class CapabilityCatalog:
     def section(self, key: str) -> SectionDefinition:
         """Return a section declaration."""
         return self.sections[key]
+
+    def orientation(self, key: str) -> OrientationDefinition:
+        """Return an orientation declaration."""
+        return self.orientations[key]
 
     def condition(self, key: str) -> ConditionDefinition:
         """Return a condition declaration."""
@@ -109,6 +117,7 @@ class CapabilityCatalog:
         self._validate_formulations(bag)
         self._validate_materials(bag)
         self._validate_sections(bag)
+        self._validate_orientations(bag)
         self._validate_conditions(bag)
         self._validate_analyses(bag)
         self._validate_outputs(bag)
@@ -139,7 +148,7 @@ class CapabilityCatalog:
                     f"formulation {key!r} references unknown topology "
                     f"{formulation.traits.topology_key!r}",
                 )
-            if formulation.traits.material_dimension not in (2, 3):
+            if formulation.traits.material_dimension not in (1, 2, 3):
                 bag.error(
                     "catalog.formulation.material_dimension",
                     f"formulation {key!r} has invalid material dimension",
@@ -167,6 +176,23 @@ class CapabilityCatalog:
                     bag.error(
                         "catalog.formulation.section",
                         f"formulation {key!r} requires unknown section parameter {requirement!r}",
+                    )
+            for family in formulation.traits.section_families:
+                section = self.sections.get(family)
+                if section is None:
+                    bag.error(
+                        "catalog.formulation.section",
+                        f"formulation {key!r} references unknown section family {family!r}",
+                    )
+                elif (
+                    section.compatible_families
+                    and formulation.traits.kinematic_family not in section.compatible_families
+                ):
+                    bag.error(
+                        "catalog.formulation.section",
+                        f"formulation {key!r} kinematic family "
+                        f"{formulation.traits.kinematic_family!r} is incompatible with section "
+                        f"{family!r}",
                     )
 
     def _validate_materials(self, bag: DiagnosticBag) -> None:
@@ -245,6 +271,61 @@ class CapabilityCatalog:
                     "catalog.section.key",
                     f"section registered as {key!r} declares {section.key!r}",
                 )
+            if section.command is None:
+                if section.material_reference is not None:
+                    bag.error(
+                        "catalog.section.material",
+                        f"section {key!r} declares a material reference without a command",
+                    )
+                continue
+            if section.command.tag_namespace != "section":
+                bag.error(
+                    "catalog.section.namespace",
+                    f"section {key!r} command {section.command.key!r} does not use the "
+                    "section tag namespace",
+                )
+            parameter_names = {declaration.key for declaration in section.parameters}
+            for declaration in section.command.fields:
+                if declaration.key == "tag":
+                    continue
+                if section.material_reference == declaration.key:
+                    continue
+                if declaration.key not in parameter_names:
+                    bag.error(
+                        "catalog.section.parameter",
+                        f"section {key!r} command field {declaration.key!r} has no parameter "
+                        "declaration",
+                    )
+            if (
+                section.material_reference is not None
+                and section.material_reference not in section.command.field_names
+            ):
+                bag.error(
+                    "catalog.section.material",
+                    f"section {key!r} material reference "
+                    f"{section.material_reference!r} is not a command field",
+                )
+
+    def _validate_orientations(self, bag: DiagnosticBag) -> None:
+        for key, orientation in self.orientations.items():
+            if key != orientation.key:
+                bag.error(
+                    "catalog.orientation.key",
+                    f"orientation registered as {key!r} declares {orientation.key!r}",
+                )
+            for command in (orientation.linear_command, orientation.nonlinear_command):
+                if command.tag_namespace != "orientation":
+                    bag.error(
+                        "catalog.orientation.namespace",
+                        f"orientation {key!r} command {command.key!r} does not use the "
+                        "orientation tag namespace",
+                    )
+                if orientation.vector_field not in command.field_names:
+                    bag.error(
+                        "catalog.orientation.vector",
+                        f"orientation {key!r} command {command.key!r} has no "
+                        f"{orientation.vector_field!r} field",
+                    )
 
     def _validate_conditions(self, bag: DiagnosticBag) -> None:
         for key, condition in self.conditions.items():
@@ -349,8 +430,21 @@ class CapabilityCatalog:
                     ).encode()
                 )
         for key in sorted(self.sections):
+            section = self.sections[key]
             digest.update(
-                f"S|{key}|{tuple(sorted(self.sections[key].default_parameters))}\n".encode()
+                (
+                    f"S|{key}|{tuple(sorted(section.default_parameters))}|"
+                    f"{section.command.key if section.command else ''}|"
+                    f"{section.material_reference}\n"
+                ).encode()
+            )
+        for key in sorted(self.orientations):
+            orientation = self.orientations[key]
+            digest.update(
+                (
+                    f"D|{key}|{orientation.linear_command.key}|"
+                    f"{orientation.nonlinear_command.key}|{orientation.vector_field}\n"
+                ).encode()
             )
         for key in sorted(self.outputs):
             output = self.outputs[key]
@@ -369,6 +463,7 @@ CATALOG = CapabilityCatalog(
     formulations=FORMULATIONS,
     materials=MATERIALS,
     sections=SECTIONS,
+    orientations=ORIENTATIONS,
     conditions=CONDITIONS,
     analyses=ANALYSES,
     outputs=OUTPUT_DEFINITIONS,

@@ -15,6 +15,7 @@ from suanpan_fem.framework.model import (
     MeshSnapshot,
     NodalLoad,
     NodeRecord,
+    OrientationAssignment,
     OutputRequest,
     SectionAssignment,
     SolverPreferences,
@@ -22,7 +23,7 @@ from suanpan_fem.framework.model import (
     SurfaceLoad,
     Vector3,
 )
-from suanpan_fem.framework.units import megapascal, millimetre
+from suanpan_fem.framework.units import megapascal, millimetre, square_millimetre
 
 ORIGIN = OriginRef("doc", 1, "Test", "Part::Feature", None)
 
@@ -199,6 +200,115 @@ def quad4_snapshot(
         loads,
         analysis,
         SolverPreferences("suanPan"),
+    )
+
+
+def line_snapshot(
+    *,
+    behavior: str = "beam",
+    analysis_dimension: int = 3,
+    section_key: str | None = None,
+    formulation_key: str | None = None,
+    outputs: tuple[str, ...] = ("U", "S", "E"),
+    nlgeom: bool = False,
+    with_orientation: bool = True,
+) -> DocumentSnapshot:
+    """Build a single two-node line snapshot for trusses or beams."""
+    coordinates = {"1": (0.0, 0.0, 0.0), "2": (1.0, 0.0, 0.0)}
+    nodes = tuple(
+        NodeRecord(ref("node", key), value, int(key), ORIGIN) for key, value in coordinates.items()
+    )
+    cell = CellRecord(ref("cell", "1"), "line2", 1, ("1", "2"), ORIGIN)
+    mesh = MeshSnapshot("mesh", analysis_dimension, nodes, (cell,))
+    material = MaterialAssignment(
+        ref("material", "1"),
+        "linear_elastic",
+        {
+            "young_modulus": megapascal.quantity(210_000.0),
+            "poissons_ratio": 0.3,
+        },
+        ("1",),
+        ORIGIN,
+    )
+    if section_key is None:
+        if behavior == "truss":
+            section_key = "truss_area"
+        else:
+            section_key = "rectangle_2d" if analysis_dimension == 2 else "rectangle_3d"
+    if section_key == "truss_area":
+        parameters: dict[str, object] = {"area": square_millimetre.quantity(100.0)}
+        active_dofs = ("UX", "UY") if analysis_dimension == 2 else ("UX", "UY", "UZ")
+    else:
+        parameters = {
+            "width": millimetre.quantity(20.0),
+            "height": millimetre.quantity(30.0),
+        }
+        active_dofs = (
+            ("UX", "UY", "ROTZ")
+            if analysis_dimension == 2
+            else ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
+        )
+    sections = (SectionAssignment(ref("section", "1"), section_key, parameters, ("1",), ORIGIN),)
+    orientations = (
+        (
+            OrientationAssignment(
+                ref("orientation", "1"),
+                "beam_3d",
+                (0.0, 0.0, 1.0),
+                ("1",),
+                ORIGIN,
+            ),
+        )
+        if with_orientation and behavior == "beam" and analysis_dimension == 3
+        else ()
+    )
+    formulations = (
+        (
+            FormulationAssignment(
+                ref("formulation", "1"),
+                formulation_key,
+                ("1",),
+                ORIGIN,
+            ),
+        )
+        if formulation_key is not None
+        else ()
+    )
+    supports = (
+        SupportCondition(
+            ref("support", "fix"),
+            "fixed",
+            ("1",),
+            tuple(DofValue(dof, 0.0) for dof in active_dofs),
+            ORIGIN,
+            active_dofs,
+        ),
+    )
+    loads = (
+        LoadCondition(
+            ref("load", "1"),
+            "nodal_force",
+            (NodalLoad("2", Vector3(1000.0, 0.0, 0.0), ORIGIN),),
+            ORIGIN,
+        ),
+    )
+    analysis = AnalysisSettings(
+        "linear_static",
+        tuple(OutputRequest(key) for key in outputs),
+        analysis_dimension,
+        nlgeom=nlgeom,
+    )
+    return DocumentSnapshot(
+        DocumentIdentity("doc", "Document", "26.3"),
+        mesh,
+        formulations,
+        (material,),
+        sections,
+        supports,
+        loads,
+        analysis,
+        SolverPreferences("suanPan"),
+        orientations=orientations,
     )
 
 

@@ -8,6 +8,7 @@ from math import sqrt
 __all__ = [
     "HEXA8",
     "HEXA20",
+    "LINE2",
     "QUAD4",
     "QUAD8",
     "TETRA4",
@@ -195,7 +196,7 @@ class TopologyDefinition:
         ):
             if len(permutation) != self.node_count or set(permutation) != expected:
                 problems.append(f"topology {self.key!r}: {name} permutation is not a bijection")
-        if self.domain_dimension not in (2, 3):
+        if self.domain_dimension not in (1, 2, 3):
             problems.append(f"topology {self.key!r}: invalid domain dimension")
         if not self.vtk_cell_types:
             problems.append(f"topology {self.key!r}: no VTK cell type declared")
@@ -252,11 +253,22 @@ def _apply(permutation: tuple[int, ...], connectivity: tuple[int, ...]) -> tuple
     return tuple(result)
 
 
+_IDENTITY_2 = (0, 1)
 _IDENTITY_3 = (0, 1, 2)
 _IDENTITY_4 = (0, 1, 2, 3)
 _IDENTITY_6 = (0, 1, 2, 3, 4, 5)
 _IDENTITY_8 = (0, 1, 2, 3, 4, 5, 6, 7)
 _IDENTITY_20 = tuple(range(20))
+
+LINE2 = TopologyDefinition(
+    key="line2",
+    node_count=2,
+    domain_dimension=1,
+    vtk_cell_types=(3,),
+    host_to_canonical=_IDENTITY_2,
+    solver_to_canonical=_IDENTITY_2,
+    vtk_to_canonical=_reverse(2),
+)
 
 TRIA3 = TopologyDefinition(
     key="tria3",

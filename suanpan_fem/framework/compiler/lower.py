@@ -63,6 +63,8 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
 
     _emit_mesh_commands(model, catalog, emit, bag)
     _emit_material_commands(model, catalog, emit, bag)
+    _emit_section_commands(model, catalog, emit, bag)
+    _emit_orientation_commands(model, catalog, emit, bag)
     _emit_element_commands(model, catalog, emit, bag)
     _emit_support_commands(model, catalog, emit, bag)
     _emit_load_commands(model, catalog, emit, bag)
@@ -160,6 +162,58 @@ def _emit_material_commands(
         )
 
 
+def _emit_section_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    for section in model.sections:
+        declaration = catalog.section(section.section_key)
+        command = declaration.command
+        if command is None:
+            continue
+        values: dict[str, object] = {"tag": TagRef("section", section.id)}
+        for name, value in section.parameters.items():
+            if name in command.field_names:
+                values[name] = value
+        if declaration.material_reference is not None:
+            if section.material_id is None:
+                bag.error(
+                    "lower.section.material",
+                    f"section {section.id!r} requires a material reference",
+                )
+                continue
+            values[declaration.material_reference] = TagRef("material", section.material_id)
+        _materialize_optional_defaults(command, values)
+        emit(command, values)
+
+
+def _emit_orientation_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> None:
+    for orientation in model.orientations:
+        definition = catalog.orientation(orientation.orientation_key)
+        command = definition.command(model.snapshot.analysis.nlgeom)
+        vector = Vector3(*orientation.vector)
+        if vector.norm() == 0.0:
+            bag.error(
+                "lower.orientation.vector",
+                f"orientation {orientation.id!r} is the zero vector",
+            )
+            continue
+        emit(
+            command,
+            {
+                "tag": TagRef("orientation", orientation.id),
+                definition.vector_field: vector,
+            },
+        )
+
+
 def _emit_element_commands(
     model: ResolvedModel,
     catalog: CapabilityCatalog,
@@ -170,6 +224,7 @@ def _emit_element_commands(
     for cell in model.cells:
         formulation = catalog.formulation(cell.formulation_key)
         topology = catalog.topology(cell.topology_key)
+        command = formulation.command
         record = mesh_cells.get(cell.cell_id)
         if record is None:
             bag.error(
@@ -191,22 +246,46 @@ def _emit_element_commands(
         values: dict[str, object] = {
             "tag": TagRef("element", cell.cell_id),
             "nodes": tuple(TagRef("node", key) for key in node_keys),
-            "material": TagRef("material", cell.material_id),
         }
-        if "thickness" in formulation.command.field_names:
-            thickness = cell.section_parameters.get("thickness")
-            if thickness is None:
+        if "material" in command.field_names:
+            values["material"] = TagRef("material", cell.material_id)
+        if "section" in command.field_names:
+            if cell.section_id is None:
                 bag.error(
                     "lower.element.section",
-                    f"cell {cell.cell_id!r} requires a section thickness",
+                    f"cell {cell.cell_id!r} requires a section",
                     record.origin,
                 )
             else:
-                values["thickness"] = thickness
+                values["section"] = TagRef("section", cell.section_id)
+        if "orientation" in command.field_names:
+            if cell.orientation_id is None:
+                bag.error(
+                    "lower.element.orientation",
+                    f"cell {cell.cell_id!r} requires an orientation",
+                    record.origin,
+                )
+            else:
+                values["orientation"] = TagRef("orientation", cell.orientation_id)
+        reserved = {
+            "tag",
+            "nodes",
+            "material",
+            "section",
+            "orientation",
+            "nlgeom",
+            "nonlinear",
+        }
+        for name, value in cell.section_parameters.items():
+            if name in command.field_names and name not in reserved:
+                values[name] = value
         if model.snapshot.analysis.nlgeom:
-            values["nlgeom"] = True
-        _materialize_optional_defaults(formulation.command, values)
-        emit(formulation.command, values, record.origin)
+            if "nlgeom" in command.field_names:
+                values["nlgeom"] = True
+            if "nonlinear" in command.field_names:
+                values["nonlinear"] = True
+        _materialize_optional_defaults(command, values)
+        emit(command, values, record.origin)
 
 
 def _materialize_optional_defaults(

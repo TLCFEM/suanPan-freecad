@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ..fields import CommandEntity
 from ..identity import OriginRef
 from ..model import CompiledOutput, ResolvedModel, source_mesh_fingerprint
-from ..units import DIMENSIONLESS, LENGTH, PRESSURE, Quantity
+from ..units import AREA, DIMENSIONLESS, LENGTH, PRESSURE, Quantity
 
 __all__ = ["MANIFEST_SCHEMA_VERSION", "build_manifest"]
 
@@ -61,6 +61,7 @@ def build_manifest(
                 "formulation": cell.formulation_key,
                 "material": cell.material_id,
                 "section": cell.section_id,
+                "orientation": cell.orientation_id,
                 "connectivity": connectivity,
                 "origin": _origin(record.origin),
             }
@@ -89,17 +90,31 @@ def build_manifest(
             }
         )
 
-    section_entries = [
+    section_entries = []
+    for section in model.sections:
+        declaration = catalog.section(section.section_key)
+        section_entries.append(
+            {
+                "id": section.id,
+                "family": section.section_key,
+                "command": declaration.command.key if declaration.command else None,
+                "material": section.material_id,
+                "parameters": {
+                    key: _serialize_value(value) for key, value in section.parameters.items()
+                },
+                "is_default": section.is_default,
+                "cells": list(section.cell_ids),
+            }
+        )
+
+    orientation_entries = [
         {
-            "id": section.id,
-            "family": section.section_key,
-            "parameters": {
-                key: _serialize_value(value) for key, value in section.parameters.items()
-            },
-            "is_default": section.is_default,
-            "cells": list(section.cell_ids),
+            "id": orientation.id,
+            "family": orientation.orientation_key,
+            "vector": list(orientation.vector),
+            "cells": list(orientation.cell_ids),
         }
-        for section in model.sections
+        for orientation in model.orientations
     ]
 
     output_entries = []
@@ -170,6 +185,7 @@ def build_manifest(
         "cells": cells,
         "materials": material_entries,
         "sections": section_entries,
+        "orientations": orientation_entries,
         "outputs": output_entries,
         "vtk": {
             "cell_types": vtk_cell_types,
@@ -226,6 +242,8 @@ def _serialize_value(value: object) -> object:
 def _dimension_name(value: Quantity) -> str:
     if value.dimension == LENGTH:
         return "m"
+    if value.dimension == AREA:
+        return "m^2"
     if value.dimension == PRESSURE:
         return "Pa"
     if value.dimension == DIMENSIONLESS:

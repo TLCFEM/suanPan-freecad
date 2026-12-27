@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..framework.fields import REQUIRED, CommandDefinition, FieldDefinition, ValueType
-from ..framework.units import LENGTH, Quantity
+from ..framework.units import AREA, LENGTH, Quantity
 
 __all__ = [
+    "B21",
+    "B31",
     "C3D4",
     "C3D8",
     "C3D20",
@@ -19,6 +21,8 @@ __all__ = [
     "FORMULATIONS",
     "S4",
     "SGCMS",
+    "T2D2",
+    "T3D2",
     "FormulationDefinition",
     "FormulationTraits",
     "default_formulation",
@@ -40,6 +44,8 @@ class FormulationTraits:
     supports_pressure: bool = False
     stress_frame: str = "global"
     recovery_key: str | None = None
+    requires_section: bool = False
+    section_families: tuple[str, ...] = ()
 
     @property
     def has_rotations(self) -> bool:
@@ -138,6 +144,8 @@ def _membrane(key: str, topology_key: str, command: CommandDefinition) -> Formul
             constitutive_requirements=("linear_elastic",),
             section_requirements=("thickness",),
             output_capabilities=("U", "S"),
+            requires_section=True,
+            section_families=("shell_thickness",),
         ),
     )
 
@@ -156,6 +164,8 @@ def _shell(key: str, topology_key: str, command: CommandDefinition) -> Formulati
             section_requirements=("thickness",),
             output_capabilities=("U", "S", "E"),
             supports_pressure=True,
+            requires_section=True,
+            section_families=("shell_thickness",),
         ),
     )
 
@@ -179,6 +189,123 @@ def _solid(
         ),
     )
 
+
+def _area_field() -> FieldDefinition:
+    return FieldDefinition("area", ValueType.QUANTITY, AREA)
+
+
+def _line_element_command(
+    key: str,
+    token: str,
+    fields: tuple[FieldDefinition, ...],
+) -> CommandDefinition:
+    return CommandDefinition(
+        key=key,
+        tokens=("element", token),
+        tag_namespace="element",
+        fields=(
+            FieldDefinition("tag", ValueType.INTEGER),
+            FieldDefinition("nodes", ValueType.NODE_SELECTION),
+            *fields,
+        ),
+    )
+
+
+def _truss_command(key: str, token: str, *, rigidity: bool) -> CommandDefinition:
+    fields = [
+        FieldDefinition("material", ValueType.INTEGER),
+        _area_field(),
+        _flag_field("nonlinear", False),
+        _flag_field("update_area", False),
+        _flag_field("log_strain", False),
+    ]
+    if rigidity:
+        fields.append(FieldDefinition("rigidity", ValueType.REAL, required=False, default=-1.0))
+    return _line_element_command(key, token, tuple(fields))
+
+
+def _beam_command(key: str, token: str, *, orientation: bool) -> CommandDefinition:
+    fields = [
+        FieldDefinition("section", ValueType.INTEGER),
+    ]
+    if orientation:
+        fields.append(FieldDefinition("orientation", ValueType.INTEGER))
+    fields.append(FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6))
+    fields.append(_flag_field("nlgeom", False))
+    return _line_element_command(key, token, tuple(fields))
+
+
+def _truss(key: str, command: CommandDefinition, *, dimension: int) -> FormulationDefinition:
+    dofs = ("UX", "UY") if dimension == 2 else ("UX", "UY", "UZ")
+    return FormulationDefinition(
+        key=key,
+        command=command,
+        traits=FormulationTraits(
+            topology_key="line2",
+            kinematic_family="truss",
+            analysis_dimension=dimension,
+            material_dimension=1,
+            nodal_dofs=dofs,
+            constitutive_requirements=("linear_elastic",),
+            section_requirements=("area",),
+            output_capabilities=("U", "S", "E"),
+            requires_section=True,
+            section_families=("truss_area",),
+        ),
+    )
+
+
+def _beam(
+    key: str,
+    command: CommandDefinition,
+    *,
+    dimension: int,
+    sections: tuple[str, ...],
+) -> FormulationDefinition:
+    dofs = ("UX", "UY", "ROTZ") if dimension == 2 else ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
+    return FormulationDefinition(
+        key=key,
+        command=command,
+        traits=FormulationTraits(
+            topology_key="line2",
+            kinematic_family="beam",
+            analysis_dimension=dimension,
+            material_dimension=1,
+            nodal_dofs=dofs,
+            constitutive_requirements=("linear_elastic",),
+            section_requirements=(),
+            output_capabilities=("U", "S", "E"),
+            requires_section=True,
+            section_families=sections,
+        ),
+    )
+
+
+T2D2 = _truss(
+    "truss.t2d2",
+    _truss_command("element.t2d2", "T2D2", rigidity=True),
+    dimension=2,
+)
+
+T3D2 = _truss(
+    "truss.t3d2",
+    _truss_command("element.t3d2", "T3D2", rigidity=False),
+    dimension=3,
+)
+
+B21 = _beam(
+    "beam.b21",
+    _beam_command("element.b21", "B21", orientation=False),
+    dimension=2,
+    sections=("rectangle_2d", "circle_2d"),
+)
+
+B31 = _beam(
+    "beam.b31",
+    _beam_command("element.b31", "B31", orientation=True),
+    dimension=3,
+    sections=("rectangle_3d", "circle_3d"),
+)
 
 CP3 = _membrane(
     "membrane.cp3",
@@ -274,7 +401,22 @@ C3D20 = _solid(
 
 FORMULATIONS: dict[str, FormulationDefinition] = {
     definition.key: definition
-    for definition in (CP3, CP4, CP6, CP8, DKTS3, S4, SGCMS, C3D4, C3D8, C3D20)
+    for definition in (
+        CP3,
+        CP4,
+        CP6,
+        CP8,
+        DKTS3,
+        S4,
+        SGCMS,
+        C3D4,
+        C3D8,
+        C3D20,
+        T2D2,
+        T3D2,
+        B21,
+        B31,
+    )
 }
 
 
@@ -284,6 +426,14 @@ def default_formulation(
     analysis_dimension: int,
 ) -> str | None:
     """Return the declared default formulation for a topology, section, and dimension."""
+    if topology_key == "line2":
+        if section_key == "truss_area":
+            return T2D2.key if analysis_dimension == 2 else T3D2.key
+        if analysis_dimension == 2 and section_key in {"rectangle_2d", "circle_2d"}:
+            return B21.key
+        if analysis_dimension == 3 and section_key in {"rectangle_3d", "circle_3d"}:
+            return B31.key
+        return None
     if analysis_dimension == 2:
         return {
             "tria3": CP3.key,

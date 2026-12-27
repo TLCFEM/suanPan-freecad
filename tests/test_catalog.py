@@ -57,6 +57,10 @@ def test_default_formulations() -> None:
     assert CATALOG.default_formulation("tria6", None, 2) == "membrane.cp6"
     assert CATALOG.default_formulation("quad4", "shell_thickness", 3) == "shell.s4"
     assert CATALOG.default_formulation("tria3", "shell_thickness", 3) == "shell.dkts3"
+    assert CATALOG.default_formulation("line2", "truss_area", 2) == "truss.t2d2"
+    assert CATALOG.default_formulation("line2", "truss_area", 3) == "truss.t3d2"
+    assert CATALOG.default_formulation("line2", "rectangle_2d", 2) == "beam.b21"
+    assert CATALOG.default_formulation("line2", "rectangle_3d", 3) == "beam.b31"
     assert CATALOG.default_formulation("hexa8", None, 2) is None
 
 
@@ -87,6 +91,37 @@ def test_quadratic_and_shell_formulation_traits() -> None:
     assert CATALOG.formulation("solid.c3d20").traits.output_capabilities == ("U", "S", "E")
 
 
+def test_line_formulation_traits() -> None:
+    truss = CATALOG.formulation("truss.t3d2").traits
+    assert truss.topology_key == "line2"
+    assert truss.kinematic_family == "truss"
+    assert truss.analysis_dimension == 3
+    assert truss.material_dimension == 1
+    assert truss.nodal_dofs == ("UX", "UY", "UZ")
+    assert truss.section_families == ("truss_area",)
+    assert truss.requires_section is True
+
+    planar_truss = CATALOG.formulation("truss.t2d2").traits
+    assert planar_truss.analysis_dimension == 2
+    assert planar_truss.nodal_dofs == ("UX", "UY")
+
+    beam = CATALOG.formulation("beam.b31").traits
+    assert beam.kinematic_family == "beam"
+    assert beam.analysis_dimension == 3
+    assert beam.material_dimension == 1
+    assert beam.nodal_dofs == ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
+    assert beam.section_families == ("rectangle_3d", "circle_3d")
+    assert beam.output_capabilities == ("U", "S", "E")
+
+    planar_beam = CATALOG.formulation("beam.b21").traits
+    assert planar_beam.analysis_dimension == 2
+    assert planar_beam.nodal_dofs == ("UX", "UY", "ROTZ")
+    assert planar_beam.section_families == ("rectangle_2d", "circle_2d")
+
+    assert CATALOG.orientation("beam_3d").linear_command.tokens == ("orientation", "B3DL")
+    assert CATALOG.orientation("beam_3d").nonlinear_command.tokens == ("orientation", "B3DC")
+
+
 def test_declared_output_support_matches_kinematics() -> None:
     expected = {
         "membrane.cp3": ("U", "S"),
@@ -99,12 +134,17 @@ def test_declared_output_support_matches_kinematics() -> None:
         "shell.dkts3": ("U", "S", "E"),
         "shell.s4": ("U", "S", "E"),
         "shell.sgcms": ("U", "S", "E"),
+        "truss.t2d2": ("U", "S", "E"),
+        "truss.t3d2": ("U", "S", "E"),
+        "beam.b21": ("U", "S", "E"),
+        "beam.b31": ("U", "S", "E"),
     }
     for key, capabilities in expected.items():
         assert CATALOG.formulation(key).traits.output_capabilities == capabilities
 
 
 def test_domain_dimension_follows_topology_family() -> None:
+    assert CATALOG.topology("line2").domain_dimension == 1
     assert CATALOG.topology("tria3").domain_dimension == 2
     assert CATALOG.topology("tria6").domain_dimension == 2
     assert CATALOG.topology("quad4").domain_dimension == 2
@@ -195,6 +235,7 @@ def test_pressure_support_matches_the_available_facets() -> None:
 
 
 def test_vtk_cell_type_lookup() -> None:
+    assert CATALOG.topology_for_vtk_cell_type(3) == ("line2",)
     assert CATALOG.topology_for_vtk_cell_type(22) == ("tria6",)
     assert CATALOG.topology_for_vtk_cell_type(23) == ("quad8",)
     assert CATALOG.topology_for_vtk_cell_type(25) == ("hexa20",)
@@ -207,7 +248,7 @@ def test_vtk_cell_type_lookup() -> None:
 
 def test_materials_use_3d_models_with_plane_wrappers() -> None:
     law = CATALOG.material("linear_elastic")
-    assert set(law.realizations) == {"2d", "3d"}
+    assert set(law.realizations) == {"1d", "2d", "3d"}
     solid = law.realizations["3d"]
     assert solid.model_command.tokens == ("material", "Elastic3D")
     assert not solid.is_wrapped
@@ -216,6 +257,9 @@ def test_materials_use_3d_models_with_plane_wrappers() -> None:
     assert planar.wrapper_parameter == "plane_type"
     assert planar.wrapper_commands[0].tokens == ("material", "PlaneStress")
     assert planar.wrapper_commands[1].tokens == ("material", "PlaneStrain")
+    axial = law.realizations["1d"]
+    assert axial.model_command.tokens == ("material", "Elastic1D")
+    assert not axial.is_wrapped
 
 
 def test_dof_tokens() -> None:

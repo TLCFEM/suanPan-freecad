@@ -12,6 +12,7 @@ from math import sqrt
 from typing import Self
 
 __all__ = [
+    "AREA",
     "DENSITY",
     "DIMENSIONLESS",
     "FORCE",
@@ -31,6 +32,8 @@ __all__ = [
     "millimetre",
     "newton",
     "pascal",
+    "square_metre",
+    "square_millimetre",
 ]
 
 # --------------------------------------------------------------------------------------------------
@@ -87,6 +90,7 @@ class Dimension:
 
 DIMENSIONLESS = Dimension()
 LENGTH = Dimension(length=1)
+AREA = Dimension(length=2)
 MASS = Dimension(mass=1)
 TIME = Dimension(time=1)
 FORCE = Dimension(length=1, mass=1, time=-2)
@@ -122,6 +126,8 @@ class Unit:
 
 metre = Unit("m", 1.0, LENGTH)
 millimetre = Unit("mm", 1.0e-3, LENGTH)
+square_metre = Unit("m^2", 1.0, AREA)
+square_millimetre = Unit("mm^2", 1.0e-6, AREA)
 newton = Unit("N", 1.0, FORCE)
 kilonewton = Unit("kN", 1.0e3, FORCE)
 pascal = Unit("Pa", 1.0, PRESSURE)

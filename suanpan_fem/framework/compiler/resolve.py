@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ from ..model import (
     ResolvedCell,
     ResolvedMaterial,
     ResolvedModel,
+    ResolvedOrientation,
     ResolvedSection,
 )
 
@@ -48,7 +50,12 @@ def resolve(
         snapshot, catalog, formulations, sections, section_of_cell, bag
     )
     materials, material_of_cell = _resolve_materials(snapshot, catalog, formulations, bag)
+    sections, section_of_cell = _materialize_section_materials(
+        catalog, sections, section_of_cell, material_of_cell, bag
+    )
+    orientations, orientation_of_cell = _resolve_orientations(snapshot, catalog, formulations, bag)
     outputs = _resolve_outputs(snapshot, catalog, formulations, bag)
+    sections_by_id = {section.id: section for section in sections}
 
     cells: list[ResolvedCell] = []
     for cell_key in sorted(mesh_cells):
@@ -70,10 +77,18 @@ def resolve(
         section_id = section_of_cell.get(cell_key)
         section_parameters: Mapping[str, object] = {}
         if section_id is not None:
-            for section in sections:
-                if section.id == section_id:
-                    section_parameters = section.parameters
-                    break
+            section = sections_by_id.get(section_id)
+            if section is None:
+                bag.error(
+                    "resolve.section.unknown",
+                    f"cell {cell_key!r} references unresolved section {section_id!r}",
+                    record.origin,
+                )
+            else:
+                section_parameters = section.parameters
+                _check_section_compatibility(
+                    catalog, formulation_key, section.section_key, cell_key, record, bag
+                )
         cells.append(
             ResolvedCell(
                 cell_id=cell_key,
@@ -82,6 +97,7 @@ def resolve(
                 material_id=material_id,
                 section_id=section_id,
                 section_parameters=section_parameters,
+                orientation_id=orientation_of_cell.get(cell_key),
             )
         )
 
@@ -92,8 +108,38 @@ def resolve(
         sections=sections,
         outputs=outputs,
         dimension=dimension,
+        orientations=orientations,
     )
     return model, bag.items
+
+
+def _check_section_compatibility(
+    catalog: CapabilityCatalog,
+    formulation_key: str,
+    section_key: str,
+    cell_key: str,
+    record: object,
+    bag: DiagnosticBag,
+) -> None:
+    traits = catalog.formulation(formulation_key).traits
+    declaration = catalog.section(section_key)
+    if traits.section_families and section_key not in traits.section_families:
+        bag.error(
+            "resolve.section.incompatible",
+            f"cell {cell_key!r} formulation {formulation_key!r} does not accept section "
+            f"{section_key!r}",
+            getattr(record, "origin", None),
+        )
+    elif (
+        declaration.compatible_families
+        and traits.kinematic_family not in declaration.compatible_families
+    ):
+        bag.error(
+            "resolve.section.incompatible",
+            f"section {section_key!r} is not compatible with kinematic family "
+            f"{traits.kinematic_family!r}",
+            getattr(record, "origin", None),
+        )
 
 
 # --------------------------------------------------------------------------------------------------
@@ -166,51 +212,195 @@ def _materialize_default_sections(
     bag: DiagnosticBag,
 ) -> tuple[tuple[ResolvedSection, ...], dict[str, str]]:
     """Assign a declared approximation to cells whose formulation requires a section."""
-    needed = [
-        cell.key
-        for cell in snapshot.mesh.cells
-        if cell.key in formulations
-        and catalog.formulation(formulations[cell.key]).traits.section_requirements
-        and cell.key not in section_of_cell
-    ]
-    if not needed:
-        return sections, dict(section_of_cell)
+    groups: dict[str, list[str]] = {}
+    unresolved: list[str] = []
+    for cell in snapshot.mesh.cells:
+        if cell.key not in formulations or cell.key in section_of_cell:
+            continue
+        traits = catalog.formulation(formulations[cell.key]).traits
+        if not traits.requires_section:
+            continue
+        families = [
+            family
+            for family in traits.section_families
+            if (declaration := catalog.sections.get(family)) is not None
+            and declaration.default_is_approximation
+            and declaration.default_parameters
+        ]
+        if len(families) != 1:
+            unresolved.append(cell.key)
+            continue
+        groups.setdefault(families[0], []).append(cell.key)
 
-    default_family = _single_default_section(catalog)
-    if default_family is None:
+    if unresolved:
         bag.error(
             "resolve.section.missing",
-            f"cells {sorted(needed)} require a section but no section assignment or unique "
+            f"cells {sorted(unresolved)} require a section but no section assignment or "
             "declared default is available",
         )
+    if not groups:
         return sections, dict(section_of_cell)
 
-    declaration = catalog.section(default_family)
-    parameters, problems = declaration.resolve_parameters({})
-    for problem in problems:
-        bag.error("resolve.section.default", problem)
-    if problems:
-        return sections, dict(section_of_cell)
-
-    section_id = f"section:{_DEFAULT_SECTION_PREFIX}{default_family}"
     by_cell = dict(section_of_cell)
-    for cell_key in needed:
-        by_cell[cell_key] = section_id
     resolved = list(sections)
-    resolved.append(
-        ResolvedSection(
-            id=section_id,
-            section_key=declaration.key,
-            parameters=parameters,
-            cell_ids=tuple(sorted(needed)),
-            is_default=True,
+    for family, cell_keys in sorted(groups.items()):
+        declaration = catalog.section(family)
+        parameters, problems = declaration.resolve_parameters({})
+        for problem in problems:
+            bag.error("resolve.section.default", problem)
+        if problems:
+            continue
+        section_id = f"section:{_DEFAULT_SECTION_PREFIX}{family}"
+        for cell_key in cell_keys:
+            by_cell[cell_key] = section_id
+        resolved.append(
+            ResolvedSection(
+                id=section_id,
+                section_key=declaration.key,
+                parameters=parameters,
+                cell_ids=tuple(sorted(cell_keys)),
+                is_default=True,
+            )
         )
-    )
-    bag.warning(
-        "resolve.section.default",
-        f"cells {len(needed)} use the declared default {default_family!r} section; "
-        "assign an explicit section to remove this warning",
-    )
+        bag.warning(
+            "resolve.section.default",
+            f"cells {len(cell_keys)} use the declared default {family!r} section; "
+            "assign an explicit section to remove this warning",
+        )
+    return tuple(resolved), by_cell
+
+
+def _materialize_section_materials(
+    catalog: CapabilityCatalog,
+    sections: tuple[ResolvedSection, ...],
+    section_of_cell: Mapping[str, str],
+    material_of_cell: Mapping[str, str],
+    bag: DiagnosticBag,
+) -> tuple[tuple[ResolvedSection, ...], dict[str, str]]:
+    """Split sections that own a material reference into one record per material."""
+    by_cell = dict(section_of_cell)
+    resolved: list[ResolvedSection] = []
+    for section in sections:
+        declaration = catalog.section(section.section_key)
+        if declaration.material_reference is None:
+            resolved.append(section)
+            continue
+        groups: dict[str, list[str]] = {}
+        for cell_key in section.cell_ids:
+            material_id = material_of_cell.get(cell_key)
+            if material_id is None:
+                continue
+            groups.setdefault(material_id, []).append(cell_key)
+        if not groups:
+            bag.error(
+                "resolve.section.material",
+                f"section {section.id!r} has no cell with a resolved material",
+            )
+            resolved.append(section)
+            continue
+        for material_id, cell_keys in sorted(groups.items()):
+            section_id = f"{section.id}:{material_id}"
+            for cell_key in cell_keys:
+                by_cell[cell_key] = section_id
+            resolved.append(
+                ResolvedSection(
+                    id=section_id,
+                    section_key=section.section_key,
+                    parameters=section.parameters,
+                    cell_ids=tuple(sorted(cell_keys)),
+                    is_default=section.is_default,
+                    material_id=material_id,
+                )
+            )
+    return tuple(resolved), by_cell
+
+
+# --------------------------------------------------------------------------------------------------
+# orientations
+
+
+def _resolve_orientations(
+    snapshot: DocumentSnapshot,
+    catalog: CapabilityCatalog,
+    formulations: Mapping[str, str],
+    bag: DiagnosticBag,
+) -> tuple[tuple[ResolvedOrientation, ...], dict[str, str]]:
+    """Validate orientation assignments and map them onto their cells."""
+    known_cells = {cell.key for cell in snapshot.mesh.cells}
+    resolved: list[ResolvedOrientation] = []
+    by_cell: dict[str, str] = {}
+    for assignment in snapshot.orientations:
+        definition = catalog.orientations.get(assignment.orientation_key)
+        if definition is None:
+            bag.error(
+                "resolve.orientation.unknown",
+                f"unknown orientation {assignment.orientation_key!r}",
+                assignment.origin,
+            )
+            continue
+        vector = tuple(float(value) for value in assignment.vector)
+        if len(vector) != 3 or not all(math.isfinite(value) for value in vector):
+            bag.error(
+                "resolve.orientation.vector",
+                "orientation vector must contain three finite components",
+                assignment.origin,
+            )
+            continue
+        if all(value == 0.0 for value in vector):
+            bag.error(
+                "resolve.orientation.vector",
+                "orientation vector must not be the zero vector",
+                assignment.origin,
+            )
+            continue
+        orientation_id = f"orientation:{assignment.id.key}"
+        used: list[str] = []
+        for cell_key in assignment.cell_ids:
+            if cell_key not in known_cells:
+                bag.error(
+                    "resolve.orientation.cell",
+                    f"orientation assignment references unknown cell {cell_key!r}",
+                    assignment.origin,
+                )
+                continue
+            formulation_key = formulations.get(cell_key)
+            if formulation_key is None:
+                continue
+            if "orientation" not in catalog.formulation(formulation_key).command.field_names:
+                bag.warning(
+                    "resolve.orientation.ignored",
+                    f"cell {cell_key!r} formulation {formulation_key!r} does not use an "
+                    "orientation; the assignment is ignored",
+                    assignment.origin,
+                )
+                continue
+            if cell_key in by_cell and by_cell[cell_key] != orientation_id:
+                bag.error(
+                    "resolve.orientation.overlap",
+                    f"cell {cell_key!r} receives more than one orientation assignment",
+                    assignment.origin,
+                )
+                continue
+            by_cell[cell_key] = orientation_id
+            used.append(cell_key)
+        if not used:
+            continue
+        resolved.append(
+            ResolvedOrientation(
+                id=orientation_id,
+                orientation_key=definition.key,
+                vector=vector,
+                cell_ids=tuple(sorted(used)),
+            )
+        )
+
+    for cell_key, formulation_key in formulations.items():
+        command = catalog.formulation(formulation_key).command
+        if "orientation" in command.field_names and cell_key not in by_cell:
+            bag.error(
+                "resolve.orientation.missing",
+                f"cell {cell_key!r} formulation {formulation_key!r} requires an orientation",
+            )
     return tuple(resolved), by_cell
 
 

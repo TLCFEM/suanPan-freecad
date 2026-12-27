@@ -6,6 +6,7 @@ from ..framework.fields import (
     CommandDefinition,
     FieldDefinition,
     ValueType,
+    positive,
     range_validator,
 )
 from ..framework.units import DENSITY, FORCE, LENGTH, PRESSURE
@@ -15,11 +16,18 @@ __all__ = [
     "CLOAD_COMMAND",
     "DISPLACEMENT_COMMAND",
     "FIX_COMMAND",
+    "MATERIAL_ELASTIC1D",
     "MATERIAL_ELASTIC3D",
     "MATERIAL_PLANE_STRAIN",
     "MATERIAL_PLANE_STRESS",
     "NODE_COMMAND",
+    "ORIENTATION_B3DC",
+    "ORIENTATION_B3DL",
     "PLOT_SAVE_COMMAND",
+    "SECTION_CIRCLE2D",
+    "SECTION_CIRCLE3D",
+    "SECTION_RECTANGLE2D",
+    "SECTION_RECTANGLE3D",
     "STEP_STATIC_COMMAND",
 ]
 
@@ -48,6 +56,97 @@ MATERIAL_ELASTIC3D = CommandDefinition(
             validators=(range_validator(-1.0, 0.5),),
         ),
         FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
+    ),
+)
+
+MATERIAL_ELASTIC1D = CommandDefinition(
+    key="material.elastic1d",
+    tokens=("material", "Elastic1D"),
+    tag_namespace="material",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("young_modulus", ValueType.QUANTITY, PRESSURE),
+        FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
+    ),
+)
+
+_SECTION_TAG = FieldDefinition("tag", ValueType.INTEGER)
+_SECTION_MATERIAL = FieldDefinition("material", ValueType.INTEGER)
+_INT_PT = FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6)
+
+SECTION_RECTANGLE2D = CommandDefinition(
+    key="section.rectangle2d",
+    tokens=("section", "Rectangle2D"),
+    tag_namespace="section",
+    fields=(
+        _SECTION_TAG,
+        FieldDefinition("width", ValueType.QUANTITY, LENGTH, validators=(positive,)),
+        FieldDefinition("height", ValueType.QUANTITY, LENGTH, validators=(positive,)),
+        _SECTION_MATERIAL,
+        _INT_PT,
+        FieldDefinition("eccentricity", ValueType.REAL, required=False, default=0.0),
+    ),
+)
+
+SECTION_CIRCLE2D = CommandDefinition(
+    key="section.circle2d",
+    tokens=("section", "Circle2D"),
+    tag_namespace="section",
+    fields=(
+        _SECTION_TAG,
+        FieldDefinition("radius", ValueType.QUANTITY, LENGTH, validators=(positive,)),
+        _SECTION_MATERIAL,
+        _INT_PT,
+        FieldDefinition("eccentricity", ValueType.REAL, required=False, default=0.0),
+    ),
+)
+
+SECTION_RECTANGLE3D = CommandDefinition(
+    key="section.rectangle3d",
+    tokens=("section", "Rectangle3D"),
+    tag_namespace="section",
+    fields=(
+        _SECTION_TAG,
+        FieldDefinition("width", ValueType.QUANTITY, LENGTH, validators=(positive,)),
+        FieldDefinition("height", ValueType.QUANTITY, LENGTH, validators=(positive,)),
+        _SECTION_MATERIAL,
+        _INT_PT,
+        FieldDefinition("eccentricity_a", ValueType.REAL, required=False, default=0.0),
+        FieldDefinition("eccentricity_b", ValueType.REAL, required=False, default=0.0),
+    ),
+)
+
+SECTION_CIRCLE3D = CommandDefinition(
+    key="section.circle3d",
+    tokens=("section", "Circle3D"),
+    tag_namespace="section",
+    fields=(
+        _SECTION_TAG,
+        FieldDefinition("radius", ValueType.QUANTITY, LENGTH, validators=(positive,)),
+        _SECTION_MATERIAL,
+        _INT_PT,
+        FieldDefinition("eccentricity_y", ValueType.REAL, required=False, default=0.0),
+        FieldDefinition("eccentricity_z", ValueType.REAL, required=False, default=0.0),
+    ),
+)
+
+ORIENTATION_B3DL = CommandDefinition(
+    key="orientation.b3dl",
+    tokens=("orientation", "B3DL"),
+    tag_namespace="orientation",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("xyz", ValueType.VECTOR),
+    ),
+)
+
+ORIENTATION_B3DC = CommandDefinition(
+    key="orientation.b3dc",
+    tokens=("orientation", "B3DC"),
+    tag_namespace="orientation",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("xyz", ValueType.VECTOR),
     ),
 )
 

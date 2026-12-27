@@ -19,7 +19,14 @@ from suanpan_fem.framework.model import (
     SolverPreferences,
 )
 
-from .factories import ORIGIN, element_snapshot, hexa8_snapshot, quad4_snapshot, ref
+from .factories import (
+    ORIGIN,
+    element_snapshot,
+    hexa8_snapshot,
+    line_snapshot,
+    quad4_snapshot,
+    ref,
+)
 
 
 def test_hexa8_compilation_is_deterministic() -> None:
@@ -197,6 +204,100 @@ def test_shell_uses_plane_stress_wrapper_by_default() -> None:
     assert result.manifest["cells"][0]["formulation"] == "shell.s4"
     assert result.manifest["materials"][0]["dimension"] == 2
     assert result.manifest["materials"][0]["wrapper"] == "material.plane_stress"
+
+
+def test_truss_uses_elastic1d_and_area_field() -> None:
+    result = compile_snapshot(line_snapshot(behavior="truss", analysis_dimension=3), CATALOG)
+    assert not result.diagnostics
+    lines = result.deck.splitlines()
+    assert "material Elastic1D 1 210000000000" in lines
+    element = next(line for line in lines if line.startswith("element "))
+    assert element.startswith("element T3D2 1 1 2 1 ")
+    assert "PlaneStress" not in result.deck
+    material = result.manifest["materials"][0]
+    assert material["dimension"] == 1
+    assert material["model_command"] == "material.elastic1d"
+
+
+def test_planar_truss_uses_t2d2() -> None:
+    result = compile_snapshot(line_snapshot(behavior="truss", analysis_dimension=2), CATALOG)
+    assert not result.diagnostics
+    element = next(line for line in result.deck.splitlines() if line.startswith("element "))
+    assert element.startswith("element T2D2 1 1 2 1 ")
+
+
+def test_planar_beam_emits_section_command_without_orientation() -> None:
+    result = compile_snapshot(line_snapshot(behavior="beam", analysis_dimension=2), CATALOG)
+    assert not result.diagnostics
+    lines = result.deck.splitlines()
+    assert "material Elastic1D 1 210000000000" in lines
+    assert "section Rectangle2D 1 0.02 0.03 1 6 0" in lines
+    assert "element B21 1 1 2 1 6" in lines
+    assert not any(line.startswith("orientation ") for line in lines)
+    section = result.manifest["sections"][0]
+    assert section["command"] == "section.rectangle2d"
+    assert section["material"] == result.manifest["cells"][0]["material"]
+
+
+def test_spatial_beam_emits_orientation_and_section() -> None:
+    result = compile_snapshot(line_snapshot(behavior="beam", analysis_dimension=3), CATALOG)
+    assert not result.diagnostics
+    lines = result.deck.splitlines()
+    assert "section Rectangle3D 1 0.02 0.03 1 6 0 0" in lines
+    assert "orientation B3DL 1 0 0 1" in lines
+    assert "element B31 1 1 2 1 1 6" in lines
+    orientation = result.manifest["orientations"][0]
+    assert orientation["family"] == "beam_3d"
+    assert orientation["vector"] == [0.0, 0.0, 1.0]
+    assert result.manifest["cells"][0]["orientation"] == orientation["id"]
+
+
+def test_spatial_beam_nlgeom_uses_nonlinear_orientation_and_flag() -> None:
+    result = compile_snapshot(
+        line_snapshot(behavior="beam", analysis_dimension=3, nlgeom=True), CATALOG
+    )
+    assert not result.diagnostics
+    lines = result.deck.splitlines()
+    assert "orientation B3DC 1 0 0 1" in lines
+    assert "element B31 1 1 2 1 1 6 true" in lines
+
+
+def test_spatial_beam_without_orientation_is_an_error() -> None:
+    snapshot = line_snapshot(behavior="beam", analysis_dimension=3, with_orientation=False)
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    codes = {diagnostic.code for diagnostic in info.value.diagnostics}
+    assert "resolve.orientation.missing" in codes
+
+
+def test_truss_ignores_beam_orientation_assignment() -> None:
+    from suanpan_fem.framework.model import OrientationAssignment
+
+    snapshot = line_snapshot(behavior="truss", analysis_dimension=3)
+    with_orientation = DocumentSnapshot(
+        snapshot.document,
+        snapshot.mesh,
+        snapshot.formulations,
+        snapshot.materials,
+        snapshot.sections,
+        snapshot.supports,
+        snapshot.loads,
+        snapshot.analysis,
+        snapshot.solver,
+        snapshot.members,
+        (
+            OrientationAssignment(
+                ref("orientation", "extra"),
+                "beam_3d",
+                (0.0, 0.0, 1.0),
+                ("1",),
+                ORIGIN,
+            ),
+        ),
+    )
+    result = compile_snapshot(with_orientation, CATALOG)
+    assert "resolve.orientation.ignored" in {item.code for item in result.diagnostics}
+    assert not any(line.startswith("orientation ") for line in result.deck.splitlines())
 
 
 def test_missing_material_is_an_error() -> None:

@@ -196,7 +196,71 @@ def _check_solver_properties() -> None:
         _check(solver.ModelSpace == "3D", "ModelSpace must default to 3D")
         _check(solver.LineBehavior == "beam", "LineBehavior must default to beam")
         _check(solver.nlgeom is False, "nlgeom must default to False")
+        _check(solver.StepTime == 1.0, "StepTime must default to one second")
+        _check(solver.FixedStepSize is False, "FixedStepSize must default to False")
+        _check(solver.InitialStepSize == 1.0, "unexpected default InitialStepSize")
+        _check(solver.MinimumStepSize == 1.0e-8, "unexpected default MinimumStepSize")
+        _check(solver.MaximumStepSize == 1.0, "unexpected default MaximumStepSize")
+        _check(solver.MaxSubsteps == 1000, "unexpected default MaxSubsteps")
+        _check(solver.MatrixStorage == "sparse", "MatrixStorage must default to sparse")
+        _check(solver.ConvergenceTolerance == 1.0e-10, "unexpected convergence tolerance")
+        _check(solver.MaxIterations == 20, "unexpected default MaxIterations")
+        _check(solver.ConvergerPrint is True, "ConvergerPrint must default to True")
         _check(solver.Output == "U,S", "unexpected default Output request")
+
+        # Configuration properties introduced after a save are restored on demand.
+        solver.removeProperty("StepTime")
+        solver.Proxy.onDocumentRestored(solver)
+        _check(solver.StepTime == 1.0, "onDocumentRestored did not restore StepTime")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
+def _check_analysis_configuration() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.framework.units import TIME
+
+    document, analysis = _volume_document("hexa20")
+    try:
+        solver = next(obj for obj in analysis.Group if obj.TypeId == "Fem::FemSolverObjectPython")
+        solver.StepTime = 2.5
+        solver.FixedStepSize = True
+        solver.InitialStepSize = 0.5
+        solver.MinimumStepSize = 1.0e-4
+        solver.MaximumStepSize = 1.0
+        solver.MaxSubsteps = 250
+        solver.MatrixStorage = "banded"
+        solver.ConvergenceTolerance = 1.0e-8
+        solver.MaxIterations = 12
+        solver.ConvergerPrint = False
+        solver.AnalysisType = "static"
+        document.recompute()
+
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "analysis configuration extraction raised errors",
+        )
+        settings = snapshot.analysis
+        _check(settings.procedure == "linear_static", "analysis type was not mapped")
+        _check(settings.step_time.value == 2.5, "StepTime was not extracted")
+        _check(settings.step_time.dimension == TIME, "StepTime lost its time dimension")
+        controls = settings.controls
+        _check(controls["fixed_step_size"] is True, "FixedStepSize was not extracted")
+        _check(controls["ini_step_size"].value == 0.5, "InitialStepSize was not extracted")
+        _check(controls["min_step_size"].value == 1.0e-4, "MinimumStepSize was not extracted")
+        _check(controls["max_step_size"].value == 1.0, "MaximumStepSize was not extracted")
+        _check(controls["max_substep"] == 250, "MaxSubsteps was not extracted")
+        _check(controls["sparse_mat"] is False, "banded storage kept sparse enabled")
+        _check(controls["band_mat"] is True, "banded storage was not selected")
+        _check(controls["symm_mat"] is False, "banded storage enabled symmetry")
+        _check(
+            controls["converger"]["tolerance"] == 1.0e-8,
+            "convergence tolerance was not extracted",
+        )
+        _check(controls["converger"]["iteration"] == 12, "MaxIterations was not extracted")
+        _check(controls["converger"]["print_flag"] == 0, "ConvergerPrint was not extracted")
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -616,6 +680,7 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
 def main() -> int:
     try:
         _check_solver_properties()
+        _check_analysis_configuration()
         _check_shell_and_quadratic_extraction()
         _check_line_extraction()
         _check_export_input()

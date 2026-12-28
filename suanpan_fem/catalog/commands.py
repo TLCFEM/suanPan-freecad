@@ -9,7 +9,7 @@ from ..framework.fields import (
     positive,
     range_validator,
 )
-from ..framework.units import DENSITY, FORCE, LENGTH, PRESSURE
+from ..framework.units import DENSITY, FORCE, LENGTH, PRESSURE, TIME, Quantity
 
 __all__ = [
     "AMPLITUDE_ZERO",
@@ -223,7 +223,17 @@ STEP_STATIC_COMMAND = CommandDefinition(
     key="analysis.step.static",
     tokens=("step", "static"),
     tag_namespace="analysis",
-    fields=(FieldDefinition("tag", ValueType.INTEGER),),
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition(
+            "time",
+            ValueType.QUANTITY,
+            TIME,
+            required=False,
+            default=Quantity(1.0, TIME),
+            doc="Pseudo-time period of the static step",
+        ),
+    ),
 )
 
 PLOT_SAVE_COMMAND = CommandDefinition(

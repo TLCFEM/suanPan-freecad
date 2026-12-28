@@ -6,11 +6,13 @@ from pathlib import Path
 
 from femsolver import run, solverbase
 
+from ...catalog.analysis import ANALYSIS_TYPES, STORAGE_MODES
 from . import tasks
 
 __all__ = [
     "ANALYSIS_TYPES",
     "LINE_BEHAVIORS",
+    "MATRIX_STORAGE_MODES",
     "MODEL_SPACES",
     "OUTPUT_REQUESTS",
     "Proxy",
@@ -18,11 +20,18 @@ __all__ = [
     "create",
 ]
 
-ANALYSIS_TYPES = ("static",)
 MODEL_SPACES = ("3D", "plane stress", "plane strain")
 LINE_BEHAVIORS = ("beam", "truss")
 OUTPUT_REQUESTS = ("U", "S", "U,S", "U,S,E")
+MATRIX_STORAGE_MODES = STORAGE_MODES
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
+
+_DEFAULT_STEP_TIME = 1.0
+_DEFAULT_MIN_STEP_SIZE = 1.0e-8
+_DEFAULT_MAX_STEP_SIZE = 1.0
+_DEFAULT_MAX_SUBSTEPS = 1000
+_DEFAULT_TOLERANCE = 1.0e-10
+_DEFAULT_MAX_ITERATIONS = 20
 
 
 def create(doc: object, name: str = "SolverSuanPan") -> object:
@@ -30,6 +39,60 @@ def create(doc: object, name: str = "SolverSuanPan") -> object:
     from femtools import femutils
 
     return femutils.createObject(doc, name, Proxy, ViewProxy)
+
+
+def _ensure_float(
+    obj: object, name: str, description: str, value: float, *, locked: bool = False
+) -> None:
+    if hasattr(obj, name):
+        return
+    obj.addProperty("App::PropertyFloat", name, "suanPan", description, locked=locked)
+    setattr(obj, name, value)
+
+
+def _ensure_integer(
+    obj: object, name: str, description: str, value: int, *, locked: bool = False
+) -> None:
+    if hasattr(obj, name):
+        return
+    obj.addProperty("App::PropertyInteger", name, "suanPan", description, locked=locked)
+    setattr(obj, name, value)
+
+
+def _ensure_bool(
+    obj: object, name: str, description: str, value: bool, *, locked: bool = False
+) -> None:
+    if hasattr(obj, name):
+        return
+    obj.addProperty("App::PropertyBool", name, "suanPan", description, locked=locked)
+    setattr(obj, name, value)
+
+
+def _ensure_file(obj: object, name: str, description: str, value: str) -> None:
+    if hasattr(obj, name):
+        return
+    obj.addProperty("App::PropertyFile", name, "suanPan", description)
+    setattr(obj, name, value)
+
+
+def _ensure_enum(
+    obj: object,
+    name: str,
+    description: str,
+    choices: tuple[str, ...],
+    value: str,
+    *,
+    locked: bool = False,
+) -> None:
+    choices = tuple(choices)
+    if hasattr(obj, name):
+        current = str(getattr(obj, name))
+        setattr(obj, name, list(choices))
+        setattr(obj, name, current if current in choices else choices[0])
+        return
+    obj.addProperty("App::PropertyEnumeration", name, "suanPan", description, locked=locked)
+    setattr(obj, name, list(choices))
+    setattr(obj, name, value)
 
 
 class Proxy(solverbase.Proxy):
@@ -40,68 +103,123 @@ class Proxy(solverbase.Proxy):
     def __init__(self, obj: object) -> None:
         super().__init__(obj)
         obj.Proxy = self
+        self._ensure_properties(obj)
 
-        obj.addProperty(
-            "App::PropertyEnumeration",
+    def _ensure_properties(self, obj: object) -> None:
+        """Add any missing solver properties without disturbing saved values."""
+        _ensure_enum(
+            obj,
             "AnalysisType",
-            "suanPan",
             "Analysis procedure executed by suanPan",
+            ANALYSIS_TYPES,
+            "static",
             locked=True,
         )
-        obj.AnalysisType = list(ANALYSIS_TYPES)
-        obj.AnalysisType = ANALYSIS_TYPES[0]
-
-        obj.addProperty(
-            "App::PropertyEnumeration",
+        _ensure_enum(
+            obj,
             "ModelSpace",
-            "suanPan",
             "Geometric model space: 3D uses solids for volume meshes and shells for face meshes",
+            MODEL_SPACES,
+            MODEL_SPACES[0],
         )
-        obj.ModelSpace = list(MODEL_SPACES)
-        obj.ModelSpace = MODEL_SPACES[0]
-
-        obj.addProperty(
-            "App::PropertyEnumeration",
+        _ensure_enum(
+            obj,
             "LineBehavior",
-            "suanPan",
             "Interpret line elements as beams with rotational degrees of freedom or as "
             "two-node trusses",
+            LINE_BEHAVIORS,
+            LINE_BEHAVIORS[0],
         )
-        obj.LineBehavior = list(LINE_BEHAVIORS)
-        obj.LineBehavior = LINE_BEHAVIORS[0]
-
-        obj.addProperty(
-            "App::PropertyBool",
+        _ensure_bool(
+            obj,
             "nlgeom",
-            "suanPan",
             "Use geometrically nonlinear kinematics; disabled runs linear small-strain analysis",
+            False,
         )
-        obj.nlgeom = False
-
-        obj.addProperty(
-            "App::PropertyFile",
+        _ensure_float(
+            obj,
+            "StepTime",
+            "Analysis step period in seconds (suanPan pseudo-time for a static step)",
+            _DEFAULT_STEP_TIME,
+        )
+        _ensure_bool(
+            obj,
+            "FixedStepSize",
+            "Use a constant step size instead of adaptive substepping",
+            False,
+        )
+        _ensure_float(
+            obj,
+            "InitialStepSize",
+            "Initial step size in seconds",
+            _DEFAULT_STEP_TIME,
+        )
+        _ensure_float(
+            obj,
+            "MinimumStepSize",
+            "Smallest step size in seconds before the analysis aborts",
+            _DEFAULT_MIN_STEP_SIZE,
+        )
+        _ensure_float(
+            obj,
+            "MaximumStepSize",
+            "Largest step size in seconds used by adaptive substepping",
+            _DEFAULT_MAX_STEP_SIZE,
+        )
+        _ensure_integer(
+            obj,
+            "MaxSubsteps",
+            "Maximum number of substeps in one analysis step",
+            _DEFAULT_MAX_SUBSTEPS,
+        )
+        _ensure_enum(
+            obj,
+            "MatrixStorage",
+            "System-matrix storage configuration",
+            MATRIX_STORAGE_MODES,
+            MATRIX_STORAGE_MODES[0],
+        )
+        _ensure_float(
+            obj,
+            "ConvergenceTolerance",
+            "Relative incremental displacement convergence tolerance",
+            _DEFAULT_TOLERANCE,
+        )
+        _ensure_integer(
+            obj,
+            "MaxIterations",
+            "Maximum iterations per substep",
+            _DEFAULT_MAX_ITERATIONS,
+        )
+        _ensure_bool(
+            obj,
+            "ConvergerPrint",
+            "Print convergence information for every iteration",
+            True,
+        )
+        _ensure_file(
+            obj,
             "Executable",
-            "suanPan",
             "Path to the suanPan executable; empty searches the environment and PATH",
+            "",
         )
-        obj.Executable = ""
-
-        obj.addProperty(
-            "App::PropertyEnumeration",
+        _ensure_enum(
+            obj,
             "Output",
-            "suanPan",
             "Result fields exported as final-state VTK snapshots",
+            OUTPUT_REQUESTS,
+            "U,S",
         )
-        obj.Output = list(OUTPUT_REQUESTS)
-        obj.Output = "U,S"
-
-        obj.addProperty(
-            "App::PropertyBool",
+        _ensure_bool(
+            obj,
             "KeepResults",
-            "suanPan",
             "Retain result objects from earlier runs in the analysis",
+            True,
         )
-        obj.KeepResults = True
+
+    def onDocumentRestored(self, obj: object) -> None:
+        """Add configuration properties introduced after a document was saved."""
+        self._ensure_properties(obj)
 
     def createMachine(self, obj: object, directory: str, testmode: bool = False) -> run.Machine:
         """Return the solver-framework machine executing the run tasks."""

@@ -679,23 +679,70 @@ def _emit_analysis_commands(
         )
         return {}
 
-    emit(declaration.step_command, {"tag": TagRef("analysis", declaration.key)})
-    controls: dict[str, object] = {}
+    step_time = model.snapshot.analysis.step_time
+    step_values: dict[str, object] = {"tag": TagRef("analysis", declaration.key)}
+    if declaration.step_time_field is not None:
+        field = declaration.step_command.field(declaration.step_time_field)
+        for problem in field.validate(step_time):
+            bag.error("lower.analysis.step_time", problem)
+        if field.default is REQUIRED or step_time != field.default:
+            step_values[declaration.step_time_field] = step_time
+    emit(declaration.step_command, step_values)
+
     supplied = dict(model.snapshot.analysis.controls)
+    known = {control.key for control in declaration.controls}
+    for key in sorted(set(supplied) - known):
+        bag.error(
+            "lower.control.unknown",
+            f"unknown analysis control {key!r} for procedure {declaration.key!r}",
+        )
+
+    controls: dict[str, object] = {}
     for control in declaration.controls:
         values = dict(control.default)
-        values.update({key: supplied[key] for key in control.default if key in supplied})
+        raw = supplied.get(control.key)
+        if raw is not None:
+            problem = _apply_supplied_control(control, values, raw)
+            if problem is not None:
+                bag.error("lower.control.value", problem)
         values = _materialize_control(control, values)
         for problem in _validate_control_values(control, values):
             bag.error("lower.control.invalid", problem)
         if "tag" in control.command.field_names:
             values["tag"] = TagRef(control.command.tag_namespace or "control", control.key)
         emit(control.command, values)
-        controls[control.key] = {
-            key: _plain(value) for key, value in values.items() if key != "tag"
-        }
+        controls[control.key] = {key: value for key, value in values.items() if key != "tag"}
+
+    for validator in declaration.validators:
+        for code, message in validator({"step_time": step_time, **controls}):
+            bag.error(code, message)
+
     emit(declaration.analyze_command, {})
     return controls
+
+
+def _apply_supplied_control(
+    control: ControlDefinition, values: dict[str, object], raw: object
+) -> str | None:
+    if isinstance(raw, Mapping):
+        unknown = set(raw) - set(control.field_names) - {"tag"}
+        if unknown:
+            return (
+                f"control {control.key!r} has unknown fields "
+                f"{sorted(str(field) for field in unknown)!r}"
+            )
+        values.update({key: value for key, value in raw.items() if key != "tag"})
+        return None
+    field = control.value_field or _single_control_field(control)
+    if field is None:
+        return f"control {control.key!r} requires a mapping of field values"
+    values[field] = raw
+    return None
+
+
+def _single_control_field(control: ControlDefinition) -> str | None:
+    names = control.field_names
+    return names[0] if len(names) == 1 else None
 
 
 def _materialize_control(
@@ -721,12 +768,6 @@ def _validate_control_values(
             continue
         problems.extend(declaration.validate(values[declaration.key]))
     return tuple(problems)
-
-
-def _plain(value: object) -> object:
-    if isinstance(value, Quantity):
-        return value.value
-    return value
 
 
 def _emit_output_commands(

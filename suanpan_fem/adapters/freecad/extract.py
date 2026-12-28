@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import FreeCAD
 from femmesh import meshsetsgetter
 from femtools import femutils, membertools
 
+from ...catalog.analysis import ANALYSIS_PROCEDURES, STORAGE_MODES, storage_controls
 from ...framework.diagnostics import DiagnosticBag
 from ...framework.identity import EntityRef, OriginRef
 from ...framework.model import (
@@ -19,6 +20,7 @@ from ...framework.model import (
     OutputStrategy,
     SolverPreferences,
 )
+from ...framework.units import TIME, Quantity
 from . import conditions, materials, mesh
 
 __all__ = ["ExtractionError", "extract_snapshot", "select_mesh"]
@@ -164,11 +166,12 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
 
     outputs = _requested_outputs(solver)
     analysis_settings = AnalysisSettings(
-        procedure="linear_static",
+        procedure=_analysis_procedure(solver),
         outputs=tuple(OutputRequest(key, OutputStrategy.FINAL_SNAPSHOT) for key in outputs),
         dimension=analysis_dimension,
-        controls={},
+        controls=_analysis_controls(solver),
         nlgeom=_nlgeom(solver),
+        step_time=_step_time(solver),
     )
     preferences = SolverPreferences(
         name="suanPan",
@@ -245,6 +248,56 @@ def _active_dofs(
     if analysis_dimension == 3:
         return _SHELL_DOFS
     return _MEMBRANE_DOFS
+
+
+def _analysis_procedure(solver: object | None) -> str:
+    raw = getattr(solver, "AnalysisType", None) if solver is not None else None
+    if raw is None:
+        return "linear_static"
+    return ANALYSIS_PROCEDURES.get(str(raw), str(raw))
+
+
+def _step_time(solver: object | None) -> Quantity:
+    raw = getattr(solver, "StepTime", None) if solver is not None else None
+    if raw is None:
+        return Quantity(1.0, TIME)
+    return Quantity(float(raw), TIME)
+
+
+def _analysis_controls(solver: object | None) -> Mapping[str, object]:
+    if solver is None:
+        return {}
+    controls: dict[str, object] = {}
+    fixed = getattr(solver, "FixedStepSize", None)
+    if fixed is not None:
+        controls["fixed_step_size"] = bool(fixed)
+    for key, attribute in (
+        ("ini_step_size", "InitialStepSize"),
+        ("min_step_size", "MinimumStepSize"),
+        ("max_step_size", "MaximumStepSize"),
+    ):
+        value = getattr(solver, attribute, None)
+        if value is not None:
+            controls[key] = Quantity(float(value), TIME)
+    substeps = getattr(solver, "MaxSubsteps", None)
+    if substeps is not None:
+        controls["max_substep"] = int(substeps)
+    storage = getattr(solver, "MatrixStorage", None)
+    if storage is not None and str(storage) in STORAGE_MODES:
+        controls.update(storage_controls(str(storage)))
+    converger: dict[str, object] = {}
+    tolerance = getattr(solver, "ConvergenceTolerance", None)
+    if tolerance is not None:
+        converger["tolerance"] = float(tolerance)
+    iterations = getattr(solver, "MaxIterations", None)
+    if iterations is not None:
+        converger["iteration"] = int(iterations)
+    print_flag = getattr(solver, "ConvergerPrint", None)
+    if print_flag is not None:
+        converger["print_flag"] = 1 if print_flag else 0
+    if converger:
+        controls["converger"] = converger
+    return controls
 
 
 def _nlgeom(solver: object | None) -> bool:

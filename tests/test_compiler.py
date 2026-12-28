@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 from suanpan_fem.catalog.registry import CATALOG
@@ -18,6 +19,7 @@ from suanpan_fem.framework.model import (
     OutputRequest,
     SolverPreferences,
 )
+from suanpan_fem.framework.units import TIME, Quantity
 
 from .factories import (
     ORIGIN,
@@ -50,6 +52,117 @@ def test_hexa8_deck_contract() -> None:
     assert "plot save results/U.vtm type U scale 0" in lines
     assert "plot save results/S.vtm type S scale 0" in lines
     assert lines[-1] == "exit"
+
+
+def test_analysis_configuration_defaults() -> None:
+    result = compile_snapshot(hexa8_snapshot(), CATALOG)
+    lines = result.deck.splitlines()
+    assert "step static 1" in lines
+    assert "set fixed_step_size false" in lines
+    assert "set ini_step_size 1" in lines
+    assert "set min_step_size 1e-08" in lines
+    assert "set max_step_size 1" in lines
+    assert "set max_iteration 1000" in lines
+    assert "set sparse_mat true" in lines
+    assert "set band_mat false" in lines
+    assert "set symm_mat false" in lines
+    assert "converger RelIncreDisp 1 1e-10 20 1" in lines
+    analysis = result.manifest["analysis"]
+    assert analysis["kind"] == "static"
+    assert analysis["step"] == "static"
+    assert analysis["step_time"] == {"value": 1.0, "dimension": "s", "si": True}
+    assert analysis["controls"]["min_step_size"]["value"]["dimension"] == "s"
+
+
+def test_analysis_configuration_controls_are_lowered() -> None:
+    base = hexa8_snapshot()
+    snapshot = replace(
+        base,
+        analysis=replace(
+            base.analysis,
+            step_time=Quantity(2.0, TIME),
+            controls={
+                "fixed_step_size": True,
+                "ini_step_size": Quantity(0.25, TIME),
+                "max_step_size": Quantity(0.5, TIME),
+                "max_substep": 500,
+                "sparse_mat": False,
+                "band_mat": True,
+                "converger": {"tolerance": 1.0e-8, "iteration": 15, "print_flag": 0},
+            },
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    lines = result.deck.splitlines()
+    assert "step static 1 2" in lines
+    assert "set fixed_step_size true" in lines
+    assert "set ini_step_size 0.25" in lines
+    assert "set max_step_size 0.5" in lines
+    assert "set max_iteration 500" in lines
+    assert "set sparse_mat false" in lines
+    assert "set band_mat true" in lines
+    assert "set symm_mat false" in lines
+    assert "converger RelIncreDisp 1 1e-08 15 0" in lines
+    controls = result.manifest["analysis"]["controls"]
+    assert controls["ini_step_size"]["value"]["value"] == 0.25
+    assert controls["converger"]["iteration"] == 15
+    assert controls["band_mat"]["value"] is True
+
+
+def test_analysis_configuration_rejects_invalid_ranges() -> None:
+    base = hexa8_snapshot()
+    snapshot = replace(
+        base,
+        analysis=replace(
+            base.analysis,
+            controls={
+                "min_step_size": Quantity(1.0, TIME),
+                "max_step_size": Quantity(0.5, TIME),
+            },
+        ),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "lower.control.step_range" in {item.code for item in info.value.diagnostics}
+
+
+def test_analysis_configuration_rejects_unknown_control() -> None:
+    base = hexa8_snapshot()
+    snapshot = replace(
+        base,
+        analysis=replace(base.analysis, controls={"invented_control": True}),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "lower.control.unknown" in {item.code for item in info.value.diagnostics}
+
+
+def test_analysis_configuration_rejects_conflicting_storage_flags() -> None:
+    base = hexa8_snapshot()
+    snapshot = replace(
+        base,
+        analysis=replace(
+            base.analysis,
+            controls={"sparse_mat": True, "band_mat": True},
+        ),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "lower.control.storage" in {item.code for item in info.value.diagnostics}
+
+
+def test_analysis_configuration_rejects_unknown_control_fields() -> None:
+    base = hexa8_snapshot()
+    snapshot = replace(
+        base,
+        analysis=replace(
+            base.analysis,
+            controls={"converger": {"tolerance": 1.0e-8, "invented": 3}},
+        ),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "lower.control.value" in {item.code for item in info.value.diagnostics}
 
 
 def test_manifest_records_mapping_and_identity() -> None:

@@ -7,8 +7,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ..framework.diagnostics import Diagnostic, DiagnosticBag
-from ..framework.fields import CommandDefinition
-from .analysis import ANALYSES, AnalysisDefinition
+from ..framework.fields import CommandDefinition, ValueType
+from ..framework.units import TIME
+from .analysis import ANALYSES, AnalysisDefinition, AnalysisKind
 from .commands import NODE_COMMAND, PLOT_SAVE_COMMAND
 from .conditions import CONDITIONS, ConditionDefinition, dof_token
 from .formulations import FORMULATIONS, FormulationDefinition, default_formulation
@@ -342,8 +343,67 @@ class CapabilityCatalog:
                     "catalog.analysis.key",
                     f"analysis registered as {key!r} declares {analysis.key!r}",
                 )
+            if not isinstance(analysis.kind, AnalysisKind):
+                bag.error(
+                    "catalog.analysis.kind",
+                    f"analysis {key!r} declares unknown kind {analysis.kind!r}",
+                )
             if not analysis.controls:
                 bag.error("catalog.analysis.controls", f"analysis {key!r} declares no controls")
+            self._validate_analysis_step(key, analysis, bag)
+            seen_controls: set[str] = set()
+            for control in analysis.controls:
+                if control.key in seen_controls:
+                    bag.error(
+                        "catalog.analysis.control_key",
+                        f"analysis {key!r} repeats control {control.key!r}",
+                    )
+                seen_controls.add(control.key)
+                field_names = set(control.command.field_names)
+                for default_key in control.default:
+                    if default_key not in field_names:
+                        bag.error(
+                            "catalog.analysis.control_field",
+                            f"analysis {key!r} control {control.key!r} declares default "
+                            f"field {default_key!r} that is not a command field",
+                        )
+                if control.value_field is not None and control.value_field not in field_names:
+                    bag.error(
+                        "catalog.analysis.control_field",
+                        f"analysis {key!r} control {control.key!r} declares value field "
+                        f"{control.value_field!r} that is not a command field",
+                    )
+                if control.command.tag_namespace is not None and "tag" not in field_names:
+                    bag.error(
+                        "catalog.analysis.control_tag",
+                        f"analysis {key!r} control {control.key!r} uses tag namespace "
+                        f"{control.command.tag_namespace!r} without a tag field",
+                    )
+
+    def _validate_analysis_step(
+        self, key: str, analysis: AnalysisDefinition, bag: DiagnosticBag
+    ) -> None:
+        if analysis.step_time_field is None:
+            return
+        if analysis.step_time_field not in analysis.step_command.field_names:
+            bag.error(
+                "catalog.analysis.step_time",
+                f"analysis {key!r} step time field {analysis.step_time_field!r} is not a "
+                f"{analysis.step_command.key!r} field",
+            )
+            return
+        field = analysis.step_command.field(analysis.step_time_field)
+        if field.required:
+            bag.error(
+                "catalog.analysis.step_time",
+                f"analysis {key!r} step time field {analysis.step_time_field!r} must be optional",
+            )
+        if field.value_type is not ValueType.QUANTITY or field.dimension != TIME:
+            bag.error(
+                "catalog.analysis.step_time",
+                f"analysis {key!r} step time field {analysis.step_time_field!r} must be a "
+                "time quantity",
+            )
 
     def _validate_outputs(self, bag: DiagnosticBag) -> None:
         for key, output in self.outputs.items():
@@ -453,6 +513,19 @@ class CapabilityCatalog:
                     f"O|{key}|{output.solver_token}|{output.association}|"
                     f"{output.components}|{output.source_component_indices}|"
                     f"{output.recovery}\n"
+                ).encode()
+            )
+        for key in sorted(self.analyses):
+            analysis = self.analyses[key]
+            control_keys = ",".join(
+                f"{control.key}={control.command.key}:{tuple(sorted(control.default))}"
+                for control in analysis.controls
+            )
+            digest.update(
+                (
+                    f"A|{key}|{analysis.kind}|{analysis.procedure}|"
+                    f"{analysis.step_command.key}|{analysis.step_time_field}|"
+                    f"{control_keys}\n"
                 ).encode()
             )
         return digest.hexdigest()

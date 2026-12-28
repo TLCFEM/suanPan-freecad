@@ -7,6 +7,7 @@ skipped unless ``SUANPAN_EXECUTABLE`` is set.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -22,16 +23,19 @@ from suanpan_fem.framework.model import (
     DocumentSnapshot,
     DofValue,
     FormulationAssignment,
+    LoadCondition,
     MaterialAssignment,
     MeshSnapshot,
+    NodalLoad,
     NodeRecord,
     OrientationAssignment,
     OutputRequest,
     SectionAssignment,
     SolverPreferences,
     SupportCondition,
+    Vector3,
 )
-from suanpan_fem.framework.units import megapascal, millimetre, square_millimetre
+from suanpan_fem.framework.units import TIME, Quantity, megapascal, millimetre, square_millimetre
 
 ORIGIN = OriginRef("doc", 1, "Regression", "Part::Feature", None)
 
@@ -225,6 +229,65 @@ def test_c3d8_uniaxial_patch_has_expected_displacement_stress_and_strain(
         assert value[3] == pytest.approx(0.0, abs=1.0e-6)
         assert value[4] == pytest.approx(0.0, abs=1.0e-6)
         assert value[5] == pytest.approx(0.0, abs=1.0e-6)
+
+
+def test_custom_step_and_storage_controls_run(tmp_path: Path) -> None:
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        "linear_elastic",
+        {"young_modulus": megapascal.quantity(210_000.0), "poissons_ratio": 0.3},
+        ("1",),
+        ORIGIN,
+    )
+    base = _prescribed_hexa(material)
+    active = ("UX", "UY", "UZ")
+    supports = (
+        _support("x0", "fixed", ("1", "4", "5", "8"), (("UX", 0.0),), active),
+        _support("y0", "fixed", ("1", "2", "5", "6"), (("UY", 0.0),), active),
+        _support("z0", "fixed", ("1", "2", "3", "4"), (("UZ", 0.0),), active),
+    )
+    loads = (
+        LoadCondition(
+            _ref("load", "1"),
+            "nodal_force",
+            (
+                NodalLoad("2", Vector3(1000.0, 0.0, 0.0), ORIGIN),
+                NodalLoad("3", Vector3(1000.0, 0.0, 0.0), ORIGIN),
+            ),
+            ORIGIN,
+        ),
+    )
+    snapshot = replace(
+        base,
+        supports=supports,
+        loads=loads,
+        analysis=replace(
+            base.analysis,
+            step_time=Quantity(0.8, TIME),
+            controls={
+                "fixed_step_size": True,
+                "ini_step_size": Quantity(0.2, TIME),
+                "min_step_size": Quantity(0.05, TIME),
+                "max_step_size": Quantity(0.2, TIME),
+                "max_substep": 100,
+                "sparse_mat": False,
+                "band_mat": True,
+                "symm_mat": False,
+                "converger": {"tolerance": 1.0e-10, "iteration": 15, "print_flag": 0},
+            },
+        ),
+    )
+    outcome = _run(snapshot, tmp_path)
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    assert max(abs(value[0]) for value in fields["U"].values.values()) > 0.0
+    assert max(abs(value[0]) for value in fields["S"].values.values()) > 0.0
+    assert max(abs(value[0]) for value in fields["E"].values.values()) > 0.0
+    manifest = outcome.compilation.manifest["analysis"]
+    assert manifest["step_time"]["value"] == 0.8
+    assert manifest["controls"]["band_mat"]["value"] is True
+    assert manifest["controls"]["converger"]["iteration"] == 15
 
 
 @pytest.mark.parametrize("plane_type", [0, 1])

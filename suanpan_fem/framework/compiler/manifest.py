@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ..fields import CommandEntity
 from ..identity import OriginRef
 from ..model import CompiledOutput, ResolvedModel, source_mesh_fingerprint
-from ..units import AREA, DIMENSIONLESS, LENGTH, PRESSURE, Quantity
+from ..units import AREA, DIMENSIONLESS, LENGTH, PRESSURE, TIME, Quantity
 
 __all__ = ["MANIFEST_SCHEMA_VERSION", "build_manifest"]
 
@@ -140,6 +140,8 @@ def build_manifest(
     topology_keys = sorted({cell.topology_key for cell in model.cells})
     vtk_cell_types = {key: list(catalog.topology(key).vtk_cell_types) for key in topology_keys}
 
+    analysis = catalog.analyses.get(snapshot.analysis.procedure)
+
     return {
         "manifest_schema_version": MANIFEST_SCHEMA_VERSION,
         "plugin": {"name": "suanpan-fem", "version": PLUGIN_VERSION},
@@ -162,7 +164,10 @@ def build_manifest(
             "commands": len(commands),
         },
         "analysis": {
+            "kind": analysis.kind if analysis is not None else "unknown",
             "procedure": snapshot.analysis.procedure,
+            "step": analysis.procedure if analysis is not None else None,
+            "step_time": _serialize_value(snapshot.analysis.step_time),
             "dimension": model.dimension,
             "nlgeom": bool(snapshot.analysis.nlgeom),
             "controls": {key: _serialize_value(value) for key, value in controls.items()},
@@ -173,6 +178,7 @@ def build_manifest(
             "force": "N",
             "stress": "Pa",
             "density": "kg/m^3",
+            "time": "s",
         },
         "source_mesh": {
             "fingerprint": source_mesh_fingerprint(model),
@@ -246,6 +252,8 @@ def _dimension_name(value: Quantity) -> str:
         return "m^2"
     if value.dimension == PRESSURE:
         return "Pa"
+    if value.dimension == TIME:
+        return "s"
     if value.dimension == DIMENSIONLESS:
         return "1"
     return str(value.dimension)

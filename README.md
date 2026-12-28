@@ -92,6 +92,38 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   Spatial beams derive their orientation from `ElementRotation1D`; `Pipe`, `Elliptical`, and `Box`
   sections are reported as unsupported rather than approximated.
 
+## Analysis configuration
+
+The solver object exposes the step and solver controls that are lowered into the suanPan step
+command and the `set`/`converger` commands that follow it.
+
+| Solver property | suanPan command | Default |
+| --- | --- | --- |
+| `AnalysisType` | analysis procedure (`step static` for the current type) | `static` |
+| `StepTime` | step period argument | `1 s` |
+| `FixedStepSize` | `set fixed_step_size` | off |
+| `InitialStepSize` | `set ini_step_size` | `1 s` |
+| `MinimumStepSize` | `set min_step_size` | `1e-8 s` |
+| `MaximumStepSize` | `set max_step_size` | `1 s` |
+| `MaxSubsteps` | `set max_iteration` | `1000` |
+| `MatrixStorage` | `set sparse_mat` / `set band_mat` / `set symm_mat` | `sparse` |
+| `ConvergenceTolerance` | `converger RelIncreDisp` tolerance | `1e-10` |
+| `MaxIterations` | `converger RelIncreDisp` iteration limit | `20` |
+| `ConvergerPrint` | `converger RelIncreDisp` print flag | on |
+
+Step time and step sizes are time quantities in seconds. `MatrixStorage` is a preset for the three
+storage flags: `sparse`, `banded`, `symmetric`, and `full` map to consistent
+`sparse_mat`/`band_mat`/`symm_mat` combinations. Mutually exclusive storage flags, unknown controls,
+and inconsistent step sizes are reported as diagnostics instead of being silently resolved. The
+compiled manifest records the step kind, period, and the resolved control values.
+
+New procedures are declared in `suanpan_fem/catalog/analysis.py`. An `AnalysisDefinition`
+declares the suanPan step command, an optional step-time field, the control commands emitted after
+the step, and optional cross-field validators. Controls are independent, self-describing command
+declarations, so dynamic, eigen, or buckling procedures can reuse the same lowering, validation,
+manifest, and host-property pipeline. Adding a definition makes its procedure available in the
+solver's `AnalysisType` list automatically.
+
 ## Examples
 
 - `examples/solid_c3d8_elastic.FCStd`: a 100 mm cube with one linear hexahedral element,
@@ -120,8 +152,9 @@ All example documents contain an uncomputed suanPan analysis and no result objec
    formulations, constraints, and loads. Line analyses also accept an `ElementRotation1D` for
    spatial beam orientation.
 2. Add the solver with **suanPan → Create suanPan solver**.
-3. Choose `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `LineBehavior` (`beam` or
-   `truss`), `nlgeom` (off by default), and the exported fields in the solver's `Output` property.
+3. Choose `AnalysisType`, `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `LineBehavior`
+   (`beam` or `truss`), `nlgeom` (off by default), the step and solver controls, and the exported
+   fields in the solver's `Output` property.
 4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
    directory, live solver output, elapsed time, and diagnostics. To inspect or share the generated
    model without solving, use **suanPan → Export suanPan model input**. FreeCAD's standard

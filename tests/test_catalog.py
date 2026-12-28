@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import pytest
+from suanpan_fem.catalog.analysis import (
+    ANALYSIS_PROCEDURES,
+    ANALYSIS_TYPES,
+    AnalysisKind,
+    storage_controls,
+)
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.catalog.topology import HEXA20, QUAD8, TRIA6
 from suanpan_fem.framework.fields import REQUIRED
+from suanpan_fem.framework.units import TIME, Quantity
 
 
 def test_catalog_validates_without_diagnostics() -> None:
@@ -120,6 +127,58 @@ def test_line_formulation_traits() -> None:
 
     assert CATALOG.orientation("beam_3d").linear_command.tokens == ("orientation", "B3DL")
     assert CATALOG.orientation("beam_3d").nonlinear_command.tokens == ("orientation", "B3DC")
+
+
+def test_analysis_configuration_catalog() -> None:
+    analysis = CATALOG.analysis("linear_static")
+    assert analysis.kind is AnalysisKind.STATIC
+    assert analysis.procedure == "static"
+    assert analysis.step_time_field == "time"
+    step_time = analysis.step_command.field("time")
+    assert step_time.required is False
+    assert step_time.dimension == TIME
+    assert step_time.default == Quantity(1.0, TIME)
+    controls = {control.key: control for control in analysis.controls}
+    assert {
+        "fixed_step_size",
+        "ini_step_size",
+        "min_step_size",
+        "max_step_size",
+        "max_substep",
+        "sparse_mat",
+        "band_mat",
+        "symm_mat",
+        "converger",
+    } <= set(controls)
+    assert controls["ini_step_size"].default["value"] == Quantity(1.0, TIME)
+    assert controls["converger"].default["iteration"] == 20
+    assert ANALYSIS_PROCEDURES == {"static": "linear_static"}
+    assert ANALYSIS_TYPES == ("static",)
+
+
+def test_matrix_storage_presets() -> None:
+    assert storage_controls("sparse") == {
+        "sparse_mat": True,
+        "band_mat": False,
+        "symm_mat": False,
+    }
+    assert storage_controls("banded") == {
+        "sparse_mat": False,
+        "band_mat": True,
+        "symm_mat": False,
+    }
+    assert storage_controls("symmetric") == {
+        "sparse_mat": False,
+        "band_mat": False,
+        "symm_mat": True,
+    }
+    assert storage_controls("full") == {
+        "sparse_mat": False,
+        "band_mat": False,
+        "symm_mat": False,
+    }
+    with pytest.raises(ValueError, match="unknown matrix storage mode"):
+        storage_controls("unknown")
 
 
 def test_declared_output_support_matches_kinematics() -> None:

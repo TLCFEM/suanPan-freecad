@@ -10,7 +10,7 @@ from enum import StrEnum
 from .diagnostics import Diagnostic
 from .fields import CommandDefinition, CommandEntity
 from .identity import EntityRef, OriginRef
-from .units import Vector3, format_number
+from .units import TIME, Quantity, Vector3, format_number
 
 __all__ = [
     "AnalysisMemberRecord",
@@ -228,8 +228,10 @@ class OutputRequest:
 class AnalysisSettings:
     """Host-independent analysis intent and controls.
 
-    ``nlgeom`` requests geometrically nonlinear kinematics; it defaults to off so every
-    formulation runs in the linear small-strain regime unless explicitly opted in.
+    ``step_time`` is the analysis step period in SI seconds. ``controls`` carries solver-control
+    values keyed by catalog control names, so procedures can add controls without changing the
+    snapshot shape. ``nlgeom`` requests geometrically nonlinear kinematics; it defaults to off so
+    every formulation runs in the linear small-strain regime unless explicitly opted in.
     """
 
     procedure: str
@@ -237,6 +239,7 @@ class AnalysisSettings:
     dimension: int = 3
     controls: Mapping[str, object] = field(default_factory=dict)
     nlgeom: bool = False
+    step_time: Quantity = field(default_factory=lambda: Quantity(1.0, TIME))
 
 
 @dataclass(frozen=True, slots=True)

@@ -102,20 +102,24 @@ command and the `set`/`converger` commands that follow it.
 | `AnalysisType` | analysis procedure (`step static` for the current type) | `static` |
 | `StepTime` | step period argument | `1 s` |
 | `FixedStepSize` | `set fixed_step_size` | off |
-| `InitialStepSize` | `set ini_step_size` | `1 s` |
+| `InitialStepSize` | `set ini_step_size` | `0 s` (uses `StepTime`) |
 | `MinimumStepSize` | `set min_step_size` | `1e-8 s` |
-| `MaximumStepSize` | `set max_step_size` | `1 s` |
+| `MaximumStepSize` | `set max_step_size` | `0 s` (uses `StepTime`) |
 | `MaxSubsteps` | `set max_iteration` | `1000` |
 | `MatrixStorage` | `set sparse_mat` / `set band_mat` / `set symm_mat` | `sparse` |
 | `ConvergenceTolerance` | `converger RelIncreDisp` tolerance | `1e-10` |
 | `MaxIterations` | `converger RelIncreDisp` iteration limit | `20` |
 | `ConvergerPrint` | `converger RelIncreDisp` print flag | on |
 
-Step time and step sizes are time quantities in seconds. `MatrixStorage` is a preset for the three
-storage flags: `sparse`, `banded`, `symmetric`, and `full` map to consistent
-`sparse_mat`/`band_mat`/`symm_mat` combinations. Mutually exclusive storage flags, unknown controls,
-and inconsistent step sizes are reported as diagnostics instead of being silently resolved. The
-compiled manifest records the step kind, period, and the resolved control values.
+Step time and step sizes are time quantities in seconds. An initial or maximum step size of zero
+follows `StepTime`, so changing the step period keeps the step a single increment until smaller
+substeps are requested. Loads use suanPan's default ramp, which reaches full magnitude after one
+second of pseudo-time: a shorter step period applies a proportional load, while a longer period
+applies the full load in the first increment. `MatrixStorage` is a preset for the three storage
+flags: `sparse`, `banded`, `symmetric`, and `full` map to consistent `sparse_mat`/`band_mat`/
+`symm_mat` combinations. Mutually exclusive storage flags, unknown controls, and inconsistent step
+sizes are reported as diagnostics instead of being silently resolved. The compiled manifest records
+the step kind, period, and the resolved control values.
 
 New procedures are declared in `suanpan_fem/catalog/analysis.py`. An `AnalysisDefinition`
 declares the suanPan step command, an optional step-time field, the control commands emitted after

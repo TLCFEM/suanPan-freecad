@@ -28,7 +28,8 @@ ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpa
 
 _DEFAULT_STEP_TIME = 1.0
 _DEFAULT_MIN_STEP_SIZE = 1.0e-8
-_DEFAULT_MAX_STEP_SIZE = 1.0
+_DEFAULT_MAX_STEP_SIZE = 0.0
+_DEFAULT_INITIAL_STEP_SIZE = 0.0
 _DEFAULT_MAX_SUBSTEPS = 1000
 _DEFAULT_TOLERANCE = 1.0e-10
 _DEFAULT_MAX_ITERATIONS = 20
@@ -151,8 +152,8 @@ class Proxy(solverbase.Proxy):
         _ensure_float(
             obj,
             "InitialStepSize",
-            "Initial step size in seconds",
-            _DEFAULT_STEP_TIME,
+            "Initial step size in seconds; zero follows the step time",
+            _DEFAULT_INITIAL_STEP_SIZE,
         )
         _ensure_float(
             obj,
@@ -163,7 +164,7 @@ class Proxy(solverbase.Proxy):
         _ensure_float(
             obj,
             "MaximumStepSize",
-            "Largest step size in seconds used by adaptive substepping",
+            "Largest step size in seconds; zero follows the step time",
             _DEFAULT_MAX_STEP_SIZE,
         )
         _ensure_integer(

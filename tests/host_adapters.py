@@ -198,9 +198,9 @@ def _check_solver_properties() -> None:
         _check(solver.nlgeom is False, "nlgeom must default to False")
         _check(solver.StepTime == 1.0, "StepTime must default to one second")
         _check(solver.FixedStepSize is False, "FixedStepSize must default to False")
-        _check(solver.InitialStepSize == 1.0, "unexpected default InitialStepSize")
+        _check(solver.InitialStepSize == 0.0, "InitialStepSize must default to the step time")
         _check(solver.MinimumStepSize == 1.0e-8, "unexpected default MinimumStepSize")
-        _check(solver.MaximumStepSize == 1.0, "unexpected default MaximumStepSize")
+        _check(solver.MaximumStepSize == 0.0, "MaximumStepSize must default to the step time")
         _check(solver.MaxSubsteps == 1000, "unexpected default MaxSubsteps")
         _check(solver.MatrixStorage == "sparse", "MatrixStorage must default to sparse")
         _check(solver.ConvergenceTolerance == 1.0e-10, "unexpected convergence tolerance")
@@ -228,7 +228,7 @@ def _check_analysis_configuration() -> None:
         solver.FixedStepSize = True
         solver.InitialStepSize = 0.5
         solver.MinimumStepSize = 1.0e-4
-        solver.MaximumStepSize = 1.0
+        solver.MaximumStepSize = 0.0
         solver.MaxSubsteps = 250
         solver.MatrixStorage = "banded"
         solver.ConvergenceTolerance = 1.0e-8
@@ -250,7 +250,10 @@ def _check_analysis_configuration() -> None:
         _check(controls["fixed_step_size"] is True, "FixedStepSize was not extracted")
         _check(controls["ini_step_size"].value == 0.5, "InitialStepSize was not extracted")
         _check(controls["min_step_size"].value == 1.0e-4, "MinimumStepSize was not extracted")
-        _check(controls["max_step_size"].value == 1.0, "MaximumStepSize was not extracted")
+        _check(
+            controls["max_step_size"].value == 2.5,
+            "MaximumStepSize zero must follow the step time",
+        )
         _check(controls["max_substep"] == 250, "MaxSubsteps was not extracted")
         _check(controls["sparse_mat"] is False, "banded storage kept sparse enabled")
         _check(controls["band_mat"] is True, "banded storage was not selected")

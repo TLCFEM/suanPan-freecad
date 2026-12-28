@@ -165,13 +165,14 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
     bag.extend(load_diagnostics)
 
     outputs = _requested_outputs(solver)
+    step_time = _step_time(solver)
     analysis_settings = AnalysisSettings(
         procedure=_analysis_procedure(solver),
         outputs=tuple(OutputRequest(key, OutputStrategy.FINAL_SNAPSHOT) for key in outputs),
         dimension=analysis_dimension,
-        controls=_analysis_controls(solver),
+        controls=_analysis_controls(solver, step_time),
         nlgeom=_nlgeom(solver),
-        step_time=_step_time(solver),
+        step_time=step_time,
     )
     preferences = SolverPreferences(
         name="suanPan",
@@ -264,21 +265,26 @@ def _step_time(solver: object | None) -> Quantity:
     return Quantity(float(raw), TIME)
 
 
-def _analysis_controls(solver: object | None) -> Mapping[str, object]:
+def _analysis_controls(solver: object | None, step_time: Quantity) -> Mapping[str, object]:
     if solver is None:
         return {}
     controls: dict[str, object] = {}
     fixed = getattr(solver, "FixedStepSize", None)
     if fixed is not None:
         controls["fixed_step_size"] = bool(fixed)
+    # Zero step sizes follow the step period, matching suanPan's step defaults and keeping a
+    # longer period a single increment instead of a saturated ramp.
     for key, attribute in (
         ("ini_step_size", "InitialStepSize"),
-        ("min_step_size", "MinimumStepSize"),
         ("max_step_size", "MaximumStepSize"),
     ):
         value = getattr(solver, attribute, None)
         if value is not None:
-            controls[key] = Quantity(float(value), TIME)
+            seconds = float(value)
+            controls[key] = Quantity(step_time.value if seconds == 0.0 else seconds, TIME)
+    minimum = getattr(solver, "MinimumStepSize", None)
+    if minimum is not None:
+        controls["min_step_size"] = Quantity(float(minimum), TIME)
     substeps = getattr(solver, "MaxSubsteps", None)
     if substeps is not None:
         controls["max_substep"] = int(substeps)

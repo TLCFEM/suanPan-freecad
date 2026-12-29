@@ -97,6 +97,12 @@ def validate(
                     f"material {material.id!r} law {law.key!r} requires geometrically "
                     f"nonlinear kinematics for cell {cell.cell_id!r}; enable nlgeom",
                 )
+        if model.snapshot.analysis.nlgeom and not formulation.traits.supports_nlgeom:
+            bag.error(
+                "validate.formulation.nlgeom",
+                f"cell {cell.cell_id!r} formulation {formulation.key!r} does not support "
+                "geometrically nonlinear kinematics; disable nlgeom",
+            )
 
     if not model.outputs:
         bag.warning(

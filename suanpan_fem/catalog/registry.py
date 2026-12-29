@@ -465,7 +465,7 @@ class CapabilityCatalog:
                     f"F|{key}|{traits.topology_key}|{traits.kinematic_family}|"
                     f"{traits.analysis_dimension}|{traits.material_dimension}|"
                     f"{traits.nodal_dofs}|{traits.constitutive_requirements}|"
-                    f"{traits.output_capabilities}\n"
+                    f"{traits.output_capabilities}|{traits.supports_nlgeom}\n"
                 ).encode()
             )
         for key in sorted(self.materials):

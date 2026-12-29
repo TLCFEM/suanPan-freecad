@@ -127,6 +127,40 @@ def test_quadratic_and_shell_formulation_traits() -> None:
     assert CATALOG.formulation("solid.c3d20").traits.output_capabilities == ("U", "S", "E")
 
 
+def test_drilling_and_mixed_membrane_formulation_traits() -> None:
+    allman = CATALOG.formulation("membrane.allman").traits
+    gcmq = CATALOG.formulation("membrane.gcmq").traits
+    sgcmq = CATALOG.formulation("membrane.sgcmq").traits
+    gq12 = CATALOG.formulation("membrane.gq12").traits
+    ps = CATALOG.formulation("membrane.ps").traits
+    qe2 = CATALOG.formulation("membrane.qe2").traits
+
+    assert (allman.topology_key, allman.nodal_dofs) == ("tria3", ("UX", "UY", "ROTZ"))
+    for traits in (gcmq, sgcmq, gq12):
+        assert (traits.topology_key, traits.nodal_dofs) == ("quad4", ("UX", "UY", "ROTZ"))
+    for traits in (ps, qe2):
+        assert (traits.topology_key, traits.nodal_dofs) == ("quad4", ("UX", "UY"))
+    for key in (
+        "membrane.allman",
+        "membrane.gcmq",
+        "membrane.sgcmq",
+        "membrane.gq12",
+        "membrane.ps",
+        "membrane.qe2",
+    ):
+        traits = CATALOG.formulation(key).traits
+        assert traits.analysis_dimension == traits.material_dimension == 2
+        assert traits.kinematic_family == "membrane"
+        assert traits.output_capabilities == ("U", "S", "E")
+        assert traits.supports_nlgeom is False
+        assert traits.supports_pressure is False
+        assert traits.section_requirements == ("thickness",)
+        assert traits.section_families == ("shell_thickness",)
+        thickness = CATALOG.formulation(key).command.field("thickness")
+        assert thickness.default.value == pytest.approx(1.0)
+        assert "nlgeom" not in CATALOG.formulation(key).command.field_names
+
+
 def test_line_formulation_traits() -> None:
     truss = CATALOG.formulation("truss.t3d2").traits
     assert truss.topology_key == "line2"
@@ -217,6 +251,12 @@ def test_declared_output_support_matches_kinematics() -> None:
         "membrane.cp4": ("U", "S"),
         "membrane.cp6": ("U", "S", "E"),
         "membrane.cp8": ("U", "S", "E"),
+        "membrane.allman": ("U", "S", "E"),
+        "membrane.gcmq": ("U", "S", "E"),
+        "membrane.sgcmq": ("U", "S", "E"),
+        "membrane.gq12": ("U", "S", "E"),
+        "membrane.ps": ("U", "S", "E"),
+        "membrane.qe2": ("U", "S", "E"),
         "solid.c3d4": ("U", "S", "E"),
         "solid.c3d8": ("U", "S", "E"),
         "solid.c3d20": ("U", "S", "E"),
@@ -316,6 +356,15 @@ def test_thickness_default_is_unit_length_and_nlgeom_defaults_off() -> None:
 def test_pressure_support_matches_the_available_facets() -> None:
     assert CATALOG.formulation("membrane.cp4").traits.supports_pressure is False
     assert CATALOG.formulation("membrane.cp3").traits.supports_pressure is False
+    for key in (
+        "membrane.allman",
+        "membrane.gcmq",
+        "membrane.sgcmq",
+        "membrane.gq12",
+        "membrane.ps",
+        "membrane.qe2",
+    ):
+        assert CATALOG.formulation(key).traits.supports_pressure is False
     assert CATALOG.formulation("solid.c3d8").traits.supports_pressure is True
     assert CATALOG.formulation("solid.c3d4").traits.supports_pressure is True
     assert CATALOG.formulation("solid.c3d20").traits.supports_pressure is True

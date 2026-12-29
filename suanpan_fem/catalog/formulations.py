@@ -9,6 +9,7 @@ from ..framework.units import AREA, LENGTH, Quantity
 from .materials import CONTINUUM_MECHANICS
 
 __all__ = [
+    "ALLMAN",
     "B21",
     "B31",
     "C3D4",
@@ -20,7 +21,12 @@ __all__ = [
     "CP8",
     "DKTS3",
     "FORMULATIONS",
+    "GCMQ",
+    "GQ12",
+    "PS",
+    "QE2",
     "S4",
+    "SGCMQ",
     "SGCMS",
     "T2D2",
     "T3D2",
@@ -43,6 +49,7 @@ class FormulationTraits:
     section_requirements: tuple[str, ...]
     output_capabilities: tuple[str, ...]
     supports_pressure: bool = False
+    supports_nlgeom: bool = True
     stress_frame: str = "global"
     recovery_key: str | None = None
     requires_section: bool = False
@@ -87,6 +94,7 @@ def _element_command(
     reduced_default: bool = False,
     penalty: bool = False,
     num_ip: bool = False,
+    nlgeom: bool = True,
 ) -> CommandDefinition:
     fields = [
         FieldDefinition("tag", ValueType.INTEGER),
@@ -99,9 +107,34 @@ def _element_command(
         fields.append(_flag_field("reduced_scheme", reduced_default))
     if num_ip:
         fields.append(FieldDefinition("num_ip", ValueType.INTEGER, required=False, default=3))
-    fields.append(_flag_field("nlgeom", False))
+    if nlgeom:
+        fields.append(_flag_field("nlgeom", False))
     if penalty:
         fields.append(FieldDefinition("penalty", ValueType.REAL, required=False, default=1.0))
+    return CommandDefinition(
+        key=key,
+        tokens=("element", token),
+        tag_namespace="element",
+        fields=tuple(fields),
+    )
+
+
+def _membrane_element_command(
+    key: str,
+    token: str,
+    *extra: FieldDefinition,
+    nlgeom: bool = False,
+) -> CommandDefinition:
+    """Build a membrane command whose optional parameters follow the thickness."""
+    fields = [
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("nodes", ValueType.NODE_SELECTION),
+        FieldDefinition("material", ValueType.INTEGER),
+        _thickness_field(),
+        *extra,
+    ]
+    if nlgeom:
+        fields.append(_flag_field("nlgeom", False))
     return CommandDefinition(
         key=key,
         tokens=("element", token),
@@ -132,7 +165,14 @@ def _c3d8_command() -> CommandDefinition:
     )
 
 
-def _membrane(key: str, topology_key: str, command: CommandDefinition) -> FormulationDefinition:
+def _membrane(
+    key: str,
+    topology_key: str,
+    command: CommandDefinition,
+    *,
+    outputs: tuple[str, ...] = ("U", "S"),
+    supports_nlgeom: bool = True,
+) -> FormulationDefinition:
     return FormulationDefinition(
         key=key,
         command=command,
@@ -144,7 +184,32 @@ def _membrane(key: str, topology_key: str, command: CommandDefinition) -> Formul
             nodal_dofs=("UX", "UY"),
             constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=("thickness",),
-            output_capabilities=("U", "S"),
+            output_capabilities=outputs,
+            supports_nlgeom=supports_nlgeom,
+            requires_section=True,
+            section_families=("shell_thickness",),
+        ),
+    )
+
+
+def _drilling_membrane(
+    key: str,
+    topology_key: str,
+    command: CommandDefinition,
+) -> FormulationDefinition:
+    return FormulationDefinition(
+        key=key,
+        command=command,
+        traits=FormulationTraits(
+            topology_key=topology_key,
+            kinematic_family="membrane",
+            analysis_dimension=2,
+            material_dimension=2,
+            nodal_dofs=("UX", "UY", "ROTZ"),
+            constitutive_requirements=(CONTINUUM_MECHANICS,),
+            section_requirements=("thickness",),
+            output_capabilities=("U", "S", "E"),
+            supports_nlgeom=False,
             requires_section=True,
             section_families=("shell_thickness",),
         ),
@@ -320,6 +385,65 @@ CP4 = _membrane(
     _element_command("element.cp4", "CP4", thickness=True, reduced_scheme=True, penalty=True),
 )
 
+ALLMAN = _drilling_membrane(
+    "membrane.allman",
+    "tria3",
+    _membrane_element_command("element.allman", "Allman"),
+)
+
+GCMQ = _drilling_membrane(
+    "membrane.gcmq",
+    "quad4",
+    _membrane_element_command(
+        "element.gcmq",
+        "GCMQ",
+        FieldDefinition(
+            "int_scheme",
+            ValueType.CHOICE,
+            required=False,
+            default="I",
+            choices=("I", "G", "L"),
+        ),
+    ),
+)
+
+SGCMQ = _drilling_membrane(
+    "membrane.sgcmq",
+    "quad4",
+    _membrane_element_command(
+        "element.sgcmq",
+        "SGCMQI",
+        FieldDefinition(
+            "objective_length",
+            ValueType.REAL,
+            required=False,
+            default=-1.0,
+        ),
+    ),
+)
+
+GQ12 = _drilling_membrane(
+    "membrane.gq12",
+    "quad4",
+    _membrane_element_command("element.gq12", "GQ12"),
+)
+
+PS = _membrane(
+    "membrane.ps",
+    "quad4",
+    _membrane_element_command("element.ps", "PS"),
+    outputs=("U", "S", "E"),
+    supports_nlgeom=False,
+)
+
+QE2 = _membrane(
+    "membrane.qe2",
+    "quad4",
+    _membrane_element_command("element.qe2", "QE2"),
+    outputs=("U", "S", "E"),
+    supports_nlgeom=False,
+)
+
 CP6 = FormulationDefinition(
     key="membrane.cp6",
     command=_element_command("element.cp6", "CP6", thickness=True),
@@ -407,6 +531,12 @@ FORMULATIONS: dict[str, FormulationDefinition] = {
         CP4,
         CP6,
         CP8,
+        ALLMAN,
+        GCMQ,
+        SGCMQ,
+        GQ12,
+        PS,
+        QE2,
         DKTS3,
         S4,
         SGCMS,

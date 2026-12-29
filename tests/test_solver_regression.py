@@ -129,6 +129,7 @@ def _membrane_snapshot(
     plane_type: int = 0,
     nlgeom: bool = False,
     outputs: tuple[str, ...] = ("U", "S", "E"),
+    formulation: str | None = None,
 ) -> DocumentSnapshot:
     mesh = MeshSnapshot("mesh", 2, _nodes(coordinates), cells)
     cell_ids = tuple(cell.key for cell in cells)
@@ -138,10 +139,15 @@ def _membrane_snapshot(
         2,
         nlgeom=nlgeom,
     )
+    formulations = (
+        (FormulationAssignment(_ref("formulation", "1"), formulation, cell_ids, ORIGIN),)
+        if formulation is not None
+        else ()
+    )
     return DocumentSnapshot(
         DocumentIdentity("doc", "Regression", "26.3"),
         mesh,
-        (),
+        formulations,
         (_material(plane_type, cell_ids),),
         (_section(cell_ids),),
         supports,
@@ -681,6 +687,97 @@ def test_cp8_quadratic_membrane_uniaxial_patch(tmp_path: Path, nlgeom: bool) -> 
     for value in fields["E"].values.values():
         assert value[0] == pytest.approx(0.001, rel=2.0e-3)
         assert value[1] == pytest.approx(-0.0003, rel=5.0e-2)
+
+
+_ALTERNATIVE_MEMBRANE_FORMULATIONS = (
+    ("tria3", "membrane.allman"),
+    ("quad4", "membrane.gcmq"),
+    ("quad4", "membrane.sgcmq"),
+    ("quad4", "membrane.gq12"),
+    ("quad4", "membrane.ps"),
+    ("quad4", "membrane.qe2"),
+)
+
+_DRILLING_MEMBRANES = {
+    "membrane.allman",
+    "membrane.gcmq",
+    "membrane.sgcmq",
+    "membrane.gq12",
+}
+
+
+@pytest.mark.parametrize(
+    ("topology", "formulation"),
+    _ALTERNATIVE_MEMBRANE_FORMULATIONS,
+)
+def test_alternative_membrane_formulations_report_all_fields(
+    tmp_path: Path, topology: str, formulation: str
+) -> None:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (2.0, 0.0, 0.0),
+        "4": (0.0, 1.0, 0.0),
+        "5": (1.0, 1.0, 0.0),
+        "6": (2.0, 1.0, 0.0),
+    }
+    if topology == "tria3":
+        cells = (
+            CellRecord(_ref("cell", "1"), "tria3", 1, ("1", "2", "5"), ORIGIN),
+            CellRecord(_ref("cell", "2"), "tria3", 2, ("1", "5", "4"), ORIGIN),
+            CellRecord(_ref("cell", "3"), "tria3", 3, ("2", "3", "6"), ORIGIN),
+            CellRecord(_ref("cell", "4"), "tria3", 4, ("2", "6", "5"), ORIGIN),
+        )
+    else:
+        cells = (
+            CellRecord(_ref("cell", "1"), "quad4", 1, ("1", "2", "5", "4"), ORIGIN),
+            CellRecord(_ref("cell", "2"), "quad4", 2, ("2", "3", "6", "5"), ORIGIN),
+        )
+    drilling = formulation in _DRILLING_MEMBRANES
+    active = ("UX", "UY", "ROTZ") if drilling else ("UX", "UY")
+    fixed_left = (("UX", 0.0),) + ((("ROTZ", 0.0),) if drilling else ())
+    supports = [
+        _support("x0", "fixed", ("1", "4"), fixed_left, active),
+        _support("y0", "fixed", ("1",), (("UY", 0.0),), active),
+        _support(
+            "x1",
+            "prescribed_displacement",
+            ("3", "6"),
+            (("UX", 0.001),),
+            active,
+        ),
+    ]
+    if drilling:
+        supports.append(_support("rz", "fixed", ("1",), (("ROTZ", 0.0),), active))
+    snapshot = _membrane_snapshot(
+        topology,
+        coordinates,
+        cells,
+        tuple(supports),
+        formulation=formulation,
+    )
+    outcome = _run(snapshot, tmp_path)
+    assert outcome.compilation.manifest["analysis"]["nlgeom"] is False
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    for node in ("3", "6"):
+        assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-9)
+    for node in ("1", "4"):
+        assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
+
+    if formulation in {"membrane.ps", "membrane.qe2"}:
+        # The two-element patch is in a uniform uniaxial plane-stress state:
+        # epsilon_xx = 0.001 / 2, sigma_xx = E epsilon_xx, epsilon_yy = -nu epsilon_xx.
+        for value in fields["S"].values.values():
+            assert value[0] == pytest.approx(105.0e6, rel=1.0e-6)
+            assert value[1:] == pytest.approx((0.0,) * 5, abs=1.0)
+        for value in fields["E"].values.values():
+            assert value[0] == pytest.approx(0.0005, rel=1.0e-6)
+            assert value[1] == pytest.approx(-0.00015, rel=1.0e-4)
+    else:
+        assert max(abs(value[0]) for value in fields["S"].values.values()) > 20.0e6
+        assert max(abs(value[0]) for value in fields["E"].values.values()) > 1.0e-4
 
 
 def test_c3d4_tetrahedron_uniaxial_reports_all_fields(tmp_path: Path) -> None:

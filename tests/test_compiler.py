@@ -522,6 +522,68 @@ def test_element_decks_materialize_intervening_defaults_for_nlgeom(
     assert result.manifest["analysis"]["nlgeom"] is True
 
 
+_LINEAR_ONLY_MEMBRANE_CASES = (
+    ("tria3", "membrane.allman", "element Allman 1 1 2 3 2 0.01"),
+    ("quad4", "membrane.gcmq", "element GCMQ 1 1 2 3 4 2 0.01"),
+    ("quad4", "membrane.sgcmq", "element SGCMQI 1 1 2 3 4 2 0.01"),
+    ("quad4", "membrane.gq12", "element GQ12 1 1 2 3 4 2 0.01"),
+    ("quad4", "membrane.ps", "element PS 1 1 2 3 4 2 0.01"),
+    ("quad4", "membrane.qe2", "element QE2 1 1 2 3 4 2 0.01"),
+)
+
+
+@pytest.mark.parametrize(
+    ("topology", "formulation", "expected_line"),
+    _LINEAR_ONLY_MEMBRANE_CASES,
+)
+def test_linear_only_membrane_decks_omit_nlgeom(
+    topology: str, formulation: str, expected_line: str
+) -> None:
+    snapshot = element_snapshot(
+        topology,
+        analysis_dimension=2,
+        formulation_key=formulation,
+        outputs=("U", "S", "E"),
+        plane_type=0,
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    lines = result.deck.splitlines()
+    assert expected_line in lines
+    assert "nlgeom" not in CATALOG.formulation(formulation).command.field_names
+    element_line = next(line for line in lines if line.startswith("element "))
+    assert "true" not in element_line
+
+
+@pytest.mark.parametrize(
+    ("topology", "formulation"),
+    tuple((topology, formulation) for topology, formulation, _ in _LINEAR_ONLY_MEMBRANE_CASES),
+)
+def test_linear_only_membranes_reject_nlgeom(topology: str, formulation: str) -> None:
+    snapshot = element_snapshot(
+        topology,
+        analysis_dimension=2,
+        formulation_key=formulation,
+        outputs=("U", "S", "E"),
+        nlgeom=True,
+        plane_type=0,
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "validate.formulation.nlgeom" in {item.code for item in info.value.diagnostics}
+
+
+def test_gcmq_integration_scheme_default_is_irons() -> None:
+    command = CATALOG.formulation("membrane.gcmq").command
+    assert command.field("int_scheme").default == "I"
+    assert command.field("int_scheme").choices == ("I", "G", "L")
+
+
+def test_sgcmq_objective_length_default_is_automatic() -> None:
+    command = CATALOG.formulation("membrane.sgcmq").command
+    assert command.field("objective_length").default == -1.0
+
+
 def test_shell_uses_plane_stress_wrapper_by_default() -> None:
     result = compile_snapshot(element_snapshot("quad4", analysis_dimension=3), CATALOG)
     lines = result.deck.splitlines()

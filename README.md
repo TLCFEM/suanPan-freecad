@@ -52,9 +52,9 @@ are never silently skipped.
 
 | Topology | Membrane (2D) | Shell (3D face mesh) | Solid (3D volume mesh) |
 | --- | --- | --- | --- |
-| `tria3` | `CP3` | `DKTS3` | — |
+| `tria3` | `CP3` (default), `Allman` | `DKTS3` | — |
 | `tria6` | `CP6` | — | — |
-| `quad4` | `CP4` | `S4` (default), `SGCMS` | — |
+| `quad4` | `CP4` (default), `GCMQ`, `SGCMQ`, `GQ12`, `PS`, `QE2` | `S4` (default), `SGCMS` | — |
 | `quad8` | `CP8` | — | — |
 | `tetra4` | — | — | `C3D4` |
 | `hexa8` | — | — | `C3D8` |
@@ -71,17 +71,26 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
 - **Model space.** The solver object's `ModelSpace` property defaults to `3D`. Volume meshes are
   always solids. Face meshes in `3D` are shells with translational and rotational degrees of
   freedom (`UX`, `UY`, `UZ`, `ROTX`, `ROTY`, `ROTZ`). `plane stress` and `plane strain` use face
-  meshes as 2D membranes with `UX`, `UY` degrees of freedom. Edge meshes follow `LineBehavior`:
-  planar edge meshes in `plane stress`/`plane strain` use the 2D truss or beam element, while `3D`
-  uses the spatial form. Analyses saved before `ModelSpace` existed fall back to `plane stress`
-  for face meshes and `3D` for volume meshes.
+  meshes as 2D membranes with `UX`, `UY` degrees of freedom; the drilling membrane formulations
+  (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`) add `ROTZ`. Edge meshes follow `LineBehavior`: planar edge
+  meshes in `plane stress`/`plane strain` use the 2D truss or beam element, while `3D` uses the
+  spatial form. Analyses saved before `ModelSpace` existed fall back to `plane stress` for face
+  meshes and `3D` for volume meshes.
 - **Geometry linearity.** Every element is linear small strain by default. Set the solver's
   `nlgeom` property (default off) to enable geometrically nonlinear kinematics; `nlgeom` is a
   catalogue-wide solver option, never a default, and is recorded in the run manifest. For spatial
-  beams the catalog emits the matching `B3DL`/`B3DC` orientation command.
+  beams the catalog emits the matching `B3DL`/`B3DC` orientation command. The alternative
+  membrane formulations (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, `QE2`) are linear-only, so
+  enabling `nlgeom` with them is rejected with a diagnostic rather than silently ignored.
 - **Output fields.** Solver `Output` requests are `U,S` (default) or `U,S,E`. `CP3` and `CP4`
-  advertise `U` and `S`; `CP6`, `CP8`, shells, solids, and line elements advertise `U`, `S`, and
-  `E`. Only fields verified in the solver regression suite are advertised by the catalog.
+  advertise `U` and `S`; `CP6`, `CP8`, `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, `QE2`, shells,
+  solids, and line elements advertise `U`, `S`, and `E`. Only fields verified in the solver
+  regression suite are advertised by the catalog.
+- **Alternative membranes.** `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, and `QE2` are available as
+  non-default formulations for planar face meshes; the default remains `CP3`/`CP4`. `GCMQ`
+  accepts an optional integration scheme (`I` for Irons, `G` for Gauss, or `L` for Lobatto,
+  default `I`). The solver exposes `SGCMQ` through its Irons-integration token `SGCMQI`. These
+  elements do not support pressure loads.
 - **2D materials.** Membrane and shell formulations use suanPan's 2D material interface. The
   catalog compiles a 3D material model and wraps it with suanPan's `PlaneStress` or `PlaneStrain`
   material according to the model space (`plane stress` is `plane_type = 0`, `plane strain` is

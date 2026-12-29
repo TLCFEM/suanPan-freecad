@@ -682,6 +682,57 @@ def _check_nonlinear_material_extraction() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_mooney_example() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
+
+    path = _REPO / "examples" / "mooney_rivlin_perforated_plate.FCStd"
+    document = FreeCAD.openDocument(str(path))
+    try:
+        results = [obj for obj in document.Objects if "Result" in obj.TypeId]
+        _check(not results, "Mooney-Rivlin example must remain uncomputed")
+        solver = document.getObject("SolverSuanPan")
+        _check(solver is not None, "Mooney-Rivlin example has no solver")
+        _check(solver.nlgeom is True, "Mooney-Rivlin example must enable nlgeom")
+        _check(math.isclose(float(solver.StepTime), 1.0), "example step time must be 1 s")
+        _check(solver.FixedStepSize is True, "example must use fixed steps")
+        _check(
+            math.isclose(float(solver.InitialStepSize), 0.01),
+            "example initial step must be 0.01 s",
+        )
+        _check(
+            math.isclose(float(solver.MaximumStepSize), 0.01),
+            "example maximum step must be 0.01 s",
+        )
+
+        snapshot, diagnostics = extract_snapshot(document, document.getObject("Analysis"))
+        _check(
+            [item.render() for item in diagnostics] == [],
+            "Mooney-Rivlin example extraction diagnostics",
+        )
+        _check(snapshot.mesh.dimension == 3, "Mooney-Rivlin example mesh must be 3D")
+        _check(snapshot.materials[0].law_key == "mooney_rivlin", "example material law")
+        controls = snapshot.analysis.controls
+        _check(controls["fixed_step_size"] is True, "example fixed-step control")
+        _check(math.isclose(controls["ini_step_size"].value, 0.01), "example initial-size control")
+        _check(math.isclose(controls["max_step_size"].value, 0.01), "example maximum-size control")
+        compilation = compile_snapshot(snapshot, CATALOG)
+        lines = compilation.deck.splitlines()
+        _check(
+            any(line.startswith("material MooneyRivlin ") for line in lines),
+            "example deck lost the Mooney-Rivlin material",
+        )
+        _check(any(line.startswith("element C3D4 ") for line in lines), "example must use C3D4")
+        _check("step static 1" in lines, "example deck lost the step time")
+        _check("set fixed_step_size true" in lines, "example deck lost fixed stepping")
+        _check("set ini_step_size 0.01" in lines, "example deck lost the initial step size")
+        _check("set max_step_size 0.01" in lines, "example deck lost the maximum step size")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 def _check_export_input() -> None:
     import FreeCAD
     from suanpan_fem.adapters.freecad.hostrun import export_model_input
@@ -848,6 +899,7 @@ def main() -> int:
         _check_shell_and_quadratic_extraction()
         _check_nonlinear_material_extraction()
         _check_line_extraction()
+        _check_mooney_example()
         _check_export_input()
         _check_publication("tria6", _face_nodes("tria6"))
         _check_publication("quad8", _face_nodes("quad8"))

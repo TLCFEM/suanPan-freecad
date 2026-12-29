@@ -175,6 +175,11 @@ solver's `AnalysisType` list automatically.
   meshed from the CAD face with Gmsh triangular membrane elements, fixed on the left edge and
   loaded in tension on the right edge. The solver stores `ModelSpace = "plane stress"` and the
   membrane material is compiled as `Elastic3D` wrapped by `PlaneStress`.
+- `examples/mooney_rivlin_perforated_plate.FCStd`: a 120 × 80 × 20 mm rubber plate with a 30 mm
+  central through-hole and two 12 mm flanking through-holes, meshed from the CAD solid with Gmsh
+  tetrahedra. The solver stores `ModelSpace = "3D"`, `nlgeom = True`, and a 1 s step split into
+  100 fixed 0.01 s increments. The material is Mooney-Rivlin (`C10 = 1 MPa`, `C01 = 0.5 MPa`,
+  `D1 = 1e-8 1/Pa`); the left face is fixed and a 0.5 MPa tensile pressure acts on the right face.
 - `examples/space_frame_beam_elastic.FCStd`: an L-shaped 500 + 600 + 400 mm spatial frame, meshed
   from the CAD wire with Gmsh line elements. The solver stores `ModelSpace = "3D"` and
   `LineBehavior = "beam"`, uses a 20 × 30 mm rectangular section and the default

@@ -6,13 +6,12 @@ from pathlib import Path
 
 from femsolver import run, solverbase
 
-from ...catalog.analysis import ANALYSIS_TYPES, STORAGE_MODES
+from ...catalog.analysis import ANALYSIS_TYPES
 from . import tasks
 
 __all__ = [
     "ANALYSIS_TYPES",
     "LINE_BEHAVIORS",
-    "MATRIX_STORAGE_MODES",
     "MODEL_SPACES",
     "OUTPUT_REQUESTS",
     "Proxy",
@@ -23,7 +22,6 @@ __all__ = [
 MODEL_SPACES = ("3D", "plane stress", "plane strain")
 LINE_BEHAVIORS = ("beam", "truss")
 OUTPUT_REQUESTS = ("U", "S", "U,S", "U,S,E")
-MATRIX_STORAGE_MODES = STORAGE_MODES
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
 
 _DEFAULT_STEP_TIME = 1.0
@@ -173,12 +171,17 @@ class Proxy(solverbase.Proxy):
             "Maximum number of substeps in one analysis step",
             _DEFAULT_MAX_SUBSTEPS,
         )
-        _ensure_enum(
+        _ensure_bool(
             obj,
-            "MatrixStorage",
-            "System-matrix storage configuration",
-            MATRIX_STORAGE_MODES,
-            MATRIX_STORAGE_MODES[0],
+            "SparseMatrix",
+            "Use sparse matrix storage; disabled uses dense banded storage",
+            True,
+        )
+        _ensure_bool(
+            obj,
+            "SymmetricMatrix",
+            "Store only the symmetric part of the system matrix",
+            False,
         )
         _ensure_float(
             obj,

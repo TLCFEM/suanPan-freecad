@@ -30,7 +30,8 @@ __all__ = [
     "MAX_SUBSTEP",
     "MIN_STEP_SIZE",
     "SPARSE_STORAGE",
-    "STORAGE_MODES",
+    "STORAGE_FORMATS",
+    "STORAGE_SYMMETRIES",
     "SYMMETRIC_STORAGE",
     "AnalysisDefinition",
     "AnalysisKind",
@@ -249,22 +250,25 @@ CONVERGER = ControlDefinition(
     description="Relative incremental displacement convergence test",
 )
 
-_STORAGE_FLAGS: Mapping[str, tuple[bool, bool, bool]] = {
-    "sparse": (True, False, False),
-    "banded": (False, True, False),
-    "symmetric": (False, False, True),
-    "full": (False, False, False),
-}
+STORAGE_FORMATS = ("sparse", "dense")
+"""The two storage families: sparse storage or dense (banded) storage."""
 
-STORAGE_MODES = tuple(_STORAGE_FLAGS)
+STORAGE_SYMMETRIES = ("symmetric", "asymmetric")
+"""Whether the stored matrix exploits symmetry."""
 
 
-def storage_controls(mode: str) -> dict[str, bool]:
-    """Return the solver storage flags for a named matrix-storage configuration."""
-    if mode not in _STORAGE_FLAGS:
-        raise ValueError(f"unknown matrix storage mode {mode!r}")
-    sparse, banded, symmetric = _STORAGE_FLAGS[mode]
-    return {"sparse_mat": sparse, "band_mat": banded, "symm_mat": symmetric}
+def storage_controls(*, sparse: bool, symmetric: bool) -> dict[str, bool]:
+    """Return the suanPan storage flags for the sparse/dense and symmetry switches.
+
+    suanPan selects sparse storage when ``sparse_mat`` is set.  Dense storage always assumes a
+    banded matrix, so ``band_mat`` is the inverse of ``sparse_mat``.  ``symm_mat`` is the
+    symmetric/asymmetric switch and applies to both storage families.
+    """
+    return {
+        "sparse_mat": sparse,
+        "band_mat": not sparse,
+        "symm_mat": symmetric,
+    }
 
 
 def _numeric(value: object) -> float | None:
@@ -314,12 +318,11 @@ def _control_value(values: Mapping[str, object], key: str) -> object:
 def _validate_storage(values: Mapping[str, object]) -> tuple[AnalysisProblem, ...]:
     sparse = bool(_control_value(values, "sparse_mat"))
     banded = bool(_control_value(values, "band_mat"))
-    symmetric = bool(_control_value(values, "symm_mat"))
-    if sparse and (banded or symmetric):
+    if sparse and banded:
         return (
             (
                 "lower.control.storage",
-                "sparse storage takes precedence over the enabled banded or symmetric flags",
+                "sparse and dense banded matrix storage are mutually exclusive",
             ),
         )
     return ()

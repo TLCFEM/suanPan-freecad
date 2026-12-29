@@ -8,7 +8,7 @@ import FreeCAD
 from femmesh import meshsetsgetter
 from femtools import femutils, membertools
 
-from ...catalog.analysis import ANALYSIS_PROCEDURES, STORAGE_MODES, storage_controls
+from ...catalog.analysis import ANALYSIS_PROCEDURES, storage_controls
 from ...framework.diagnostics import DiagnosticBag
 from ...framework.identity import EntityRef, OriginRef
 from ...framework.model import (
@@ -288,9 +288,15 @@ def _analysis_controls(solver: object | None, step_time: Quantity) -> Mapping[st
     substeps = getattr(solver, "MaxSubsteps", None)
     if substeps is not None:
         controls["max_substep"] = int(substeps)
-    storage = getattr(solver, "MatrixStorage", None)
-    if storage is not None and str(storage) in STORAGE_MODES:
-        controls.update(storage_controls(str(storage)))
+    sparse = getattr(solver, "SparseMatrix", None)
+    symmetric = getattr(solver, "SymmetricMatrix", None)
+    if sparse is not None or symmetric is not None:
+        controls.update(
+            storage_controls(
+                sparse=True if sparse is None else bool(sparse),
+                symmetric=False if symmetric is None else bool(symmetric),
+            )
+        )
     converger: dict[str, object] = {}
     tolerance = getattr(solver, "ConvergenceTolerance", None)
     if tolerance is not None:

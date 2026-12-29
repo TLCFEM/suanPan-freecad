@@ -14,6 +14,7 @@ import pytest
 from suanpan_fem.adapters.suanpan.backend import SuanPanBackend
 from suanpan_fem.adapters.vtk.reader import VtkXmlReader
 from suanpan_fem.application.service import AnalysisService, RunOutcome
+from suanpan_fem.catalog.analysis import storage_controls
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.framework.identity import EntityRef, OriginRef
 from suanpan_fem.framework.model import (
@@ -231,7 +232,13 @@ def test_c3d8_uniaxial_patch_has_expected_displacement_stress_and_strain(
         assert value[5] == pytest.approx(0.0, abs=1.0e-6)
 
 
-def test_custom_step_and_storage_controls_run(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("sparse", "symmetric"),
+    [(False, False), (False, True), (True, True)],
+)
+def test_custom_step_and_storage_controls_run(
+    tmp_path: Path, sparse: bool, symmetric: bool
+) -> None:
     material = MaterialAssignment(
         _ref("material", "1"),
         "linear_elastic",
@@ -270,9 +277,7 @@ def test_custom_step_and_storage_controls_run(tmp_path: Path) -> None:
                 "min_step_size": Quantity(0.05, TIME),
                 "max_step_size": Quantity(0.2, TIME),
                 "max_substep": 100,
-                "sparse_mat": False,
-                "band_mat": True,
-                "symm_mat": False,
+                **storage_controls(sparse=sparse, symmetric=symmetric),
                 "converger": {"tolerance": 1.0e-10, "iteration": 15, "print_flag": 0},
             },
         ),
@@ -286,7 +291,9 @@ def test_custom_step_and_storage_controls_run(tmp_path: Path) -> None:
     assert max(abs(value[0]) for value in fields["E"].values.values()) > 0.0
     manifest = outcome.compilation.manifest["analysis"]
     assert manifest["step_time"]["value"] == 0.8
-    assert manifest["controls"]["band_mat"]["value"] is True
+    assert manifest["controls"]["sparse_mat"]["value"] is sparse
+    assert manifest["controls"]["band_mat"]["value"] is not sparse
+    assert manifest["controls"]["symm_mat"]["value"] is symmetric
     assert manifest["controls"]["converger"]["iteration"] == 15
 
 

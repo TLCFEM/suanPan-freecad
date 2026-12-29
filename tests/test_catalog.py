@@ -156,29 +156,27 @@ def test_analysis_configuration_catalog() -> None:
     assert ANALYSIS_TYPES == ("static",)
 
 
-def test_matrix_storage_presets() -> None:
-    assert storage_controls("sparse") == {
+def test_matrix_storage_switches() -> None:
+    assert storage_controls(sparse=True, symmetric=False) == {
         "sparse_mat": True,
         "band_mat": False,
         "symm_mat": False,
     }
-    assert storage_controls("banded") == {
+    assert storage_controls(sparse=True, symmetric=True) == {
+        "sparse_mat": True,
+        "band_mat": False,
+        "symm_mat": True,
+    }
+    assert storage_controls(sparse=False, symmetric=False) == {
         "sparse_mat": False,
         "band_mat": True,
         "symm_mat": False,
     }
-    assert storage_controls("symmetric") == {
+    assert storage_controls(sparse=False, symmetric=True) == {
         "sparse_mat": False,
-        "band_mat": False,
+        "band_mat": True,
         "symm_mat": True,
     }
-    assert storage_controls("full") == {
-        "sparse_mat": False,
-        "band_mat": False,
-        "symm_mat": False,
-    }
-    with pytest.raises(ValueError, match="unknown matrix storage mode"):
-        storage_controls("unknown")
 
 
 def test_declared_output_support_matches_kinematics() -> None:

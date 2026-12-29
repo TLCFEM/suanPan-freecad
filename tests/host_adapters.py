@@ -202,7 +202,8 @@ def _check_solver_properties() -> None:
         _check(solver.MinimumStepSize == 1.0e-8, "unexpected default MinimumStepSize")
         _check(solver.MaximumStepSize == 0.0, "MaximumStepSize must default to the step time")
         _check(solver.MaxSubsteps == 1000, "unexpected default MaxSubsteps")
-        _check(solver.MatrixStorage == "sparse", "MatrixStorage must default to sparse")
+        _check(solver.SparseMatrix is True, "SparseMatrix must default to sparse storage")
+        _check(solver.SymmetricMatrix is False, "SymmetricMatrix must default to asymmetric")
         _check(solver.ConvergenceTolerance == 1.0e-10, "unexpected convergence tolerance")
         _check(solver.MaxIterations == 20, "unexpected default MaxIterations")
         _check(solver.ConvergerPrint is True, "ConvergerPrint must default to True")
@@ -230,7 +231,8 @@ def _check_analysis_configuration() -> None:
         solver.MinimumStepSize = 1.0e-4
         solver.MaximumStepSize = 0.0
         solver.MaxSubsteps = 250
-        solver.MatrixStorage = "banded"
+        solver.SparseMatrix = False
+        solver.SymmetricMatrix = True
         solver.ConvergenceTolerance = 1.0e-8
         solver.MaxIterations = 12
         solver.ConvergerPrint = False
@@ -255,9 +257,9 @@ def _check_analysis_configuration() -> None:
             "MaximumStepSize zero must follow the step time",
         )
         _check(controls["max_substep"] == 250, "MaxSubsteps was not extracted")
-        _check(controls["sparse_mat"] is False, "banded storage kept sparse enabled")
-        _check(controls["band_mat"] is True, "banded storage was not selected")
-        _check(controls["symm_mat"] is False, "banded storage enabled symmetry")
+        _check(controls["sparse_mat"] is False, "dense storage kept sparse enabled")
+        _check(controls["band_mat"] is True, "dense storage must assume banded storage")
+        _check(controls["symm_mat"] is True, "symmetric storage was not selected")
         _check(
             controls["converger"]["tolerance"] == 1.0e-8,
             "convergence tolerance was not extracted",

@@ -106,7 +106,8 @@ command and the `set`/`converger` commands that follow it.
 | `MinimumStepSize` | `set min_step_size` | `1e-8 s` |
 | `MaximumStepSize` | `set max_step_size` | `0 s` (uses `StepTime`) |
 | `MaxSubsteps` | `set max_iteration` | `1000` |
-| `MatrixStorage` | `set sparse_mat` / `set band_mat` / `set symm_mat` | `sparse` |
+| `SparseMatrix` | `set sparse_mat` / `set band_mat` | on (sparse) |
+| `SymmetricMatrix` | `set symm_mat` | off (asymmetric) |
 | `ConvergenceTolerance` | `converger RelIncreDisp` tolerance | `1e-10` |
 | `MaxIterations` | `converger RelIncreDisp` iteration limit | `20` |
 | `ConvergerPrint` | `converger RelIncreDisp` print flag | on |
@@ -115,11 +116,12 @@ Step time and step sizes are time quantities in seconds. An initial or maximum s
 follows `StepTime`, so changing the step period keeps the step a single increment until smaller
 substeps are requested. Loads use suanPan's default ramp, which reaches full magnitude after one
 second of pseudo-time: a shorter step period applies a proportional load, while a longer period
-applies the full load in the first increment. `MatrixStorage` is a preset for the three storage
-flags: `sparse`, `banded`, `symmetric`, and `full` map to consistent `sparse_mat`/`band_mat`/
-`symm_mat` combinations. Mutually exclusive storage flags, unknown controls, and inconsistent step
-sizes are reported as diagnostics instead of being silently resolved. The compiled manifest records
-the step kind, period, and the resolved control values.
+applies the full load in the first increment. Matrix storage has two independent switches:
+`SparseMatrix` selects sparse storage when enabled and dense storage otherwise, and dense storage
+always assumes a banded matrix (`set band_mat true`); `SymmetricMatrix` selects symmetric storage
+over asymmetric storage in either category. Mutually exclusive sparse/banded flags, unknown
+controls, and inconsistent step sizes are reported as diagnostics instead of being silently
+resolved. The compiled manifest records the step kind, period, and the resolved control values.
 
 New procedures are declared in `suanpan_fem/catalog/analysis.py`. An `AnalysisDefinition`
 declares the suanPan step command, an optional step-time field, the control commands emitted after

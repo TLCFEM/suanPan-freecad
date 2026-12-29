@@ -137,6 +137,29 @@ def test_analysis_configuration_rejects_unknown_control() -> None:
     assert "lower.control.unknown" in {item.code for item in info.value.diagnostics}
 
 
+def test_analysis_configuration_storage_switch_variants() -> None:
+    from suanpan_fem.catalog.analysis import storage_controls
+
+    base = hexa8_snapshot()
+    cases = (
+        (True, False, "set sparse_mat true", "set band_mat false", "set symm_mat false"),
+        (True, True, "set sparse_mat true", "set band_mat false", "set symm_mat true"),
+        (False, False, "set sparse_mat false", "set band_mat true", "set symm_mat false"),
+        (False, True, "set sparse_mat false", "set band_mat true", "set symm_mat true"),
+    )
+    for sparse, symmetric, *expected in cases:
+        snapshot = replace(
+            base,
+            analysis=replace(
+                base.analysis,
+                controls=storage_controls(sparse=sparse, symmetric=symmetric),
+            ),
+        )
+        lines = compile_snapshot(snapshot, CATALOG).deck.splitlines()
+        for line in expected:
+            assert line in lines
+
+
 def test_analysis_configuration_rejects_conflicting_storage_flags() -> None:
     base = hexa8_snapshot()
     snapshot = replace(

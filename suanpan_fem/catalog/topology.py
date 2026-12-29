@@ -172,8 +172,9 @@ class FacetDefinition:
 class TopologyDefinition:
     """Reference topology and the permutations connecting host, solver, and VTK order.
 
-    Canonical order is the host (FreeCAD) mesh order. All permutations map *from* the external
-    ordering *to* canonical position, so ``canonical[permutation[index]] = external[index]``.
+    Canonical order is the internal positive element order used by facet definitions and solver
+    commands. All permutations map *from* the external ordering *to* canonical position, so
+    ``canonical[permutation[index]] = external[index]``.
     """
 
     key: str
@@ -319,7 +320,7 @@ TETRA4 = TopologyDefinition(
     node_count=4,
     domain_dimension=3,
     vtk_cell_types=(10,),
-    host_to_canonical=_IDENTITY_4,
+    host_to_canonical=(0, 2, 1, 3),
     solver_to_canonical=_IDENTITY_4,
     vtk_to_canonical=_reverse(4),
     facets=(

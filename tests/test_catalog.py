@@ -10,7 +10,7 @@ from suanpan_fem.catalog.analysis import (
     storage_controls,
 )
 from suanpan_fem.catalog.registry import CATALOG
-from suanpan_fem.catalog.topology import HEXA20, QUAD8, TRIA6
+from suanpan_fem.catalog.topology import HEXA20, QUAD8, TETRA4, TRIA6
 from suanpan_fem.framework.fields import REQUIRED
 from suanpan_fem.framework.units import TIME, Quantity, megapascal
 
@@ -23,6 +23,35 @@ def test_catalog_validates_without_diagnostics() -> None:
 def test_catalog_fingerprint_is_stable() -> None:
     assert CATALOG.fingerprint() == CATALOG.fingerprint()
     assert len(CATALOG.fingerprint()) == 64
+
+
+def _signed_tetra_volume(points: list[tuple[float, float, float]]) -> float:
+    p0, p1, p2, p3 = points
+    a = tuple(p1[index] - p0[index] for index in range(3))
+    b = tuple(p2[index] - p0[index] for index in range(3))
+    c = tuple(p3[index] - p0[index] for index in range(3))
+    cross = (
+        b[1] * c[2] - b[2] * c[1],
+        b[2] * c[0] - b[0] * c[2],
+        b[0] * c[1] - b[1] * c[0],
+    )
+    return (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0
+
+
+def test_tetra4_host_permutation_flips_the_signed_volume() -> None:
+    coordinates = {
+        1: (0.0, 0.0, 0.0),
+        2: (1.0, 0.0, 0.0),
+        3: (0.0, 1.0, 0.0),
+        4: (1.0, 0.0, 1.0),
+    }
+    # FreeCAD's node order for this positively oriented tetrahedron is ``(1, 3, 2, 4)``,
+    # which reverses the canonical orientation used by the solver.
+    host_order = (1, 3, 2, 4)
+    canonical_order = TETRA4.connectivity_from_host(host_order)
+    assert canonical_order == (1, 2, 3, 4)
+    assert _signed_tetra_volume([coordinates[node] for node in host_order]) < 0.0
+    assert _signed_tetra_volume([coordinates[node] for node in canonical_order]) > 0.0
 
 
 @pytest.mark.parametrize("key", sorted(CATALOG.topologies))

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 import FreeCAD
 
+from ...catalog.registry import CATALOG
 from ...framework.diagnostics import DiagnosticBag
 from ...framework.identity import EntityRef, OriginRef
 from ...framework.model import CellRecord, MeshSnapshot, NodeRecord
@@ -156,18 +157,20 @@ def extract_mesh(
                 _origin(document, mesh_obj, str(element_id)),
             )
             continue
+        topology = CATALOG.topology(topology_key)
+        canonical_nodes = topology.connectivity_from_host(host_nodes)
         cell_key = str(element_id)
         cells.append(
             CellRecord(
                 EntityRef("cell", cell_key, _origin(document, mesh_obj, str(element_id))),
                 topology_key,
                 element_id,
-                tuple(_node_key(node) for node in host_nodes),
+                tuple(_node_key(node) for node in canonical_nodes),
                 _origin(document, mesh_obj, str(element_id)),
             )
         )
         topology_by_cell[cell_key] = topology_key
-        used_nodes.update(host_nodes)
+        used_nodes.update(canonical_nodes)
 
     if not cells:
         bag.error(

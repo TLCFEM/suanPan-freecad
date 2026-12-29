@@ -74,7 +74,7 @@ class NodeRecord:
 
 @dataclass(frozen=True, slots=True)
 class CellRecord:
-    """A mesh cell in canonical (host) node order."""
+    """A mesh cell in canonical node order (positive orientation for volumes)."""
 
     id: EntityRef
     topology_key: str

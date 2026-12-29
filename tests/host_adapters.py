@@ -29,6 +29,23 @@ def _check(condition: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
+def _signed_tetra_volume(
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    p2: tuple[float, float, float],
+    p3: tuple[float, float, float],
+) -> float:
+    a = tuple(p1[index] - p0[index] for index in range(3))
+    b = tuple(p2[index] - p0[index] for index in range(3))
+    c = tuple(p3[index] - p0[index] for index in range(3))
+    cross = (
+        b[1] * c[2] - b[2] * c[1],
+        b[2] * c[0] - b[0] * c[2],
+        b[0] * c[1] - b[1] * c[0],
+    )
+    return (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0
+
+
 def _face_nodes(topology: str) -> list[tuple[float, float, float]]:
     if topology == "tria6":
         return [
@@ -714,6 +731,16 @@ def _check_mooney_example() -> None:
         )
         _check(snapshot.mesh.dimension == 3, "Mooney-Rivlin example mesh must be 3D")
         _check(snapshot.materials[0].law_key == "mooney_rivlin", "example material law")
+        coordinates = {node.key: node.coordinates for node in snapshot.mesh.nodes}
+        inverted = [
+            cell.key
+            for cell in snapshot.mesh.cells
+            if _signed_tetra_volume(*(coordinates[key] for key in cell.node_ids)) <= 0.0
+        ]
+        _check(
+            not inverted,
+            f"Mooney-Rivlin example has {len(inverted)} inverted C3D4 cells after extraction",
+        )
         controls = snapshot.analysis.controls
         _check(controls["fixed_step_size"] is True, "example fixed-step control")
         _check(math.isclose(controls["ini_step_size"].value, 0.01), "example initial-size control")
@@ -725,6 +752,20 @@ def _check_mooney_example() -> None:
             "example deck lost the Mooney-Rivlin material",
         )
         _check(any(line.startswith("element C3D4 ") for line in lines), "example must use C3D4")
+        deck_nodes = {
+            parts[1]: tuple(float(value) for value in parts[2:5])
+            for parts in (line.split() for line in lines if line.startswith("node "))
+        }
+        inverted_deck = [
+            line
+            for line in lines
+            if line.startswith("element C3D4 ")
+            and _signed_tetra_volume(*(deck_nodes[tag] for tag in line.split()[3:7])) <= 0.0
+        ]
+        _check(
+            not inverted_deck,
+            f"example deck has {len(inverted_deck)} inverted C3D4 elements",
+        )
         _check("step static 1" in lines, "example deck lost the step time")
         _check("set fixed_step_size true" in lines, "example deck lost fixed stepping")
         _check("set ini_step_size 0.01" in lines, "example deck lost the initial step size")

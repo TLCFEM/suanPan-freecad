@@ -289,11 +289,12 @@ FreeCAD-free and directly testable.
 ### Units and conventions
 
 Framework values are SI (`m`, `N`, `Pa`, `kg/m³`) and are converted at the FreeCAD boundary
-(`mm`, `MPa`). Element node order follows the FreeCAD host mesh, which is the canonical order;
-solver decks preserve that order and VTK output is mapped back by node set and cell topology.
-Stress and strain use suanPan's `[xx, yy, zz, xy, yz, xz]` storage order, which is reordered to
-FreeCAD's `[xx, yy, zz, xy, xz, yz]` during recovery. Compiled decks contain no timestamps or
-absolute temporary paths.
+(`mm`, `MPa`). Extraction converts the FreeCAD host mesh into the canonical node order used by the
+solver; volume elements are stored with positive orientation, so tension produces tensile stress
+and strain. Solver decks preserve that order and VTK output is mapped back by node set and cell
+topology. Stress and strain use suanPan's `[xx, yy, zz, xy, yz, xz]` storage order, which is
+reordered to FreeCAD's `[xx, yy, zz, xy, xz, yz]` during recovery. Compiled decks contain no
+timestamps or absolute temporary paths.
 
 ### Validation
 

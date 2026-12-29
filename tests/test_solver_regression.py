@@ -733,6 +733,69 @@ def test_c3d4_tetrahedron_uniaxial_reports_all_fields(tmp_path: Path) -> None:
         assert value[2] == pytest.approx(-0.0003, rel=1.0e-5)
 
 
+def test_c3d4_nodal_tension_stretches_the_host_order_tetrahedron(tmp_path: Path) -> None:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (0.0, 1.0, 0.0),
+        "3": (0.0, 0.0, 1.0),
+        "4": (1.0, 0.5, 0.5),
+    }
+    topology = CATALOG.topology("tetra4")
+    # ``(1, 3, 2, 4)`` is the inverted FreeCAD node order of a positively oriented
+    # tetrahedron; extraction must convert it to the solver's positive order.
+    canonical = topology.connectivity_from_host((1, 3, 2, 4))
+    mesh = MeshSnapshot(
+        "mesh",
+        3,
+        _nodes(coordinates),
+        (
+            CellRecord(
+                _ref("cell", "1"),
+                "tetra4",
+                1,
+                tuple(str(node) for node in canonical),
+                ORIGIN,
+            ),
+        ),
+    )
+    active = ("UX", "UY", "UZ")
+    supports = (
+        _support("fixed", "fixed", ("1", "2", "3"), tuple((dof, 0.0) for dof in active), active),
+    )
+    loads = (
+        LoadCondition(
+            _ref("load", "1"),
+            "nodal_force",
+            (NodalLoad("4", Vector3(1.0e6, 0.0, 0.0), ORIGIN),),
+            ORIGIN,
+        ),
+    )
+    analysis = AnalysisSettings(
+        "linear_static",
+        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
+        3,
+    )
+    snapshot = DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        mesh,
+        (),
+        (_material(),),
+        (),
+        supports,
+        loads,
+        analysis,
+        SolverPreferences("suanPan"),
+    )
+    outcome = _run(snapshot, tmp_path)
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    for node in ("1", "2", "3"):
+        assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
+    assert fields["U"].values["4"][0] > 0.0
+    assert all(value[0] > 0.0 for value in fields["S"].values.values())
+    assert all(value[0] > 0.0 for value in fields["E"].values.values())
+
+
 @pytest.mark.parametrize("nlgeom", [False, True])
 def test_c3d20_quadratic_solid_uniaxial_patch(tmp_path: Path, nlgeom: bool) -> None:
     coordinates = {

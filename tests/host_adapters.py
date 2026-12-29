@@ -523,6 +523,165 @@ def _check_shell_and_quadratic_extraction() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_nonlinear_material_extraction() -> None:
+    import FreeCAD
+    import ObjectsFem
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+
+    # A linked nonlinear object turns the base material into BilinearJ2.
+    document, analysis = _volume_document("hexa20")
+    try:
+        material = document.getObject("Material")
+        nonlinear = ObjectsFem.makeMaterialMechanicalNonlinear(document, material)
+        nonlinear.YieldPoints = ["240 MPa, 0.0", "270 MPa, 0.025"]
+        nonlinear.MaterialModelNonlinearity = "kinematic hardening"
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "bilinear extraction diagnostics")
+        assignment = snapshot.materials[0]
+        _check(assignment.law_key == "bilinear_j2", "linked nonlinearity did not select BilinearJ2")
+        _check(
+            math.isclose(assignment.parameters["young_modulus"].value, 210.0e9),
+            "bilinear Young's modulus is wrong",
+        )
+        _check(
+            math.isclose(assignment.parameters["yield_stress"].value, 240.0e6),
+            "bilinear yield stress is wrong",
+        )
+        _check(
+            math.isclose(assignment.parameters["hardening_ratio"], 1200.0 / 211200.0),
+            "bilinear hardening ratio is wrong",
+        )
+        _check(assignment.parameters["beta"] == 0.0, "kinematic hardening must set beta to zero")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    # BilinearJ2 defines its initial yield stress at zero plastic strain.
+    document, analysis = _volume_document("hexa20")
+    try:
+        material = document.getObject("Material")
+        nonlinear = ObjectsFem.makeMaterialMechanicalNonlinear(document, material)
+        nonlinear.YieldPoints = ["240 MPa, 0.001", "270 MPa, 0.026"]
+        document.recompute()
+        _, diagnostics = extract_snapshot(document, analysis)
+        codes = {item.code for item in diagnostics}
+        _check("freecad.material.yield" in codes, "nonzero initial plastic strain was accepted")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    hyperelastic = (
+        (
+            {
+                "MaterialLaw": "MooneyRivlin",
+                "C10": "1 MPa",
+                "C01": "0.5 MPa",
+                "D1": "1e-8 1/Pa",
+            },
+            "mooney_rivlin",
+        ),
+        (
+            {
+                "HyperelasticModel": "Yeoh",
+                "C10": "1 MPa",
+                "C20": "-0.2 MPa",
+                "C30": "0.02 MPa",
+                "D1": "1e-8 1/Pa",
+                "D2": "2e-8 1/Pa",
+                "D3": "3e-8 1/Pa",
+            },
+            "yeoh",
+        ),
+        (
+            {"MaterialLaw": "BlatzKo", "YoungsModulus": "10 MPa", "PoissonRatio": "0.45"},
+            "blatz_ko",
+        ),
+    )
+    for parameters, law in hyperelastic:
+        document, analysis = _volume_document("hexa20")
+        try:
+            material = document.getObject("Material")
+            material.Material = {"Name": "Rubber", **parameters}
+            document.recompute()
+            snapshot, diagnostics = extract_snapshot(document, analysis)
+            _check([item.render() for item in diagnostics] == [], f"{law} extraction diagnostics")
+            _check(snapshot.materials[0].law_key == law, f"{law} was not selected")
+        finally:
+            FreeCAD.closeDocument(document.Name)
+
+    # Hyperelastic constants reach the framework in solver units.
+    document, analysis = _volume_document("hexa20")
+    try:
+        material = document.getObject("Material")
+        material.Material = {
+            "Name": "Rubber",
+            "HyperelasticModel": "MooneyRivlin",
+            "C10": "1 MPa",
+            "C01": "0.5 MPa",
+            "D1": "1e-8 1/Pa",
+            "Density": "1000 kg/m^3",
+        }
+        document.recompute()
+        snapshot, _ = extract_snapshot(document, analysis)
+        parameters = snapshot.materials[0].parameters
+        _check(math.isclose(parameters["a10"].value, 1.0e6), "Mooney-Rivlin C10 is wrong")
+        _check(math.isclose(parameters["a01"].value, 5.0e5), "Mooney-Rivlin C01 is wrong")
+        _check(math.isclose(parameters["bulk_modulus"].value, 2.0e8), "Mooney-Rivlin K is wrong")
+        _check(math.isclose(parameters["density"].value, 1000.0), "Mooney-Rivlin density is wrong")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    # A plane model space injects the wrapper selection for 2D hyperelastic materials.
+    document, analysis = _face_document("quad4", model_space="plane stress")
+    try:
+        material = document.getObject("Material")
+        material.Material = {
+            "Name": "Rubber",
+            "HyperelasticModel": "Yeoh",
+            "C10": "1 MPa",
+            "D1": "1e-8 1/Pa",
+        }
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "2D Yeoh extraction diagnostics")
+        assignment = snapshot.materials[0]
+        _check(assignment.law_key == "yeoh", "2D Yeoh was not selected")
+        _check(assignment.parameters["plane_type"] == 0, "2D Yeoh lost its plane type")
+        _check(len(assignment.parameters["a0"]) == 1, "2D Yeoh lost its constants")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    # An empty model marker on an elastic card must not override the elastic law.
+    document, analysis = _volume_document("hexa20")
+    try:
+        material = document.getObject("Material")
+        material.Material = {
+            "Name": "Steel",
+            "YoungsModulus": "210000 MPa",
+            "PoissonRatio": "0.3",
+            "Yeoh": "",
+        }
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "empty model marker diagnostics")
+        _check(snapshot.materials[0].law_key == "linear_elastic", "empty model marker changed law")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    # Incomplete hyperelastic cards report their missing constants instead of guessing.
+    document, analysis = _volume_document("hexa20")
+    try:
+        material = document.getObject("Material")
+        material.Material = {"Name": "Rubber", "HyperelasticModel": "Yeoh"}
+        document.recompute()
+        _, diagnostics = extract_snapshot(document, analysis)
+        codes = {item.code for item in diagnostics}
+        _check(
+            "freecad.material.parameter" in codes, "missing hyperelastic constants were accepted"
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 def _check_export_input() -> None:
     import FreeCAD
     from suanpan_fem.adapters.freecad.hostrun import export_model_input
@@ -687,6 +846,7 @@ def main() -> int:
         _check_solver_properties()
         _check_analysis_configuration()
         _check_shell_and_quadratic_extraction()
+        _check_nonlinear_material_extraction()
         _check_line_extraction()
         _check_export_input()
         _check_publication("tria6", _face_nodes("tria6"))

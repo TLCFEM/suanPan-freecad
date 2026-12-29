@@ -16,6 +16,9 @@ from ...framework.model import (
     Vector3,
 )
 from ...framework.units import (
+    DENSITY,
+    PRESSURE,
+    Quantity,
     kilogram_per_cubic_metre,
     metre,
     pascal,
@@ -71,19 +74,542 @@ def _element_ids(femobj: Mapping[str, object], key: str) -> list[str]:
     return identifiers
 
 
-def _material_parameters(obj: object) -> dict[str, object]:
-    material: Mapping[str, object] = dict(getattr(obj, "Material", {}) or {})
+_INVERSE_PRESSURE = "1/Pa"
+
+_LAW_ALIASES = {
+    "linear": "linear_elastic",
+    "linearelastic": "linear_elastic",
+    "bilinearj2": "bilinear_j2",
+    "j2": "bilinear_j2",
+    "blatzko": "blatz_ko",
+    "blatz": "blatz_ko",
+    "mooneyrivlin": "mooney_rivlin",
+    "mooney": "mooney_rivlin",
+    "yeoh": "yeoh",
+}
+
+_HYPERELASTIC_LAWS = {"blatz_ko", "mooney_rivlin", "yeoh"}
+
+_REQUIRED_PARAMETERS = {
+    "linear_elastic": ("young_modulus",),
+    "bilinear_j2": ("young_modulus", "poissons_ratio", "yield_stress"),
+    "blatz_ko": ("young_modulus", "poissons_ratio"),
+    "mooney_rivlin": ("bulk_modulus", "a10", "a01"),
+    "yeoh": ("a0", "a1"),
+}
+
+
+def _normalise_token(value: object) -> str:
+    return "".join(character for character in str(value).lower() if character.isalnum())
+
+
+def _material_label(obj: object, fallback: object) -> str:
+    return str(getattr(obj, "Label", None) or getattr(obj, "Name", None) or fallback)
+
+
+def _lookup(material: Mapping[str, object], keys: Sequence[str]) -> tuple[str, object] | None:
+    for key in keys:
+        if key in material:
+            return key, material[key]
+    normalised = {_normalise_token(key): key for key in material}
+    for key in keys:
+        candidate = normalised.get(_normalise_token(key))
+        if candidate is not None:
+            return candidate, material[candidate]
+    return None
+
+
+def _quantity_parameter(
+    material: Mapping[str, object],
+    keys: Sequence[str],
+    unit: str,
+    dimension: object,
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+    *,
+    required: bool,
+) -> Quantity | None:
+    pair = _lookup(material, keys)
+    if pair is None or pair[1] in (None, ""):
+        if required:
+            bag.error(
+                "freecad.material.parameter",
+                f"material {label!r} requires parameter {keys[0]!r}",
+                origin,
+            )
+        return None
+    key, raw = pair
+    try:
+        value = float(FreeCAD.Units.Quantity(raw).getValueAs(unit))
+    except Exception:
+        bag.error(
+            "freecad.material.parameter",
+            f"material {label!r} parameter {key!r} must be a quantity in {unit!r}",
+            origin,
+        )
+        return None
+    return Quantity(value, dimension)
+
+
+def _real_parameter(
+    material: Mapping[str, object],
+    keys: Sequence[str],
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+    *,
+    required: bool,
+) -> float | None:
+    pair = _lookup(material, keys)
+    if pair is None or pair[1] in (None, ""):
+        if required:
+            bag.error(
+                "freecad.material.parameter",
+                f"material {label!r} requires parameter {keys[0]!r}",
+                origin,
+            )
+        return None
+    key, raw = pair
+    try:
+        return _number(raw)
+    except Exception:
+        bag.error(
+            "freecad.material.parameter",
+            f"material {label!r} parameter {key!r} must be a real number",
+            origin,
+        )
+        return None
+
+
+def _density_parameter(
+    material: Mapping[str, object],
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+) -> Quantity | None:
+    density = _quantity_parameter(
+        material,
+        ("Density", "density"),
+        "kg/m^3",
+        DENSITY,
+        label,
+        origin,
+        bag,
+        required=False,
+    )
+    if density is None:
+        return None
+    return kilogram_per_cubic_metre.quantity(density.value)
+
+
+def _elastic_parameters(
+    material: Mapping[str, object],
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+    *,
+    required: bool,
+) -> dict[str, object]:
     parameters: dict[str, object] = {}
-    if "YoungsModulus" in material:
-        young = FreeCAD.Units.Quantity(material["YoungsModulus"]).getValueAs("Pa")
-        parameters["young_modulus"] = pascal.quantity(young)
-    if "PoissonRatio" in material:
-        parameters["poissons_ratio"] = _number(material["PoissonRatio"])
-    density = material.get("Density")
-    if density not in (None, ""):
-        rho = FreeCAD.Units.Quantity(density).getValueAs("kg/m^3")
-        parameters["density"] = kilogram_per_cubic_metre.quantity(rho)
+    young = _quantity_parameter(
+        material,
+        ("YoungsModulus", "young_modulus"),
+        "Pa",
+        PRESSURE,
+        label,
+        origin,
+        bag,
+        required=required,
+    )
+    if young is not None:
+        parameters["young_modulus"] = pascal.quantity(young.value)
+    poisson = _real_parameter(
+        material,
+        ("PoissonRatio", "poissons_ratio"),
+        label,
+        origin,
+        bag,
+        required=required,
+    )
+    if poisson is not None:
+        parameters["poissons_ratio"] = poisson
+    density = _density_parameter(material, label, origin, bag)
+    if density is not None:
+        parameters["density"] = density
     return parameters
+
+
+def _yield_point(
+    entry: str, label: str, origin: OriginRef, bag: DiagnosticBag
+) -> tuple[float, float] | None:
+    parts = [part.strip() for part in entry.split(",")]
+    if len(parts) != 2 or not all(parts):
+        bag.error(
+            "freecad.material.yield",
+            f"material {label!r} yield point {entry!r} must be 'stress, plastic strain'",
+            origin,
+        )
+        return None
+    stress_text, strain_text = parts
+    try:
+        quantity = FreeCAD.Units.Quantity(stress_text)
+        stress = float(quantity.getValueAs("Pa"))
+    except Exception:
+        try:
+            stress = float(stress_text) * 1.0e6
+        except ValueError:
+            bag.error(
+                "freecad.material.yield",
+                f"material {label!r} yield stress {stress_text!r} is not a pressure",
+                origin,
+            )
+            return None
+        bag.warning(
+            "freecad.material.units",
+            f"material {label!r} yield stress {stress_text!r} has no unit; assumed MPa",
+            origin,
+        )
+    try:
+        strain = _number(strain_text)
+    except Exception:
+        bag.error(
+            "freecad.material.yield",
+            f"material {label!r} plastic strain {strain_text!r} is not a number",
+            origin,
+        )
+        return None
+    return stress, strain
+
+
+def _bilinear_parameters(
+    material: Mapping[str, object],
+    nonlinear: object | None,
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+) -> dict[str, object]:
+    parameters = _elastic_parameters(material, label, origin, bag, required=True)
+    if nonlinear is None:
+        yield_stress = _quantity_parameter(
+            material,
+            ("YieldStress", "yield_stress"),
+            "Pa",
+            PRESSURE,
+            label,
+            origin,
+            bag,
+            required=True,
+        )
+        if yield_stress is not None:
+            parameters["yield_stress"] = pascal.quantity(yield_stress.value)
+        hardening = _real_parameter(
+            material,
+            ("HardeningRatio", "hardening_ratio"),
+            label,
+            origin,
+            bag,
+            required=False,
+        )
+        if hardening is not None:
+            parameters["hardening_ratio"] = hardening
+        beta = _real_parameter(
+            material,
+            ("HardeningBeta", "Beta", "beta"),
+            label,
+            origin,
+            bag,
+            required=False,
+        )
+        if beta is not None:
+            parameters["beta"] = beta
+        return parameters
+
+    model = str(getattr(nonlinear, "MaterialModelNonlinearity", "") or "")
+    if model == "isotropic hardening":
+        parameters["beta"] = 1.0
+    elif model == "kinematic hardening":
+        parameters["beta"] = 0.0
+    else:
+        bag.error(
+            "freecad.material.yield",
+            f"material {label!r} has unsupported nonlinear model {model!r}",
+            origin,
+        )
+
+    entries = [
+        str(entry).strip()
+        for entry in getattr(nonlinear, "YieldPoints", ()) or ()
+        if str(entry).strip()
+    ]
+    points = [point for entry in entries if (point := _yield_point(entry, label, origin, bag))]
+    if not points:
+        bag.error(
+            "freecad.material.yield",
+            f"material {label!r} has no usable yield points",
+            origin,
+        )
+        return parameters
+    if len(points) > 2:
+        bag.error(
+            "freecad.material.yield",
+            f"material {label!r} has {len(points)} yield points; BilinearJ2 supports one "
+            "initial yield point and at most one hardening point",
+            origin,
+        )
+        return parameters
+
+    if abs(points[0][1]) > 1.0e-12:
+        bag.error(
+            "freecad.material.yield",
+            f"material {label!r} initial yield point must have zero plastic strain",
+            origin,
+        )
+        return parameters
+    if len(points) == 1:
+        yield_stress, hardening_modulus = points[0][0], 0.0
+    else:
+        (stress_a, _), (stress_b, strain_b) = points
+        if strain_b <= 0.0:
+            bag.error(
+                "freecad.material.yield",
+                f"material {label!r} yield points must have increasing plastic strain",
+                origin,
+            )
+            return parameters
+        hardening_modulus = (stress_b - stress_a) / strain_b
+        yield_stress = stress_a
+    if hardening_modulus < 0.0:
+        bag.error(
+            "freecad.material.yield",
+            f"material {label!r} yield points imply softening, which BilinearJ2 cannot represent",
+            origin,
+        )
+        return parameters
+    if yield_stress <= 0.0:
+        bag.error(
+            "freecad.material.yield",
+            f"material {label!r} yield points imply a non-positive initial yield stress",
+            origin,
+        )
+        return parameters
+
+    parameters["yield_stress"] = pascal.quantity(yield_stress)
+    young = parameters.get("young_modulus")
+    if isinstance(young, Quantity):
+        ratio = hardening_modulus / (young.value + hardening_modulus)
+        parameters["hardening_ratio"] = ratio
+    return parameters
+
+
+def _has_value(material: Mapping[str, object], keys: Sequence[str]) -> bool:
+    pair = _lookup(material, keys)
+    return pair is not None and pair[1] not in (None, "")
+
+
+def _first_present(material: Mapping[str, object], keys: Sequence[str]) -> bool:
+    return any(_lookup(material, (key,)) is not None for key in keys)
+
+
+def _declared_law(
+    material: Mapping[str, object],
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+) -> str | None:
+    pair = _lookup(material, ("MaterialLaw", "ConstitutiveLaw", "SuanPanMaterialLaw"))
+    if pair is not None and pair[1] not in (None, ""):
+        key, raw = pair
+        law = _LAW_ALIASES.get(_normalise_token(raw))
+        if law is None:
+            bag.error(
+                "freecad.material.model",
+                f"material {label!r} parameter {key!r} selects unsupported law {raw!r}",
+                origin,
+            )
+        return law
+    pair = _lookup(material, ("HyperelasticModel",))
+    if pair is not None and pair[1] not in (None, ""):
+        key, raw = pair
+        law = _LAW_ALIASES.get(_normalise_token(raw))
+        if law not in _HYPERELASTIC_LAWS:
+            bag.error(
+                "freecad.material.model",
+                f"material {label!r} parameter {key!r} selects unsupported hyperelastic "
+                f"model {raw!r}",
+                origin,
+            )
+            return None
+        return law
+    elastic = _has_value(material, ("YoungsModulus", "young_modulus"))
+    for key in material:
+        law = _LAW_ALIASES.get(_normalise_token(key))
+        if law in _HYPERELASTIC_LAWS and (not elastic or _has_value(material, (key,))):
+            return law
+    if _first_present(material, ("C01", "a01")):
+        return "mooney_rivlin"
+    if _first_present(material, ("C20", "C30", "a20", "a30")):
+        return "yeoh"
+    return "linear_elastic"
+
+
+def _constant_list(
+    material: Mapping[str, object],
+    keys: Sequence[str],
+    unit: str,
+    dimension: object,
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+    *,
+    required: bool,
+    inverse: bool = False,
+) -> list[Quantity]:
+    values: list[Quantity] = []
+    missing_seen = False
+    for key in keys:
+        pair = _lookup(material, (key,))
+        if pair is None or pair[1] in (None, ""):
+            missing_seen = True
+            continue
+        if missing_seen:
+            bag.error(
+                "freecad.material.parameter",
+                f"material {label!r} supplies {key!r} while an earlier constant is missing",
+                origin,
+            )
+            return values
+        raw = pair[1]
+        try:
+            number = float(FreeCAD.Units.Quantity(raw).getValueAs(unit))
+        except Exception:
+            bag.error(
+                "freecad.material.parameter",
+                f"material {label!r} parameter {key!r} must be a quantity in {unit!r}",
+                origin,
+            )
+            return values
+        if inverse:
+            if number <= 0.0:
+                bag.error(
+                    "freecad.material.parameter",
+                    f"material {label!r} parameter {key!r} must be positive",
+                    origin,
+                )
+                return values
+            values.append(Quantity(1.0 / number, dimension))
+        else:
+            values.append(Quantity(number, dimension))
+    if required and not values:
+        bag.error(
+            "freecad.material.parameter",
+            f"material {label!r} requires at least one of {tuple(keys)!r}",
+            origin,
+        )
+    return values
+
+
+def _hyperelastic_parameters(
+    law: str,
+    material: Mapping[str, object],
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+) -> dict[str, object]:
+    if law == "blatz_ko":
+        return _elastic_parameters(material, label, origin, bag, required=True)
+    parameters: dict[str, object] = {}
+    if law == "mooney_rivlin":
+        c10 = _quantity_parameter(
+            material, ("C10", "a10"), "Pa", PRESSURE, label, origin, bag, required=True
+        )
+        c01 = _quantity_parameter(
+            material, ("C01", "a01"), "Pa", PRESSURE, label, origin, bag, required=True
+        )
+        d1 = _quantity_parameter(
+            material,
+            ("D1",),
+            _INVERSE_PRESSURE,
+            PRESSURE,
+            label,
+            origin,
+            bag,
+            required=True,
+        )
+        if c10 is not None:
+            parameters["a10"] = pascal.quantity(c10.value)
+        if c01 is not None:
+            parameters["a01"] = pascal.quantity(c01.value)
+        if d1 is not None and d1.value > 0.0:
+            parameters["bulk_modulus"] = pascal.quantity(2.0 / d1.value)
+        elif d1 is not None:
+            bag.error(
+                "freecad.material.parameter",
+                f"material {label!r} parameter 'D1' must be positive",
+                origin,
+            )
+        density = _density_parameter(material, label, origin, bag)
+        if density is not None:
+            parameters["density"] = density
+        return parameters
+
+    a0 = _constant_list(
+        material,
+        ("C10", "C20", "C30"),
+        "Pa",
+        PRESSURE,
+        label,
+        origin,
+        bag,
+        required=True,
+    )
+    a1 = _constant_list(
+        material,
+        ("D1", "D2", "D3"),
+        _INVERSE_PRESSURE,
+        PRESSURE,
+        label,
+        origin,
+        bag,
+        required=True,
+        inverse=True,
+    )
+    if a0:
+        parameters["a0"] = tuple(a0)
+    if a1:
+        parameters["a1"] = tuple(a1)
+    density = _density_parameter(material, label, origin, bag)
+    if density is not None:
+        parameters["density"] = density
+    return parameters
+
+
+def _material_law_and_parameters(
+    obj: object,
+    plane_type: int | None,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+) -> tuple[str, dict[str, object]] | None:
+    material: Mapping[str, object] = dict(getattr(obj, "Material", {}) or {})
+    label = _material_label(obj, origin.label)
+    nonlinear = getattr(obj, "Nonlinear", None)
+    if nonlinear is not None and not bool(getattr(nonlinear, "Suppressed", False)):
+        law = "bilinear_j2"
+        parameters = _bilinear_parameters(material, nonlinear, label, origin, bag)
+    else:
+        declared = _declared_law(material, label, origin, bag)
+        if declared is None:
+            return None
+        law = declared
+        if law == "linear_elastic":
+            parameters = _elastic_parameters(material, label, origin, bag, required=True)
+        elif law == "bilinear_j2":
+            parameters = _bilinear_parameters(material, None, label, origin, bag)
+        else:
+            parameters = _hyperelastic_parameters(law, material, label, origin, bag)
+    if plane_type is not None:
+        parameters["plane_type"] = plane_type
+    return law, parameters
 
 
 def extract_materials(
@@ -102,22 +628,27 @@ def extract_materials(
     known_cells = set(mesh_cells)
     assignments: list[MaterialAssignment] = []
     covered: set[str] = set()
-    deferred: list[tuple[object, dict[str, object]]] = []
+    deferred: list[tuple[object, str, dict[str, object]]] = []
 
     for index, femobj in enumerate(entries, start=1):
         obj = femobj.get("Object")
         if obj is None:
             continue
         origin = _origin(document, obj)
-        parameters = _material_parameters(obj)
-        if plane_type is not None:
-            parameters["plane_type"] = plane_type
-        if not parameters.get("young_modulus"):
-            bag.error(
-                "freecad.material.elastic",
-                f"material {getattr(obj, 'Label', index)!r} has no Young's modulus",
-                origin,
-            )
+        resolved = _material_law_and_parameters(obj, plane_type, origin, bag)
+        if resolved is None:
+            continue
+        law, parameters = resolved
+        missing = [
+            key for key in _REQUIRED_PARAMETERS.get(law, ()) if parameters.get(key) in (None, "")
+        ]
+        if missing:
+            if law == "linear_elastic":
+                bag.error(
+                    "freecad.material.elastic",
+                    f"material {getattr(obj, 'Label', index)!r} has no Young's modulus",
+                    origin,
+                )
             continue
         if _reference_pairs(obj):
             cells = [
@@ -132,14 +663,14 @@ def extract_materials(
                 )
                 continue
         else:
-            deferred.append((obj, parameters))
+            deferred.append((obj, law, parameters))
             continue
 
         assignment_id = EntityRef("material", f"{getattr(obj, 'Name', index)}", origin)
         assignments.append(
             MaterialAssignment(
                 assignment_id,
-                "linear_elastic",
+                law,
                 parameters,
                 tuple(sorted(set(cells))),
                 origin,
@@ -155,13 +686,13 @@ def extract_materials(
                 f"{len(deferred)} materials have empty references; only one may apply to the "
                 "remaining region",
             )
-        obj, parameters = deferred[0]
+        obj, law, parameters = deferred[0]
         origin = _origin(document, obj)
         assignment_id = EntityRef("material", str(getattr(obj, "Name", "material")), origin)
         assignments.append(
             MaterialAssignment(
                 assignment_id,
-                "linear_elastic",
+                law,
                 parameters,
                 tuple(remaining),
                 origin,

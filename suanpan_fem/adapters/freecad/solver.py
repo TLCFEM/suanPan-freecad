@@ -175,7 +175,7 @@ class Proxy(solverbase.Proxy):
             obj,
             "SparseMatrix",
             "Use sparse matrix storage; disabled uses dense banded storage",
-            True,
+            False,
         )
         _ensure_bool(
             obj,

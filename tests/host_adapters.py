@@ -219,7 +219,7 @@ def _check_solver_properties() -> None:
         _check(solver.MinimumStepSize == 1.0e-8, "unexpected default MinimumStepSize")
         _check(solver.MaximumStepSize == 0.0, "MaximumStepSize must default to the step time")
         _check(solver.MaxSubsteps == 1000, "unexpected default MaxSubsteps")
-        _check(solver.SparseMatrix is True, "SparseMatrix must default to sparse storage")
+        _check(solver.SparseMatrix is False, "SparseMatrix must default to dense storage")
         _check(solver.SymmetricMatrix is False, "SymmetricMatrix must default to asymmetric")
         _check(solver.ConvergenceTolerance == 1.0e-10, "unexpected convergence tolerance")
         _check(solver.MaxIterations == 20, "unexpected default MaxIterations")
@@ -770,6 +770,9 @@ def _check_mooney_example() -> None:
         _check("set fixed_step_size true" in lines, "example deck lost fixed stepping")
         _check("set ini_step_size 0.01" in lines, "example deck lost the initial step size")
         _check("set max_step_size 0.01" in lines, "example deck lost the maximum step size")
+        _check("set sparse_mat false" in lines, "example deck lost the default dense storage")
+        _check("set band_mat true" in lines, "example deck lost the banded storage default")
+        _check("set symm_mat false" in lines, "example deck lost the default asymmetric storage")
     finally:
         FreeCAD.closeDocument(document.Name)
 

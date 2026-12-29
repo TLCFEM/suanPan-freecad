@@ -214,14 +214,14 @@ MAX_SUBSTEP = _step_control(
 SPARSE_STORAGE = _storage_control(
     "sparse_mat",
     "sparse_mat",
-    default=True,
+    default=False,
     description="Assemble and factorise the system matrix in sparse form",
 )
 
 BANDED_STORAGE = _storage_control(
     "band_mat",
     "band_mat",
-    default=False,
+    default=True,
     description="Use banded matrix storage when sparse storage is disabled",
 )
 

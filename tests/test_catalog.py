@@ -181,6 +181,9 @@ def test_analysis_configuration_catalog() -> None:
     } <= set(controls)
     assert controls["ini_step_size"].default["value"] == Quantity(1.0, TIME)
     assert controls["converger"].default["iteration"] == 20
+    assert controls["sparse_mat"].default["value"] is False
+    assert controls["band_mat"].default["value"] is True
+    assert controls["symm_mat"].default["value"] is False
     assert ANALYSIS_PROCEDURES == {"static": "linear_static"}
     assert ANALYSIS_TYPES == ("static",)
 

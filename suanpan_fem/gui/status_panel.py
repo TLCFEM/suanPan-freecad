@@ -96,10 +96,11 @@ class StatusPanel(QtWidgets.QDockWidget):
         self._output.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
         font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
         self._output.setFont(font)
-        layout.addWidget(self._output, 1)
+        layout.addWidget(self._output, 6)
 
         self._diagnostics = QtWidgets.QListWidget(body)
         self._diagnostics.setAlternatingRowColors(True)
+        self._diagnostics.setMaximumHeight(140)
         self._diagnostics.itemDoubleClicked.connect(self._select_origin)
         layout.addWidget(self._diagnostics, 1)
         self.setWidget(body)
@@ -114,7 +115,7 @@ class StatusPanel(QtWidgets.QDockWidget):
         panel = window.findChild(StatusPanel)
         if panel is None:
             panel = cls(window)
-            window.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, panel)
+            window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, panel)
         panel.show()
         panel.raise_()
         return panel

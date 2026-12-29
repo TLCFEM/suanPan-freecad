@@ -63,8 +63,8 @@ def test_analysis_configuration_defaults() -> None:
     assert "set min_step_size 1e-08" in lines
     assert "set max_step_size 1" in lines
     assert "set max_iteration 1000" in lines
-    assert "set sparse_mat true" in lines
-    assert "set band_mat false" in lines
+    assert "set sparse_mat false" in lines
+    assert "set band_mat true" in lines
     assert "set symm_mat false" in lines
     assert "converger RelIncreDisp 1 1e-10 20 1" in lines
     analysis = result.manifest["analysis"]

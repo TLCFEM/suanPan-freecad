@@ -140,7 +140,7 @@ command and the `set`/`converger` commands that follow it.
 | `MinimumStepSize` | `set min_step_size` | `1e-8 s` |
 | `MaximumStepSize` | `set max_step_size` | `0 s` (uses `StepTime`) |
 | `MaxSubsteps` | `set max_iteration` | `1000` |
-| `SparseMatrix` | `set sparse_mat` / `set band_mat` | on (sparse) |
+| `SparseMatrix` | `set sparse_mat` / `set band_mat` | off (dense banded) |
 | `SymmetricMatrix` | `set symm_mat` | off (asymmetric) |
 | `ConvergenceTolerance` | `converger RelIncreDisp` tolerance | `1e-10` |
 | `MaxIterations` | `converger RelIncreDisp` iteration limit | `20` |

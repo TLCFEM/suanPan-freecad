@@ -60,6 +60,20 @@ def test_status_tracker_collects_output_and_diagnostics() -> None:
     assert len(tracker.status().diagnostics) == 2
 
 
+def test_status_tracker_log_sequence_with_bounded_tail() -> None:
+    tracker = StatusTracker(log_lines=3)
+    for index in range(10):
+        tracker.output(f"line {index}\n")
+    status = tracker.status()
+    assert status.log_tail == ("line 7", "line 8", "line 9")
+    assert status.log_sequence == 10
+    assert status.log_since(9) == ("line 9",)
+    assert status.log_since(8) == ("line 8", "line 9")
+    assert status.log_since(10) == ()
+    # lines evicted from the bounded tail are no longer recoverable
+    assert status.log_since(0) == ("line 7", "line 8", "line 9")
+
+
 def test_status_tracker_records_capabilities() -> None:
     tracker = StatusTracker()
     capabilities = BackendCapabilities(
@@ -82,5 +96,6 @@ def test_status_tracker_reset() -> None:
     status = tracker.status()
     assert status.state is RunState.IDLE
     assert status.log_tail == ()
+    assert status.log_sequence == 0
     assert status.diagnostics == ()
     assert status.elapsed == 0.0

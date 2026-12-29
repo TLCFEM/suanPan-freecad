@@ -165,7 +165,18 @@ class BackendStatus:
     elapsed: float = 0.0
     analysis_time: float | None = None
     log_tail: tuple[str, ...] = ()
+    log_sequence: int = 0
     diagnostics: tuple[Diagnostic, ...] = ()
+
+    def log_since(self, sequence: int) -> tuple[str, ...]:
+        """Return buffered log lines recorded after *sequence*.
+
+        ``sequence`` is a previously observed :attr:`log_sequence`. The result may be shorter
+        than the number of new lines because :attr:`log_tail` is bounded and may already have
+        dropped older output.
+        """
+        first = self.log_sequence - len(self.log_tail)
+        return self.log_tail[max(0, sequence - first) :]
 
 
 class SolverBackend(Protocol):

@@ -47,7 +47,7 @@ class StatusPanel(QtWidgets.QDockWidget):
         )
         self._session: RunSession | None = None
         self._document: object | None = None
-        self._seen_lines = 0
+        self._seen_sequence = 0
         self._diagnostic_keys: set[tuple[str, str, str]] = set()
         self._log_path: Path | None = None
 
@@ -244,13 +244,16 @@ class StatusPanel(QtWidgets.QDockWidget):
         )
         self._log_button.setEnabled(self._log_path is not None)
 
-        lines = status.log_tail
-        if len(lines) < self._seen_lines:
+        if status.log_sequence < self._seen_sequence:
             self._output.clear()
-            self._seen_lines = 0
-        for line in lines[self._seen_lines :]:
+            self._seen_sequence = 0
+        fresh = status.log_since(self._seen_sequence)
+        missed = status.log_sequence - self._seen_sequence - len(fresh)
+        if missed > 0:
+            self._append_output(f"[suanPan] {missed} earlier log line(s) not shown\n")
+        for line in fresh:
             self._append_output(line + "\n")
-        self._seen_lines = len(lines)
+        self._seen_sequence = status.log_sequence
         self._show_diagnostics(status.diagnostics)
 
     # ---------------------------------------------------------------------------------------------
@@ -259,7 +262,7 @@ class StatusPanel(QtWidgets.QDockWidget):
     def _reset_view(self) -> None:
         self._output.clear()
         self._diagnostics.clear()
-        self._seen_lines = 0
+        self._seen_sequence = 0
         self._diagnostic_keys.clear()
         self._log_path = None
         self._state_label.setText("Preparing")

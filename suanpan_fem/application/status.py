@@ -99,6 +99,7 @@ class StatusTracker:
     _started: float | None = None
     _finished: float | None = None
     _analysis_time: float | None = None
+    _sequence: int = 0
     _tail: deque[str] = field(init=False)
     _diagnostics: DiagnosticBag = field(default_factory=DiagnosticBag, init=False)
 
@@ -139,6 +140,7 @@ class StatusTracker:
         for line in cleaned.splitlines():
             if line:
                 self._tail.append(line)
+                self._sequence += 1
         scan = parse_log(cleaned)
         self._diagnostics.extend(scan.diagnostics)
         if scan.analysis_time is not None:
@@ -180,6 +182,7 @@ class StatusTracker:
         self._started = None
         self._finished = None
         self._analysis_time = None
+        self._sequence = 0
         self._tail.clear()
         self._diagnostics = DiagnosticBag()
 
@@ -197,6 +200,7 @@ class StatusTracker:
             elapsed=self._elapsed(),
             analysis_time=self._analysis_time,
             log_tail=tuple(self._tail),
+            log_sequence=self._sequence,
             diagnostics=self._diagnostics.items,
         )
 

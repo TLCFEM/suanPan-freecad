@@ -6,6 +6,8 @@ from ..framework.fields import (
     CommandDefinition,
     FieldDefinition,
     ValueType,
+    all_positive,
+    non_empty,
     positive,
     range_validator,
 )
@@ -16,10 +18,14 @@ __all__ = [
     "CLOAD_COMMAND",
     "DISPLACEMENT_COMMAND",
     "FIX_COMMAND",
+    "MATERIAL_BILINEAR_J2",
+    "MATERIAL_BLATZKO",
     "MATERIAL_ELASTIC1D",
     "MATERIAL_ELASTIC3D",
+    "MATERIAL_MOONEY_RIVLIN",
     "MATERIAL_PLANE_STRAIN",
     "MATERIAL_PLANE_STRESS",
+    "MATERIAL_YEOH",
     "NODE_COMMAND",
     "ORIENTATION_B3DC",
     "ORIENTATION_B3DL",
@@ -66,6 +72,94 @@ MATERIAL_ELASTIC1D = CommandDefinition(
     fields=(
         FieldDefinition("tag", ValueType.INTEGER),
         FieldDefinition("young_modulus", ValueType.QUANTITY, PRESSURE),
+        FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
+    ),
+)
+
+
+MATERIAL_BILINEAR_J2 = CommandDefinition(
+    key="material.bilinear_j2",
+    tokens=("material", "BilinearJ2"),
+    tag_namespace="material",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("young_modulus", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition(
+            "poissons_ratio",
+            ValueType.REAL,
+            validators=(range_validator(-1.0, 0.5, high_inclusive=False),),
+        ),
+        FieldDefinition("yield_stress", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition(
+            "hardening_ratio",
+            ValueType.REAL,
+            required=False,
+            default=0.0,
+            validators=(range_validator(0.0, 1.0, high_inclusive=False),),
+        ),
+        FieldDefinition(
+            "beta",
+            ValueType.REAL,
+            required=False,
+            default=1.0,
+            validators=(range_validator(0.0, 1.0),),
+        ),
+        FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
+    ),
+)
+
+MATERIAL_BLATZKO = CommandDefinition(
+    key="material.blatz_ko",
+    tokens=("material", "BlatzKo"),
+    tag_namespace="material",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("young_modulus", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition(
+            "poissons_ratio",
+            ValueType.REAL,
+            validators=(range_validator(-0.5, 0.5, low_inclusive=False, high_inclusive=False),),
+        ),
+        FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
+    ),
+)
+
+MATERIAL_MOONEY_RIVLIN = CommandDefinition(
+    key="material.mooney_rivlin",
+    tokens=("material", "MooneyRivlin"),
+    tag_namespace="material",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition(
+            "bulk_modulus",
+            ValueType.QUANTITY,
+            PRESSURE,
+            validators=(positive,),
+        ),
+        FieldDefinition("a10", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition("a01", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
+    ),
+)
+
+MATERIAL_YEOH = CommandDefinition(
+    key="material.yeoh",
+    tokens=("material", "Yeoh"),
+    tag_namespace="material",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition(
+            "a0",
+            ValueType.QUANTITY_LIST,
+            PRESSURE,
+            validators=(non_empty,),
+        ),
+        FieldDefinition(
+            "a1",
+            ValueType.QUANTITY_LIST,
+            PRESSURE,
+            validators=(non_empty, all_positive),
+        ),
         FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
     ),
 )

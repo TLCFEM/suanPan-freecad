@@ -12,7 +12,7 @@ from suanpan_fem.catalog.analysis import (
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.catalog.topology import HEXA20, QUAD8, TRIA6
 from suanpan_fem.framework.fields import REQUIRED
-from suanpan_fem.framework.units import TIME, Quantity
+from suanpan_fem.framework.units import TIME, Quantity, megapascal
 
 
 def test_catalog_validates_without_diagnostics() -> None:
@@ -317,6 +317,60 @@ def test_materials_use_3d_models_with_plane_wrappers() -> None:
     axial = law.realizations["1d"]
     assert axial.model_command.tokens == ("material", "Elastic1D")
     assert not axial.is_wrapped
+
+
+def test_nonlinear_material_declarations() -> None:
+    expected = {
+        "bilinear_j2": ("material", "BilinearJ2"),
+        "blatz_ko": ("material", "BlatzKo"),
+        "mooney_rivlin": ("material", "MooneyRivlin"),
+        "yeoh": ("material", "Yeoh"),
+    }
+    for key, tokens in expected.items():
+        law = CATALOG.material(key)
+        assert set(law.realizations) == {"2d", "3d"}
+        assert law.realizations["3d"].model_command.tokens == tokens
+        planar = law.realizations["2d"]
+        assert planar.model_command is law.realizations["3d"].model_command
+        assert planar.wrapper_parameter == "plane_type"
+        assert planar.wrapper_commands[0].tokens == ("material", "PlaneStress")
+        assert planar.wrapper_commands[1].tokens == ("material", "PlaneStrain")
+        assert "continuum_mechanics" in law.supported_responses
+    assert CATALOG.material("bilinear_j2").requires_nlgeom is False
+    for key in ("blatz_ko", "mooney_rivlin", "yeoh"):
+        assert CATALOG.material(key).requires_nlgeom is True
+    for formulation in CATALOG.formulations.values():
+        assert formulation.traits.constitutive_requirements == ("continuum_mechanics",)
+
+
+def test_nonlinear_material_parameter_validation() -> None:
+    bilinear = CATALOG.material("bilinear_j2")
+    problems = bilinear.validate_parameters(
+        {
+            "young_modulus": megapascal.quantity(210_000.0),
+            "poissons_ratio": 0.5,
+            "yield_stress": megapascal.quantity(250.0),
+        }
+    )
+    assert any("poissons_ratio" in problem for problem in problems)
+
+    blatz = CATALOG.material("blatz_ko")
+    problems = blatz.validate_parameters(
+        {"young_modulus": megapascal.quantity(10.0), "poissons_ratio": -0.6}
+    )
+    assert any("poissons_ratio" in problem for problem in problems)
+
+    yeoh = CATALOG.material("yeoh")
+    problems = yeoh.validate_parameters(
+        {
+            "a0": (megapascal.quantity(1.0), megapascal.quantity(-0.2)),
+            "a1": (megapascal.quantity(100.0),),
+        }
+    )
+    assert any("equal-length" in problem for problem in problems)
+
+    problems = yeoh.validate_parameters({"a0": (), "a1": ()})
+    assert any("a0" in problem and "empty" in problem for problem in problems)
 
 
 def test_dof_tokens() -> None:

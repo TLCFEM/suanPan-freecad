@@ -464,7 +464,8 @@ class CapabilityCatalog:
                 (
                     f"F|{key}|{traits.topology_key}|{traits.kinematic_family}|"
                     f"{traits.analysis_dimension}|{traits.material_dimension}|"
-                    f"{traits.nodal_dofs}|{traits.output_capabilities}\n"
+                    f"{traits.nodal_dofs}|{traits.constitutive_requirements}|"
+                    f"{traits.output_capabilities}\n"
                 ).encode()
             )
         for key in sorted(self.materials):
@@ -473,7 +474,8 @@ class CapabilityCatalog:
                 (
                     f"M|{key}|"
                     + ",".join(sorted(law.realizations))
-                    + f"|{law.supported_responses}\n"
+                    + f"|{law.supported_responses}|{law.requires_nlgeom}|"
+                    + f"{tuple(declaration.key for declaration in law.parameters)}\n"
                 ).encode()
             )
             for realization_key in sorted(law.realizations):

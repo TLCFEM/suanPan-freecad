@@ -19,7 +19,7 @@ from suanpan_fem.framework.model import (
     OutputRequest,
     SolverPreferences,
 )
-from suanpan_fem.framework.units import TIME, Quantity
+from suanpan_fem.framework.units import DENSITY, TIME, Quantity, megapascal
 
 from .factories import (
     ORIGIN,
@@ -235,6 +235,196 @@ def test_quad4_plane_strain_uses_plane_strain_wrapper() -> None:
     assert "material Elastic3D 1 210000000000 0.3" in lines
     assert "material PlaneStrain 2 1" in lines
     assert "element CP4 1 1 2 3 4 2 0.002" in lines
+    assert result.manifest["materials"][0]["wrapper"] == "material.plane_strain"
+
+
+def _with_material(
+    snapshot: DocumentSnapshot,
+    law_key: str,
+    parameters: dict[str, object],
+) -> DocumentSnapshot:
+    return replace(
+        snapshot,
+        materials=(replace(snapshot.materials[0], law_key=law_key, parameters=parameters),),
+    )
+
+
+def _bilinear_parameters(**overrides: object) -> dict[str, object]:
+    parameters: dict[str, object] = {
+        "young_modulus": megapascal.quantity(210_000.0),
+        "poissons_ratio": 0.3,
+        "yield_stress": megapascal.quantity(250.0),
+    }
+    parameters.update(overrides)
+    return parameters
+
+
+def test_bilinear_j2_lowering_uses_model_defaults_for_positional_gaps() -> None:
+    snapshot = _with_material(hexa8_snapshot(), "bilinear_j2", _bilinear_parameters())
+    result = compile_snapshot(snapshot, CATALOG)
+    assert "material BilinearJ2 1 210000000000 0.3 250000000" in result.deck.splitlines()
+
+    snapshot = _with_material(hexa8_snapshot(), "bilinear_j2", _bilinear_parameters(beta=0.25))
+    result = compile_snapshot(snapshot, CATALOG)
+    assert "material BilinearJ2 1 210000000000 0.3 250000000 0 0.25" in result.deck.splitlines()
+
+
+def test_bilinear_j2_renders_hardening_beta_and_density() -> None:
+    parameters = _bilinear_parameters(
+        hardening_ratio=0.01, beta=0.0, density=Quantity(7850.0, DENSITY)
+    )
+    snapshot = _with_material(hexa8_snapshot(), "bilinear_j2", parameters)
+    result = compile_snapshot(snapshot, CATALOG)
+    assert (
+        "material BilinearJ2 1 210000000000 0.3 250000000 0.01 0 7850" in result.deck.splitlines()
+    )
+    manifest = result.manifest["materials"][0]
+    assert manifest["law"] == "bilinear_j2"
+    assert manifest["parameters"]["hardening_ratio"] == 0.01
+    assert manifest["parameters"]["density"]["dimension"] == "kg/m^3"
+
+
+def test_nonlinear_material_rejects_one_dimensional_realization() -> None:
+    snapshot = line_snapshot()
+    snapshot = _with_material(snapshot, "bilinear_j2", _bilinear_parameters())
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "resolve.material.realization" in {item.code for item in info.value.diagnostics}
+
+
+def test_bilinear_j2_uses_plane_wrapper_for_membranes() -> None:
+    snapshot = _with_material(
+        quad4_snapshot(outputs=("U", "S")),
+        "bilinear_j2",
+        _bilinear_parameters(plane_type=0),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    lines = result.deck.splitlines()
+    assert "material BilinearJ2 1 210000000000 0.3 250000000" in lines
+    assert "material PlaneStress 2 1" in lines
+    material = result.manifest["materials"][0]
+    assert material["tag"] == 2
+    assert material["model_tag"] == 1
+    assert material["wrapper"] == "material.plane_stress"
+
+
+def test_hyperelastic_materials_require_nlgeom() -> None:
+    snapshot = _with_material(
+        hexa8_snapshot(),
+        "blatz_ko",
+        {"young_modulus": megapascal.quantity(10.0), "poissons_ratio": 0.45},
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "validate.material.nlgeom" in {item.code for item in info.value.diagnostics}
+
+
+def test_hyperelastic_materials_lower_to_deck_commands() -> None:
+    base = replace(
+        hexa8_snapshot(),
+        analysis=replace(hexa8_snapshot().analysis, nlgeom=True),
+    )
+    cases = (
+        (
+            "blatz_ko",
+            {"young_modulus": megapascal.quantity(10.0), "poissons_ratio": 0.45},
+            "material BlatzKo 1 10000000 0.45",
+        ),
+        (
+            "mooney_rivlin",
+            {
+                "bulk_modulus": megapascal.quantity(200.0),
+                "a10": megapascal.quantity(1.0),
+                "a01": megapascal.quantity(0.5),
+            },
+            "material MooneyRivlin 1 200000000 1000000 500000",
+        ),
+        (
+            "yeoh",
+            {
+                "a0": (
+                    megapascal.quantity(1.0),
+                    megapascal.quantity(-0.2),
+                    megapascal.quantity(0.02),
+                ),
+                "a1": (
+                    megapascal.quantity(100.0),
+                    megapascal.quantity(50.0),
+                    megapascal.quantity(100.0 / 3.0),
+                ),
+            },
+            "material Yeoh 1 1000000 -200000 20000 100000000 50000000 33333333.333333336",
+        ),
+    )
+    for law, parameters, expected in cases:
+        result = compile_snapshot(_with_material(base, law, parameters), CATALOG)
+        lines = result.deck.splitlines()
+        assert expected in lines
+        assert "element C3D8 1 1 2 3 4 5 6 7 8 1 I true" in lines
+        assert result.manifest["materials"][0]["law"] == law
+        assert result.manifest["analysis"]["nlgeom"] is True
+
+
+def test_yeoh_requires_equal_length_constant_lists() -> None:
+    snapshot = _with_material(
+        replace(hexa8_snapshot(), analysis=replace(hexa8_snapshot().analysis, nlgeom=True)),
+        "yeoh",
+        {
+            "a0": (megapascal.quantity(1.0), megapascal.quantity(-0.2)),
+            "a1": (megapascal.quantity(100.0),),
+        },
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "resolve.material.invalid" in {item.code for item in info.value.diagnostics}
+
+
+def test_yeoh_requires_positive_volumetric_constants() -> None:
+    snapshot = _with_material(
+        replace(hexa8_snapshot(), analysis=replace(hexa8_snapshot().analysis, nlgeom=True)),
+        "yeoh",
+        {
+            "a0": (megapascal.quantity(1.0),),
+            "a1": (megapascal.quantity(-100.0),),
+        },
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "resolve.material.invalid" in {item.code for item in info.value.diagnostics}
+
+
+def test_bilinear_j2_requires_yield_stress() -> None:
+    snapshot = _with_material(
+        hexa8_snapshot(),
+        "bilinear_j2",
+        {
+            "young_modulus": megapascal.quantity(210_000.0),
+            "poissons_ratio": 0.3,
+        },
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "resolve.material.invalid" in {item.code for item in info.value.diagnostics}
+
+
+def test_hyperelastic_material_wraps_2d_model() -> None:
+    snapshot = _with_material(
+        replace(
+            quad4_snapshot(outputs=("U", "S")),
+            analysis=replace(quad4_snapshot().analysis, nlgeom=True),
+        ),
+        "mooney_rivlin",
+        {
+            "bulk_modulus": megapascal.quantity(200.0),
+            "a10": megapascal.quantity(1.0),
+            "a01": megapascal.quantity(0.5),
+            "plane_type": 1,
+        },
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    lines = result.deck.splitlines()
+    assert "material MooneyRivlin 1 200000000 1000000 500000" in lines
+    assert "material PlaneStrain 2 1" in lines
     assert result.manifest["materials"][0]["wrapper"] == "material.plane_strain"
 
 

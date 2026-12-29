@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ..fields import CommandEntity
 from ..identity import OriginRef
 from ..model import CompiledOutput, ResolvedModel, source_mesh_fingerprint
-from ..units import AREA, DIMENSIONLESS, LENGTH, PRESSURE, TIME, Quantity
+from ..units import AREA, DENSITY, DIMENSIONLESS, LENGTH, PRESSURE, TIME, Quantity
 
 __all__ = ["MANIFEST_SCHEMA_VERSION", "build_manifest"]
 
@@ -252,6 +252,8 @@ def _dimension_name(value: Quantity) -> str:
         return "m^2"
     if value.dimension == PRESSURE:
         return "Pa"
+    if value.dimension == DENSITY:
+        return "kg/m^3"
     if value.dimension == TIME:
         return "s"
     if value.dimension == DIMENSIONLESS:

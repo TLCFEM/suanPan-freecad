@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from ..framework.fields import REQUIRED, CommandDefinition, FieldDefinition, ValueType
 from ..framework.units import AREA, LENGTH, Quantity
+from .materials import CONTINUUM_MECHANICS
 
 __all__ = [
     "B21",
@@ -141,7 +142,7 @@ def _membrane(key: str, topology_key: str, command: CommandDefinition) -> Formul
             analysis_dimension=2,
             material_dimension=2,
             nodal_dofs=("UX", "UY"),
-            constitutive_requirements=("linear_elastic",),
+            constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=("thickness",),
             output_capabilities=("U", "S"),
             requires_section=True,
@@ -160,7 +161,7 @@ def _shell(key: str, topology_key: str, command: CommandDefinition) -> Formulati
             analysis_dimension=3,
             material_dimension=2,
             nodal_dofs=("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ"),
-            constitutive_requirements=("linear_elastic",),
+            constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=("thickness",),
             output_capabilities=("U", "S", "E"),
             supports_pressure=True,
@@ -182,7 +183,7 @@ def _solid(
             analysis_dimension=3,
             material_dimension=3,
             nodal_dofs=("UX", "UY", "UZ"),
-            constitutive_requirements=("linear_elastic",),
+            constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=(),
             output_capabilities=outputs,
             supports_pressure=True,
@@ -246,7 +247,7 @@ def _truss(key: str, command: CommandDefinition, *, dimension: int) -> Formulati
             analysis_dimension=dimension,
             material_dimension=1,
             nodal_dofs=dofs,
-            constitutive_requirements=("linear_elastic",),
+            constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=("area",),
             output_capabilities=("U", "S", "E"),
             requires_section=True,
@@ -272,7 +273,7 @@ def _beam(
             analysis_dimension=dimension,
             material_dimension=1,
             nodal_dofs=dofs,
-            constitutive_requirements=("linear_elastic",),
+            constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=(),
             output_capabilities=("U", "S", "E"),
             requires_section=True,
@@ -328,7 +329,7 @@ CP6 = FormulationDefinition(
         analysis_dimension=2,
         material_dimension=2,
         nodal_dofs=("UX", "UY"),
-        constitutive_requirements=("linear_elastic",),
+        constitutive_requirements=(CONTINUUM_MECHANICS,),
         section_requirements=("thickness",),
         output_capabilities=("U", "S", "E"),
     ),
@@ -343,7 +344,7 @@ CP8 = FormulationDefinition(
         analysis_dimension=2,
         material_dimension=2,
         nodal_dofs=("UX", "UY"),
-        constitutive_requirements=("linear_elastic",),
+        constitutive_requirements=(CONTINUUM_MECHANICS,),
         section_requirements=("thickness",),
         output_capabilities=("U", "S", "E"),
     ),

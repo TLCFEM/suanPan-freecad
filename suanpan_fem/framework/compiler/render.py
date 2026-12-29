@@ -82,6 +82,8 @@ def _placeholder(declaration: FieldDefinition) -> object:
         from ..units import DIMENSIONLESS
 
         return Quantity(0.0, declaration.dimension or DIMENSIONLESS)
+    if declaration.value_type is ValueType.QUANTITY_LIST:
+        return ()
     if declaration.value_type is ValueType.INTEGER:
         return 0
     if declaration.value_type is ValueType.REAL:
@@ -150,6 +152,28 @@ def _render_value(
         if isinstance(value, TagRef):
             return str(tag_lookup(value.namespace, value.key))
         return str(value)
+    if kind is ValueType.QUANTITY_LIST:
+        if not isinstance(value, tuple | list):
+            bag.error(
+                "render.value.quantity_list",
+                f"field {declaration.key!r} is not a sequence of quantities",
+                entity.origin,
+            )
+            return None
+        rendered = []
+        for item in value:
+            if isinstance(item, Quantity):
+                rendered.append(format_number(item.value))
+            elif isinstance(item, int | float):
+                rendered.append(format_number(item))
+            else:
+                bag.error(
+                    "render.value.quantity_list",
+                    f"field {declaration.key!r} contains a non-numeric item",
+                    entity.origin,
+                )
+                return None
+        return " ".join(rendered)
     if kind in (
         ValueType.NODE_SELECTION,
         ValueType.CELL_SELECTION,

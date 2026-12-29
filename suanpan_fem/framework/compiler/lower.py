@@ -131,6 +131,7 @@ def _emit_material_commands(
         for declaration in realization.model_command.fields[1:]:
             if declaration.key in parameters:
                 values[declaration.key] = parameters[declaration.key]
+        _materialize_optional_defaults(realization.model_command, values)
         missing = [
             declaration.key
             for declaration in realization.model_command.fields[1:]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -20,6 +21,8 @@ __all__ = [
     "ValidationError",
     "Validator",
     "ValueType",
+    "all_positive",
+    "non_empty",
     "non_negative",
     "one_of",
     "positive",
@@ -33,6 +36,7 @@ class ValueType(StrEnum):
     INTEGER = "integer"
     REAL = "real"
     QUANTITY = "quantity"
+    QUANTITY_LIST = "quantity_list"
     FLAG = "flag"
     KEYWORD = "keyword"
     CHOICE = "choice"
@@ -113,15 +117,35 @@ class FieldDefinition:
         if self.value_type is ValueType.QUANTITY:
             if not isinstance(value, Quantity):
                 problems.append(f"field {self.key!r} must be a Quantity")
+            elif not math.isfinite(value.value):
+                problems.append(f"field {self.key!r} must be a finite Quantity")
             elif self.dimension is not None and value.dimension != self.dimension:
                 problems.append(
                     f"field {self.key!r} must have dimension {self.dimension}, "
                     f"got {value.dimension}"
                 )
+        if self.value_type is ValueType.QUANTITY_LIST:
+            if not isinstance(value, tuple | list):
+                problems.append(f"field {self.key!r} must be a sequence of quantities")
+            else:
+                for index, item in enumerate(value):
+                    if not isinstance(item, Quantity):
+                        problems.append(f"field {self.key!r} item {index} must be a Quantity")
+                    elif not math.isfinite(item.value):
+                        problems.append(
+                            f"field {self.key!r} item {index} must be a finite Quantity"
+                        )
+                    elif self.dimension is not None and item.dimension != self.dimension:
+                        problems.append(
+                            f"field {self.key!r} item {index} must have dimension "
+                            f"{self.dimension}, got {item.dimension}"
+                        )
         if self.value_type is ValueType.INTEGER and not isinstance(value, int):
             problems.append(f"field {self.key!r} must be an integer")
-        if self.value_type is ValueType.REAL and not isinstance(value, int | float):
-            problems.append(f"field {self.key!r} must be a real number")
+        if self.value_type is ValueType.REAL and (
+            not isinstance(value, int | float) or not math.isfinite(value)
+        ):
+            problems.append(f"field {self.key!r} must be a finite real number")
         if self.value_type is ValueType.FLAG and not isinstance(value, bool):
             problems.append(f"field {self.key!r} must be a boolean flag")
         if self.value_type is ValueType.TEXT and not isinstance(value, str):
@@ -197,7 +221,30 @@ def non_negative(value: Any) -> str | None:
     return None
 
 
-def range_validator(low: float, high: float, *, low_inclusive: bool = True) -> Validator:
+def non_empty(value: Any) -> str | None:
+    """Validate that a sequence value contains at least one item."""
+    if isinstance(value, tuple | list) and not value:
+        return "must not be empty"
+    return None
+
+
+def all_positive(value: Any) -> str | None:
+    """Validate that every item in a numeric or quantity sequence is positive."""
+    if not isinstance(value, tuple | list):
+        return None
+    for item in value:
+        if positive(item) is not None:
+            return "must contain only positive values"
+    return None
+
+
+def range_validator(
+    low: float,
+    high: float,
+    *,
+    low_inclusive: bool = True,
+    high_inclusive: bool = True,
+) -> Validator:
     """Return a validator enforcing a numeric interval."""
 
     def check(value: Any) -> str | None:
@@ -205,9 +252,11 @@ def range_validator(low: float, high: float, *, low_inclusive: bool = True) -> V
         if not isinstance(number, int | float):
             return "must be numeric"
         above = number >= low if low_inclusive else number > low
-        if not above or number > high:
-            bracket = "[" if low_inclusive else "("
-            return f"must lie in {bracket}{low}, {high}]"
+        below = number <= high if high_inclusive else number < high
+        if not above or not below:
+            left = "[" if low_inclusive else "("
+            right = "]" if high_inclusive else ")"
+            return f"must lie in {left}{low}, {high}{right}"
         return None
 
     return check

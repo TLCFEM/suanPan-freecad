@@ -91,6 +91,12 @@ def validate(
                     f"material {material.id!r} does not provide required response "
                     f"{requirement!r} for cell {cell.cell_id!r}",
                 )
+            if law.requires_nlgeom and not model.snapshot.analysis.nlgeom:
+                bag.error(
+                    "validate.material.nlgeom",
+                    f"material {material.id!r} law {law.key!r} requires geometrically "
+                    f"nonlinear kinematics for cell {cell.cell_id!r}; enable nlgeom",
+                )
 
     if not model.outputs:
         bag.warning(

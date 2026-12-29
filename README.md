@@ -83,14 +83,48 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   advertise `U` and `S`; `CP6`, `CP8`, shells, solids, and line elements advertise `U`, `S`, and
   `E`. Only fields verified in the solver regression suite are advertised by the catalog.
 - **2D materials.** Membrane and shell formulations use suanPan's 2D material interface. The
-  catalog compiles a 3D `Elastic3D` material model and wraps it with suanPan's `PlaneStress` or
-  `PlaneStrain` material according to the model space (`plane stress` is `plane_type = 0`,
-  `plane strain` is `plane_type = 1`). `Elastic2D` is never emitted.
+  catalog compiles a 3D material model and wraps it with suanPan's `PlaneStress` or `PlaneStrain`
+  material according to the model space (`plane stress` is `plane_type = 0`, `plane strain` is
+  `plane_type = 1`). `Elastic2D` is never emitted.
 - **1D materials and line sections.** Trusses and beams use a 1D `Elastic1D` material. Trusses read
   their area from `ElementGeometry1D.TrussArea`; beams read `Rectangular` or `Circular` sections
   from `ElementGeometry1D`, which the catalog emits as the matching `*2D`/`*3D` section command.
   Spatial beams derive their orientation from `ElementRotation1D`; `Pipe`, `Elliptical`, and `Box`
   sections are reported as unsupported rather than approximated.
+
+## Materials
+
+The material object's flat `Material` map selects the constitutive law. Without an explicit
+selection the plugin uses `linear_elastic`, so existing analyses keep their behavior. Set
+`MaterialLaw` to one of `linear_elastic`, `bilinear_j2`, `blatz_ko`, `mooney_rivlin`, or `yeoh`;
+the hyperelastic cards also accept `HyperelasticModel` with `BlatzKo`, `MooneyRivlin`, or `Yeoh`.
+Parameters are unit-aware FreeCAD quantities (`210000 MPa`, `1e-8 1/Pa`, `1000 kg/m^3`, ...).
+
+| Law key | suanPan model | Required parameters | Dimensions |
+| --- | --- | --- | --- |
+| `linear_elastic` | `Elastic3D` / `Elastic1D` | `YoungsModulus`, `PoissonRatio` | 1D, 2D, 3D |
+| `bilinear_j2` | `BilinearJ2` | `YoungsModulus`, `PoissonRatio`, yield data | 2D, 3D |
+| `blatz_ko` | `BlatzKo` | `YoungsModulus`, `PoissonRatio` | 2D, 3D |
+| `mooney_rivlin` | `MooneyRivlin` | `C10`, `C01`, `D1` | 2D, 3D |
+| `yeoh` | `Yeoh` | `C10`..., `D1`... | 2D, 3D |
+
+- **Bilinear J2.** Link a `Fem::MaterialMechanicalNonlinear` object to the base material to supply
+  `YieldPoints` (`"stress, plastic strain"`) and `MaterialModelNonlinearity` (`isotropic hardening`
+  maps to `beta = 1`, `kinematic hardening` to `beta = 0`). The first two yield points define the
+  bilinear curve; one point means no hardening. The hardening ratio is derived as
+  `H / (E + H)` from the segment slope `H`. Alternatively, flat `YieldStress`, `HardeningRatio`,
+  and `HardeningBeta` entries select the same law directly. Only zero or one hardening segment is
+  supported; softening, more than two points, or a first point at nonzero plastic strain is
+  rejected with a diagnostic rather than approximated.
+- **Hyperelastic laws.** `blatz_ko` is selected by `MaterialLaw: BlatzKo` and reads
+  `YoungsModulus`/`PoissonRatio` (`|nu| < 0.5`). `mooney_rivlin` reads `C10`, `C01` (pressure) and
+  `D1` (inverse pressure); the solver's volumetric stiffness is `K = 2 / D1`. `yeoh` reads
+  `C10`, `C20`, `C30`... and `D1`, `D2`, `D3`...; each `D` becomes a volumetric stiffness
+  `1 / D`, and the `C` and `D` lists must have equal length. All three laws require the solver's
+  `nlgeom` property, and they are available for 2D membranes/shells and 3D solids but not for 1D
+  trusses or beams. `Density` is optional for every law.
+- **2D wrappers.** All non-1D laws reuse the 3D material model and are wrapped by `PlaneStress` or
+  `PlaneStrain`. The wrapper is selected by the model space, never by the material name.
 
 ## Analysis configuration
 
@@ -155,7 +189,8 @@ All example documents contain an uncomputed suanPan analysis and no result objec
 ## Usage
 
 1. Create a FreeCAD FEM analysis with a supported mesh, a material, section geometry for 2D or 1D
-   formulations, constraints, and loads. Line analyses also accept an `ElementRotation1D` for
+   formulations, constraints, and loads. Choose the constitutive law and its parameters as
+   described under [Materials](#materials). Line analyses also accept an `ElementRotation1D` for
    spatial beam orientation.
 2. Add the solver with **suanPan → Create suanPan solver**.
 3. Choose `AnalysisType`, `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `LineBehavior`
@@ -316,14 +351,16 @@ PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
 
 ## Scope
 
-Initial support covers linear static analysis, linear-elastic materials, fixed constraints,
-prescribed displacements, nodal forces, lowered surface pressure, and final-state VTK snapshot
-export into native FreeCAD mechanical result objects. Geometrically nonlinear kinematics are
-available as an explicit opt-in through `nlgeom`.
+Initial support covers linear static analysis, linear-elastic and selected nonlinear materials,
+fixed constraints, prescribed displacements, nodal forces, lowered surface pressure, and
+final-state VTK snapshot export into native FreeCAD mechanical result objects. Geometrically
+nonlinear kinematics are available as an explicit opt-in through `nlgeom`; the hyperelastic laws
+require it.
 
 Current limitations:
 
-- only linear-elastic isotropic materials are declared;
+- declared materials are linear elasticity, bilinear J2 plasticity, and the Blatz-Ko,
+  Mooney-Rivlin, and Yeoh hyperelastic laws; 1D trusses and beams remain linear elastic only;
 - supports are fixed constraints and prescribed displacements only; nodal force and pressure
   loads are supported, while distributed body loads and thermal loads are not;
 - surface pressure is lowered to consistent nodal forces using facet shape functions and

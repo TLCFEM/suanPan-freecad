@@ -232,6 +232,92 @@ def test_c3d8_uniaxial_patch_has_expected_displacement_stress_and_strain(
         assert value[5] == pytest.approx(0.0, abs=1.0e-6)
 
 
+def _nonlinear_hexa(law: str, parameters: dict[str, object], *, nlgeom: bool) -> DocumentSnapshot:
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        law,
+        parameters,
+        ("1",),
+        ORIGIN,
+    )
+    base = _prescribed_hexa(material)
+    return replace(base, analysis=replace(base.analysis, nlgeom=nlgeom))
+
+
+def test_bilinear_j2_yields_and_reports_all_fields(tmp_path: Path) -> None:
+    outcome = _run(
+        _nonlinear_hexa(
+            "bilinear_j2",
+            {
+                "young_modulus": megapascal.quantity(210_000.0),
+                "poissons_ratio": 0.3,
+                "yield_stress": megapascal.quantity(100.0),
+                "hardening_ratio": 0.01,
+            },
+            nlgeom=False,
+        ),
+        tmp_path,
+    )
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    for node in ("2", "3", "6", "7"):
+        assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-6)
+    axial = [value[0] for value in fields["S"].values.values()]
+    assert min(axial) > 100.0e6
+    assert max(axial) < 110.0e6
+    assert max(abs(value[0]) for value in fields["E"].values.values()) == pytest.approx(
+        0.001, rel=1.0e-3
+    )
+
+
+@pytest.mark.parametrize(
+    ("law", "parameters"),
+    [
+        (
+            "blatz_ko",
+            {"young_modulus": megapascal.quantity(10.0), "poissons_ratio": 0.45},
+        ),
+        (
+            "mooney_rivlin",
+            {
+                "bulk_modulus": megapascal.quantity(200.0),
+                "a10": megapascal.quantity(1.0),
+                "a01": megapascal.quantity(0.5),
+            },
+        ),
+        (
+            "yeoh",
+            {
+                "a0": (
+                    megapascal.quantity(1.0),
+                    megapascal.quantity(-0.2),
+                    megapascal.quantity(0.02),
+                ),
+                "a1": (
+                    megapascal.quantity(100.0),
+                    megapascal.quantity(50.0),
+                    megapascal.quantity(100.0 / 3.0),
+                ),
+            },
+        ),
+    ],
+)
+def test_hyperelastic_hexa_reports_all_fields(
+    tmp_path: Path, law: str, parameters: dict[str, object]
+) -> None:
+    outcome = _run(_nonlinear_hexa(law, parameters, nlgeom=True), tmp_path)
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    for node in ("1", "4", "5", "8"):
+        assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
+    for node in ("2", "3", "6", "7"):
+        assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-5)
+    assert max(abs(value[0]) for value in fields["S"].values.values()) > 0.0
+    assert max(abs(value[0]) for value in fields["E"].values.values()) > 0.0
+
+
 @pytest.mark.parametrize(
     ("sparse", "symmetric"),
     [(False, False), (False, True), (True, True)],

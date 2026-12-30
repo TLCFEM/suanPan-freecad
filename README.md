@@ -193,6 +193,32 @@ declarations, so dynamic, eigen, or buckling procedures can reuse the same lower
 manifest, and host-property pipeline. Adding a definition makes its procedure available in the
 solver's `AnalysisType` list automatically.
 
+### Tabular amplitudes
+
+Force and prescribed-displacement constraints support FreeCAD's native `EnableAmplitude` and
+`AmplitudeValues` properties. Select a constraint and open **suanPan → Edit load amplitude** to
+edit the enable flag and its two-column table: each row contains a time in seconds and a
+dimensionless magnitude multiplier. The dialog can add or remove rows and has **Load from file...**
+to populate the table from a UTF-8 text file. The file may use whitespace or comma separators;
+blank lines and `#` comments are ignored.
+
+Amplitude tables must contain at least two rows with finite numeric values in exactly two columns
+and strictly increasing times. Malformed rows are reported as diagnostics instead of silently
+falling back to the default ramp.
+
+When enabled, the constraint's amplitude is compiled to suanPan's
+`amplitude Tabular <tag> amplitudes/<safe-name>.txt` command and its rows are written to a
+deterministic auxiliary file beside the input deck (in the run workspace, export directory, or
+next to an exported input file). Force and prescribed-displacement commands reference that tag.
+Constraints without an enabled amplitude keep suanPan's default ramp (`amplitude 0`). Loads on the
+same node and degree of freedom that carry different amplitudes are emitted separately, while
+loads with the same amplitude are summed.
+
+Amplitude time is the solver pseudo-time measured from the start of the step. suanPan interpolates
+the table linearly and clamps values outside its endpoints, so a table `0, 0` / `1, 0.5` on a
+one-second static step reaches half the nominal load or prescribed displacement. Pressure
+amplitudes are not supported yet; enabling one emits a warning and uses the default ramp.
+
 ## Examples
 
 - `examples/solid_c3d8_elastic.FCStd`: a 100 mm cube with one linear hexahedral element,
@@ -403,10 +429,10 @@ PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
 ## Scope
 
 Initial support covers linear static analysis, linear-elastic and selected nonlinear materials,
-fixed constraints, prescribed displacements, nodal forces, lowered surface pressure, and
-final-state VTK snapshot export into native FreeCAD mechanical result objects. Geometrically
-nonlinear kinematics are available as an explicit opt-in through `nlgeom`; the hyperelastic laws
-require it.
+fixed constraints, prescribed displacements, nodal forces with optional tabular amplitudes,
+lowered surface pressure, and final-state VTK snapshot export into native FreeCAD mechanical
+result objects. Geometrically nonlinear kinematics are available as an explicit opt-in through
+`nlgeom`; the hyperelastic laws require it.
 
 Current limitations:
 
@@ -414,6 +440,8 @@ Current limitations:
   Mooney-Rivlin, and Yeoh hyperelastic laws; 1D trusses and beams remain linear elastic only;
 - supports are fixed constraints and prescribed displacements only; nodal force and pressure
   loads are supported, while distributed body loads and thermal loads are not;
+- tabular amplitudes are supported on force and prescribed-displacement constraints only; pressure
+  amplitudes are ignored with a warning;
 - surface pressure is lowered to consistent nodal forces using facet shape functions and
   quadrature; quadratic facets therefore preserve the pressure resultant and moment;
 - stress and strain use a shared block for one material region and material-grouped blocks for

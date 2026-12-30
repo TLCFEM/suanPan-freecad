@@ -19,6 +19,8 @@ from suanpan_fem.catalog.analysis import storage_controls
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.framework.identity import EntityRef, OriginRef
 from suanpan_fem.framework.model import (
+    AmplitudeDefinition,
+    AmplitudePoint,
     AnalysisSettings,
     CellRecord,
     DocumentIdentity,
@@ -245,6 +247,75 @@ def test_c3d8_uniaxial_patch_has_expected_displacement_stress_and_strain(
         assert value[3] == pytest.approx(0.0, abs=1.0e-6)
         assert value[4] == pytest.approx(0.0, abs=1.0e-6)
         assert value[5] == pytest.approx(0.0, abs=1.0e-6)
+
+
+def test_tabular_amplitudes_scale_nodal_force_and_prescribed_displacement(
+    tmp_path: Path,
+) -> None:
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        "linear_elastic",
+        {"young_modulus": megapascal.quantity(210_000.0), "poissons_ratio": 0.3},
+        ("1",),
+        ORIGIN,
+    )
+    base = _prescribed_hexa(material)
+    amplitude = AmplitudeDefinition(
+        _ref("amplitude", "A"),
+        (AmplitudePoint(0.0, 0.0), AmplitudePoint(1.0, 0.5)),
+        ORIGIN,
+    )
+    prescribed = replace(
+        base,
+        supports=(
+            *base.supports[:-1],
+            replace(base.supports[-1], amplitude="A"),
+        ),
+        amplitudes=(amplitude,),
+    )
+    outcome = _run(prescribed, tmp_path)
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert "amplitude Tabular 1 amplitudes/A.txt" in outcome.compilation.deck.splitlines()
+    assert fields["U"].values["2"][0] == pytest.approx(0.0005, rel=1.0e-9)
+    assert all(
+        value[0] == pytest.approx(105.0e6, rel=1.0e-6) for value in fields["S"].values.values()
+    )
+
+    force_amplitude = AmplitudeDefinition(
+        _ref("amplitude", "B"),
+        (AmplitudePoint(0.0, 0.0), AmplitudePoint(1.0, 0.25)),
+        ORIGIN,
+    )
+    loads = (
+        LoadCondition(
+            _ref("load", "1"),
+            "nodal_force",
+            tuple(
+                NodalLoad(node, Vector3(52.5e6, 0.0, 0.0), ORIGIN) for node in ("2", "3", "6", "7")
+            ),
+            ORIGIN,
+        ),
+    )
+    loaded = replace(
+        base,
+        supports=base.supports[:-1],
+        loads=loads,
+        amplitudes=(force_amplitude,),
+    )
+    loaded = replace(
+        loaded,
+        loads=(replace(loaded.loads[0], amplitude="B"),),
+    )
+    outcome = _run(loaded, tmp_path)
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert "amplitude Tabular 1 amplitudes/B.txt" in outcome.compilation.deck.splitlines()
+    for node in ("2", "3", "6", "7"):
+        assert fields["U"].values[node][0] == pytest.approx(0.00025, rel=1.0e-6)
+    assert all(
+        value[0] == pytest.approx(52.5e6, rel=1.0e-6) for value in fields["S"].values.values()
+    )
 
 
 def _eigen_hexa() -> DocumentSnapshot:

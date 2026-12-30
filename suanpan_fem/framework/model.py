@@ -13,8 +13,11 @@ from .identity import EntityRef, OriginRef
 from .units import TIME, Quantity, Vector3, format_number
 
 __all__ = [
+    "AmplitudeDefinition",
+    "AmplitudePoint",
     "AnalysisMemberRecord",
     "AnalysisSettings",
+    "AuxiliaryFile",
     "CellRecord",
     "CompilationResult",
     "CompiledModal",
@@ -102,6 +105,23 @@ class MeshSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class AmplitudePoint:
+    """One time and magnitude multiplier row of a tabular amplitude."""
+
+    time: float
+    value: float
+
+
+@dataclass(frozen=True, slots=True)
+class AmplitudeDefinition:
+    """A source-defined two-column amplitude table in SI time units."""
+
+    id: EntityRef
+    points: tuple[AmplitudePoint, ...]
+    origin: OriginRef
+
+
+@dataclass(frozen=True, slots=True)
 class FormulationAssignment:
     """Assignment of a formulation to a set of cells."""
 
@@ -172,6 +192,7 @@ class SupportCondition:
     dofs: tuple[DofValue, ...]
     origin: OriginRef
     active_dofs: tuple[str, ...] = ()
+    amplitude: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +228,7 @@ class LoadCondition:
     loads: tuple[NodalLoad, ...]
     origin: OriginRef
     surface_loads: tuple[SurfaceLoad, ...] = ()
+    amplitude: str | None = None
 
 
 class OutputStrategy(StrEnum):
@@ -279,6 +301,7 @@ class DocumentSnapshot:
     solver: SolverPreferences
     members: tuple[AnalysisMemberRecord, ...] = ()
     orientations: tuple[OrientationAssignment, ...] = ()
+    amplitudes: tuple[AmplitudeDefinition, ...] = ()
 
 
 # --------------------------------------------------------------------------------------------------
@@ -356,6 +379,14 @@ class ResolvedModel:
 
 
 @dataclass(frozen=True, slots=True)
+class AuxiliaryFile:
+    """A deterministic input file written alongside the compiled solver deck."""
+
+    relative_path: str
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
 class CompiledOutput:
     """A compiled output request with backend and VTK semantics."""
 
@@ -390,6 +421,7 @@ class CompiledModel:
     outputs: tuple[CompiledOutput, ...]
     controls: Mapping[str, object] = field(default_factory=dict)
     modal: CompiledModal | None = None
+    auxiliary_files: tuple[AuxiliaryFile, ...] = ()
 
     def tag_of(self, namespace: str, key: str) -> int:
         """Return an allocated tag by namespace and stable key."""

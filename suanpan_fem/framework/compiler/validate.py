@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..amplitude import validate_amplitude_points
 from ..diagnostics import Diagnostic, DiagnosticBag
 from ..model import CellRecord, ResolvedModel
 from ..units import Quantity
@@ -116,6 +117,7 @@ def validate(
     if is_eigen:
         _check_eigen_mass(model, bag)
 
+    _check_amplitudes(model, bag)
     _check_fully_constrained(model, catalog, mesh_cells, bag)
 
     seen_nodes: set[str] = set()
@@ -135,6 +137,40 @@ def validate(
             )
 
     return bag.items
+
+
+def _check_amplitudes(model: ResolvedModel, bag: DiagnosticBag) -> None:
+    """Validate tabular amplitude definitions and their load/support references."""
+    amplitudes: dict[str, object] = {}
+    for amplitude in model.snapshot.amplitudes:
+        key = amplitude.id.key
+        if key in amplitudes:
+            bag.error(
+                "validate.amplitude.duplicate",
+                f"duplicate amplitude identifier {key!r}",
+                amplitude.origin,
+            )
+        amplitudes[key] = amplitude
+        for problem in validate_amplitude_points(amplitude.points):
+            bag.error(
+                "validate.amplitude.points",
+                f"amplitude {key!r} is invalid: {problem}",
+                amplitude.origin,
+            )
+    for support in model.snapshot.supports:
+        if support.amplitude is not None and support.amplitude not in amplitudes:
+            bag.error(
+                "validate.amplitude.reference",
+                f"support {support.id.key!r} references unknown amplitude {support.amplitude!r}",
+                support.origin,
+            )
+    for condition in model.snapshot.loads:
+        if condition.amplitude is not None and condition.amplitude not in amplitudes:
+            bag.error(
+                "validate.amplitude.reference",
+                f"load {condition.id.key!r} references unknown amplitude {condition.amplitude!r}",
+                condition.origin,
+            )
 
 
 def _check_eigen_mass(model: ResolvedModel, bag: DiagnosticBag) -> None:

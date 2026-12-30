@@ -26,6 +26,7 @@ __all__ = ["COMMANDS", "register"]
 COMMANDS = (
     "SuanPan_CreateSolver",
     "SuanPan_Run",
+    "SuanPan_EditAmplitude",
     "SuanPan_ExportInput",
     "SuanPan_ImportResults",
     "SuanPan_Cancel",
@@ -113,6 +114,84 @@ def _resolve_executable(parent: QtWidgets.QWidget, analysis: object) -> str | No
     else:
         set_executable_preference(selected)
     return selected
+
+
+def _supports_amplitude(obj: object) -> bool:
+    return (
+        getattr(obj, "TypeId", "") in ("Fem::ConstraintForce", "Fem::ConstraintDisplacement")
+        and hasattr(obj, "EnableAmplitude")
+        and hasattr(obj, "AmplitudeValues")
+    )
+
+
+def _amplitude_candidates() -> list[object]:
+    document = FreeCAD.ActiveDocument
+    if document is None:
+        return []
+    selection = FreeCADGui.Selection.getSelection()
+    for obj in selection:
+        if _supports_amplitude(obj):
+            return [obj]
+    analysis = analysis_of(document, selection[0] if selection else None)
+    if analysis is None:
+        return []
+    return [obj for obj in getattr(analysis, "Group", ()) if _supports_amplitude(obj)]
+
+
+class EditAmplitudeCommand:
+    """Edit the tabular amplitude attached to a force or displacement constraint."""
+
+    def GetResources(self) -> dict[str, str]:
+        """Return command presentation metadata."""
+        return _resources(
+            "Edit load amplitude",
+            "Edit the two-column amplitude table of a force or displacement constraint",
+        )
+
+    def IsActive(self) -> bool:
+        """Return whether an analysis with an amplitude-capable constraint is active."""
+        return bool(_amplitude_candidates())
+
+    def Activated(self) -> None:
+        """Open the table editor and store the result on the selected constraint."""
+        from .amplitude import AmplitudeDialog
+
+        candidates = _amplitude_candidates()
+        if not candidates:
+            return
+        constraint = candidates[0]
+        if len(candidates) > 1:
+            labels = [
+                f"{getattr(obj, 'Label', getattr(obj, 'Name', 'constraint'))} "
+                f"({getattr(obj, 'Name', '')})"
+                for obj in candidates
+            ]
+            selected, accepted = QtWidgets.QInputDialog.getItem(
+                FreeCADGui.getMainWindow(),
+                "Edit load amplitude",
+                "Constraint:",
+                labels,
+                0,
+                False,
+            )
+            if not accepted:
+                return
+            constraint = candidates[labels.index(selected)]
+        dialog = AmplitudeDialog(constraint, FreeCADGui.getMainWindow())
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return
+        document = getattr(constraint, "Document", None)
+        transaction = document is not None and hasattr(document, "openTransaction")
+        if transaction:
+            document.openTransaction("Edit suanPan amplitude")
+        try:
+            constraint.EnableAmplitude = dialog.enabled
+            constraint.AmplitudeValues = list(dialog.amplitude_values)
+            if document is not None:
+                document.recompute()
+        finally:
+            if transaction:
+                document.commitTransaction()
 
 
 class CreateSolverCommand:
@@ -405,6 +484,7 @@ def register() -> None:
     commands = {
         "SuanPan_CreateSolver": CreateSolverCommand(),
         "SuanPan_Run": RunCommand(),
+        "SuanPan_EditAmplitude": EditAmplitudeCommand(),
         "SuanPan_ExportInput": ExportInputCommand(),
         "SuanPan_ImportResults": ImportResultsCommand(),
         "SuanPan_Cancel": CancelCommand(),

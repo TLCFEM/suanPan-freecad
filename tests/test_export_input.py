@@ -4,17 +4,35 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from suanpan_fem.adapters.suanpan.writer import write_exported_input
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.framework.compiler import compile_snapshot
+from suanpan_fem.framework.model import AmplitudeDefinition, AmplitudePoint
 
-from .factories import hexa8_snapshot
+from .factories import ORIGIN, hexa8_snapshot, ref
 
 
 def _compilation():
     return compile_snapshot(hexa8_snapshot(), CATALOG)
+
+
+def _amplitude_compilation():
+    base = hexa8_snapshot()
+    snapshot = replace(
+        base,
+        loads=(replace(base.loads[0], amplitude="A"),),
+        amplitudes=(
+            AmplitudeDefinition(
+                ref("amplitude", "A"),
+                (AmplitudePoint(0.0, 0.0), AmplitudePoint(1.0, 0.5)),
+                ORIGIN,
+            ),
+        ),
+    )
+    return compile_snapshot(snapshot, CATALOG)
 
 
 def test_export_to_file_writes_only_the_deck(tmp_path: Path) -> None:
@@ -93,3 +111,42 @@ def test_export_replaces_existing_files_without_leaving_temporary_files(
 
     assert sorted(path.name for path in target.iterdir()) == ["manifest.json", "model.supan"]
     assert (target / "model.supan").read_text(encoding="utf-8") == compilation.deck
+
+
+def test_export_to_file_writes_amplitude_files_beside_the_deck(tmp_path: Path) -> None:
+    compilation = _amplitude_compilation()
+    target = tmp_path / "nested" / "custom.supan"
+
+    exported = write_exported_input(compilation, target)
+
+    amplitude_file = target.parent / "amplitudes" / "A.txt"
+    assert exported.input_path == target
+    assert exported.manifest_path is None
+    assert exported.auxiliary_paths == (amplitude_file,)
+    assert target.read_text(encoding="utf-8") == compilation.deck
+    assert amplitude_file.read_text(encoding="utf-8") == "0 0\n1 0.5\n"
+    assert sorted(
+        path.relative_to(target.parent).as_posix() for path in target.parent.rglob("*")
+    ) == ["amplitudes", "amplitudes/A.txt", "custom.supan"]
+
+
+def test_export_to_directory_writes_amplitude_files_and_manifest(tmp_path: Path) -> None:
+    compilation = _amplitude_compilation()
+    target = tmp_path / "exported"
+
+    exported = write_exported_input(compilation, target)
+
+    amplitude_file = target / "amplitudes" / "A.txt"
+    assert exported.auxiliary_paths == (amplitude_file,)
+    assert amplitude_file.read_text(encoding="utf-8") == "0 0\n1 0.5\n"
+    assert sorted(path.name for path in target.iterdir()) == [
+        "amplitudes",
+        "manifest.json",
+        "model.supan",
+    ]
+    manifest = json.loads(exported.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["amplitudes"][0]["relative_path"] == "amplitudes/A.txt"
+    assert manifest["amplitudes"][0]["points"] == [
+        {"time": 0.0, "value": 0.0},
+        {"time": 1.0, "value": 0.5},
+    ]

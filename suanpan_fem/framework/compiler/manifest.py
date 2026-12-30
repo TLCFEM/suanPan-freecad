@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
+from ..amplitude import amplitude_relative_path
 from ..fields import CommandEntity
 from ..identity import OriginRef
 from ..model import CompiledModal, CompiledOutput, ResolvedModel, source_mesh_fingerprint
@@ -118,6 +119,18 @@ def build_manifest(
         for orientation in model.orientations
     ]
 
+    amplitude_entries = [
+        {
+            "tag": tag_of("amplitude", amplitude.id.key),
+            "id": amplitude.id.key,
+            "framework_id": amplitude.id.key,
+            "relative_path": amplitude_relative_path(amplitude.id.key),
+            "points": [{"time": point.time, "value": point.value} for point in amplitude.points],
+            "origin": _origin(amplitude.origin),
+        }
+        for amplitude in snapshot.amplitudes
+    ]
+
     output_entries = []
     for output in outputs:
         declaration = catalog.output(output.key)
@@ -205,6 +218,7 @@ def build_manifest(
         "materials": material_entries,
         "sections": section_entries,
         "orientations": orientation_entries,
+        "amplitudes": amplitude_entries,
         "outputs": output_entries,
         "vtk": {
             "cell_types": vtk_cell_types,

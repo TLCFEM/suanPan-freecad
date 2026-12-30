@@ -12,7 +12,7 @@ from suanpan_fem.catalog.analysis import (
 )
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.catalog.topology import HEXA20, QUAD8, TETRA4, TRIA6
-from suanpan_fem.framework.fields import REQUIRED
+from suanpan_fem.framework.fields import REQUIRED, ValueType
 from suanpan_fem.framework.units import TIME, Quantity, megapascal
 
 
@@ -476,3 +476,12 @@ def test_dof_tokens() -> None:
     assert CATALOG.dof_token("ROTZ") == "6"
     with pytest.raises(KeyError):
         CATALOG.dof_token("UQ")
+
+
+def test_amplitude_tabular_command_declaration() -> None:
+    command = CATALOG.command("amplitude.tabular")
+    assert command.tokens == ("amplitude", "Tabular")
+    assert command.tag_namespace == "amplitude"
+    assert command.field_names == ("tag", "file")
+    assert command.field("tag").value_type is ValueType.INTEGER
+    assert command.field("file").value_type is ValueType.TEXT

@@ -10,7 +10,7 @@ from ..framework.diagnostics import Diagnostic, DiagnosticBag
 from ..framework.fields import CommandDefinition, ValueType
 from ..framework.units import TIME
 from .analysis import ANALYSES, AnalysisDefinition, AnalysisKind
-from .commands import NODE_COMMAND, PLOT_SAVE_COMMAND
+from .commands import AMPLITUDE_TABULAR, NODE_COMMAND, PLOT_SAVE_COMMAND
 from .conditions import CONDITIONS, ConditionDefinition, dof_token
 from .formulations import FORMULATIONS, FormulationDefinition, default_formulation
 from .materials import MATERIALS, MaterialLawDefinition
@@ -565,5 +565,9 @@ CATALOG = CapabilityCatalog(
     conditions=CONDITIONS,
     analyses=ANALYSES,
     outputs=OUTPUT_DEFINITIONS,
-    commands={NODE_COMMAND.key: NODE_COMMAND, PLOT_SAVE_COMMAND.key: PLOT_SAVE_COMMAND},
+    commands={
+        NODE_COMMAND.key: NODE_COMMAND,
+        PLOT_SAVE_COMMAND.key: PLOT_SAVE_COMMAND,
+        AMPLITUDE_TABULAR.key: AMPLITUDE_TABULAR,
+    },
 )

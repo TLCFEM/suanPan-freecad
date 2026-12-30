@@ -1337,6 +1337,206 @@ def _check_export_input() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_amplitude_dialog() -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import FreeCAD
+    import ObjectsFem
+    from PySide6 import QtWidgets
+    from suanpan_fem.gui.amplitude import AmplitudeDialog
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    document = FreeCAD.newDocument("AmplitudeDialog")
+    try:
+        analysis = ObjectsFem.makeAnalysis(document, "Analysis")
+        force = ObjectsFem.makeConstraintForce(document, "Force")
+        force.AmplitudeValues = ["0, 0", "1, 1"]
+        analysis.addObject(force)
+        document.recompute()
+
+        dialog = AmplitudeDialog(force)
+        _check(dialog.table.rowCount() == 2, "dialog did not populate default rows")
+        dialog._add_row()
+        _check(dialog.table.rowCount() == 3, "dialog add-row failed")
+        dialog._remove_rows()
+        _check(dialog.table.rowCount() == 2, "dialog remove-row failed")
+
+        with tempfile.TemporaryDirectory(prefix="suanpan-amplitude-file-") as temporary:
+            source = Path(temporary) / "amplitude.txt"
+            source.write_text("# time magnitude\n0 0\n0.5 0.25\n1 0.5\n", encoding="utf-8")
+            original = QtWidgets.QFileDialog.getOpenFileName
+            QtWidgets.QFileDialog.getOpenFileName = staticmethod(
+                lambda *_args, **_kwargs: (str(source), "")
+            )
+            try:
+                dialog._load_from_file()
+            finally:
+                QtWidgets.QFileDialog.getOpenFileName = original
+        _check(dialog.enable.isChecked(), "loading an amplitude file did not enable it")
+        _check(
+            [
+                (dialog._cell_text(row, 0), dialog._cell_text(row, 1))
+                for row in range(dialog.table.rowCount())
+            ]
+            == [("0", "0"), ("0.5", "0.25"), ("1", "0.5")],
+            "loading an amplitude file did not populate the table",
+        )
+        dialog._accept()
+        _check(dialog.enabled, "dialog did not keep the enable flag")
+        _check(
+            dialog.amplitude_values == ("0, 0", "0.5, 0.25", "1, 0.5"),
+            "dialog did not format amplitude rows",
+        )
+    finally:
+        del app
+        FreeCAD.closeDocument(document.Name)
+
+
+def _check_amplitude_extraction() -> None:
+    import FreeCAD
+    import ObjectsFem
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.adapters.freecad.hostrun import export_model_input
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
+
+    document, analysis = _volume_document("hexa20")
+    try:
+        box = document.getObject("Box")
+        force = ObjectsFem.makeConstraintForce(document, "AmplitudeForce")
+        force.References = [(box, ("Face6",))]
+        force.Force = "1000 N"
+        force.Direction = (box, ["Edge5"])
+        force.EnableAmplitude = True
+        force.AmplitudeValues = ["0, 0", "0.5, 0.25", "1, 0.5"]
+        analysis.addObject(force)
+
+        displacement = ObjectsFem.makeConstraintDisplacement(document, "AmplitudeDisplacement")
+        displacement.References = [(box, ("Face1",))]
+        displacement.xFree = False
+        displacement.xDisplacement = "0.01 mm"
+        displacement.EnableAmplitude = True
+        displacement.AmplitudeValues = ["0, 0", "1, 0.75"]
+        analysis.addObject(displacement)
+        document.recompute()
+
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "amplitude extraction reported errors",
+        )
+        amplitudes = {item.id.key: item for item in snapshot.amplitudes}
+        _check(
+            set(amplitudes) == {"AmplitudeForce", "AmplitudeDisplacement"},
+            "enabled constraint amplitudes were not extracted",
+        )
+        _check(
+            [(point.time, point.value) for point in amplitudes["AmplitudeForce"].points]
+            == [(0.0, 0.0), (0.5, 0.25), (1.0, 0.5)],
+            "force amplitude rows changed during extraction",
+        )
+        _check(
+            [(point.time, point.value) for point in amplitudes["AmplitudeDisplacement"].points]
+            == [(0.0, 0.0), (1.0, 0.75)],
+            "displacement amplitude rows changed during extraction",
+        )
+        _check(
+            snapshot.loads[0].amplitude == "AmplitudeForce",
+            "force amplitude was not attached to the load",
+        )
+        _check(
+            snapshot.supports[-1].amplitude == "AmplitudeDisplacement",
+            "displacement amplitude was not attached to the support",
+        )
+
+        compilation = compile_snapshot(snapshot, CATALOG)
+        lines = compilation.deck.splitlines()
+        _check(
+            "amplitude Tabular 1 amplitudes/AmplitudeDisplacement.txt" in lines,
+            "displacement amplitude command is missing",
+        )
+        _check(
+            "amplitude Tabular 2 amplitudes/AmplitudeForce.txt" in lines,
+            "force amplitude command is missing",
+        )
+        _check(
+            any(line.startswith("displacement ") and " 1 " in line for line in lines),
+            "prescribed displacement did not reference its amplitude",
+        )
+        _check(
+            any(line.startswith("cload ") and " 2 " in line for line in lines),
+            "nodal force did not reference its amplitude",
+        )
+        manifest = compilation.manifest["amplitudes"]
+        _check(len(manifest) == 2, "manifest amplitude count is wrong")
+        _check(
+            {item["relative_path"] for item in manifest}
+            == {
+                "amplitudes/AmplitudeForce.txt",
+                "amplitudes/AmplitudeDisplacement.txt",
+            },
+            "manifest amplitude paths are wrong",
+        )
+
+        with tempfile.TemporaryDirectory(prefix="suanpan-amplitude-") as temporary:
+            root = Path(temporary)
+            file_target = root / "custom.supan"
+            file_outcome = export_model_input(document, analysis, file_target)
+            _check(file_outcome.succeeded, "amplitude file export reported failure")
+            amplitude_file = file_target.parent / "amplitudes" / "AmplitudeForce.txt"
+            _check(amplitude_file.is_file(), "file export did not write the amplitude file")
+            _check(
+                amplitude_file.read_text(encoding="utf-8") == "0 0\n0.5 0.25\n1 0.5\n",
+                "exported force amplitude file content is wrong",
+            )
+            folder_target = root / "exported"
+            folder_outcome = export_model_input(document, analysis, folder_target)
+            _check(folder_outcome.succeeded, "amplitude folder export reported failure")
+            _check(
+                (folder_target / "amplitudes" / "AmplitudeDisplacement.txt").is_file(),
+                "folder export did not write the amplitude file",
+            )
+            folder_manifest = json.loads(folder_outcome.manifest_path.read_text(encoding="utf-8"))
+            _check(
+                len(folder_manifest["amplitudes"]) == 2,
+                "exported manifest lost amplitude metadata",
+            )
+
+        force.AmplitudeValues = ["0, 0", "1 1", "2 nope"]
+        document.recompute()
+        _, broken_diagnostics = extract_snapshot(document, analysis)
+        _check(
+            "freecad.amplitude.invalid" in {item.code for item in broken_diagnostics},
+            "an invalid FreeCAD amplitude table was accepted",
+        )
+
+        force.EnableAmplitude = False
+        displacement.EnableAmplitude = False
+        document.recompute()
+        plain_snapshot, plain_diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in plain_diagnostics),
+            "disabled amplitudes raised extraction errors",
+        )
+        _check(plain_snapshot.amplitudes == (), "disabled amplitudes were still extracted")
+        _check(
+            plain_snapshot.loads[0].amplitude is None,
+            "a disabled load amplitude was still referenced",
+        )
+        _check(
+            plain_snapshot.supports[-1].amplitude is None,
+            "a disabled displacement amplitude was still referenced",
+        )
+        plain_deck = compile_snapshot(plain_snapshot, CATALOG).deck
+        _check(
+            "amplitude Tabular" not in plain_deck,
+            "disabled amplitudes still emitted amplitude commands",
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 class _Workspace:
     def __init__(self, manifest_path: Path) -> None:
         self.manifest_path = manifest_path
@@ -1525,6 +1725,8 @@ def main() -> int:
         _check_calculix_examples()
         _check_eigen_example()
         _check_export_input()
+        _check_amplitude_dialog()
+        _check_amplitude_extraction()
         _check_publication("tria6", _face_nodes("tria6"))
         _check_publication("quad8", _face_nodes("quad8"))
         _check_publication("hexa20", _hexa20_nodes())

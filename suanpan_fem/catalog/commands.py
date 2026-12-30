@@ -14,6 +14,7 @@ from ..framework.fields import (
 from ..framework.units import DENSITY, FORCE, LENGTH, PRESSURE, TIME, Quantity
 
 __all__ = [
+    "AMPLITUDE_TABULAR",
     "AMPLITUDE_ZERO",
     "CLOAD_COMMAND",
     "DISPLACEMENT_COMMAND",
@@ -393,6 +394,16 @@ PLOT_SAVE_COMMAND = CommandDefinition(
             default=None,
             choices=("element", "material", "section"),
         ),
+    ),
+)
+
+AMPLITUDE_TABULAR = CommandDefinition(
+    key="amplitude.tabular",
+    tokens=("amplitude", "Tabular"),
+    tag_namespace="amplitude",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("file", ValueType.TEXT),
     ),
 )
 

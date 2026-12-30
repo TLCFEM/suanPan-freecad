@@ -26,6 +26,7 @@ class ExportedInput:
     destination: Path
     input_path: Path
     manifest_path: Path | None = None
+    auxiliary_paths: tuple[Path, ...] = ()
 
 
 def write_prepared_run(
@@ -53,11 +54,15 @@ def write_prepared_run(
     }
     manifest["completion"] = {"status": "prepared"}
 
-    workspace.input_path.write_text(compilation.deck, encoding="utf-8", newline="\n")
-    workspace.manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+    entries = (
+        (workspace.input_path, compilation.deck),
+        *_auxiliary_entries(workspace.directory, compilation),
+        (
+            workspace.manifest_path,
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        ),
     )
+    _write_files(entries)
     return PreparedRun(
         workspace=workspace,
         compilation=compilation,
@@ -88,21 +93,34 @@ def write_exported_input(
         manifest.setdefault("input", {})
         manifest["input"]["filename"] = input_path.name
         manifest["input"]["path"] = str(input_path)
+        auxiliary = _auxiliary_entries(target, compilation)
         _write_atomic(
             (
                 (input_path, compilation.deck),
+                *auxiliary,
                 (
                     manifest_path,
                     json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                 ),
             )
         )
-        return ExportedInput(target, input_path, manifest_path)
+        return ExportedInput(
+            target,
+            input_path,
+            manifest_path,
+            tuple(path for path, _content in auxiliary),
+        )
 
     input_path = target
     input_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(((input_path, compilation.deck),))
-    return ExportedInput(input_path.parent, input_path, None)
+    auxiliary = _auxiliary_entries(input_path.parent, compilation)
+    _write_atomic(((input_path, compilation.deck), *auxiliary))
+    return ExportedInput(
+        input_path.parent,
+        input_path,
+        None,
+        tuple(path for path, _content in auxiliary),
+    )
 
 
 def _is_directory_destination(target: Path, as_directory: bool | None) -> bool:
@@ -113,11 +131,27 @@ def _is_directory_destination(target: Path, as_directory: bool | None) -> bool:
     return not target.exists() and not target.suffix
 
 
+def _auxiliary_entries(
+    base: Path,
+    compilation: CompilationResult,
+) -> tuple[tuple[Path, str], ...]:
+    return tuple(
+        (base / item.relative_path, item.content) for item in compilation.compiled.auxiliary_files
+    )
+
+
+def _write_files(entries: tuple[tuple[Path, str], ...]) -> None:
+    for path, text in entries:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def _write_atomic(entries: tuple[tuple[Path, str], ...]) -> None:
     """Atomically replace each target file after staging all contents successfully."""
     staged: list[tuple[Path, Path]] = []
     try:
         for path, text in entries:
+            path.parent.mkdir(parents=True, exist_ok=True)
             handle, temporary = tempfile.mkstemp(
                 prefix=f".{path.name}.",
                 suffix=".tmp",

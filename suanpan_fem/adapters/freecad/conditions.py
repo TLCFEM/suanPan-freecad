@@ -7,9 +7,11 @@ from collections.abc import Mapping, Sequence
 import FreeCAD
 from femmesh import meshtools
 
+from ...framework.amplitude import parse_amplitude_rows
 from ...framework.diagnostics import DiagnosticBag
 from ...framework.identity import EntityRef, OriginRef
 from ...framework.model import (
+    AmplitudeDefinition,
     DofValue,
     LoadCondition,
     MeshSnapshot,
@@ -60,17 +62,52 @@ def _resolve_nodes(femobj: Mapping[str, object], known: set[str]) -> tuple[str, 
     return tuple(resolved)
 
 
+def _extract_amplitude(
+    obj: object,
+    document: str,
+    bag: DiagnosticBag,
+    definitions: dict[str, AmplitudeDefinition],
+) -> str | None:
+    """Read an enabled tabular amplitude from a force or displacement constraint."""
+    if not bool(getattr(obj, "EnableAmplitude", False)):
+        return None
+    key = str(getattr(obj, "Name", ""))
+    origin = _origin(document, obj)
+    if not key:
+        bag.error(
+            "freecad.amplitude.name",
+            f"constraint {getattr(obj, 'Label', '')!r} with an amplitude has no name",
+            origin,
+        )
+        return None
+    rows = tuple(str(value) for value in (getattr(obj, "AmplitudeValues", ()) or ()))
+    points, issues = parse_amplitude_rows(rows)
+    for issue in issues:
+        bag.error(
+            "freecad.amplitude.invalid",
+            f"amplitude on constraint {getattr(obj, 'Label', key)!r} is invalid: {issue}",
+            origin,
+        )
+    definitions[key] = AmplitudeDefinition(
+        EntityRef("amplitude", key, origin),
+        points,
+        origin,
+    )
+    return key
+
+
 def extract_supports(
     member: object,
     mesh: MeshSnapshot,
     active_dofs: Sequence[str],
     document: str,
-) -> tuple[tuple[SupportCondition, ...], tuple]:
+) -> tuple[tuple[SupportCondition, ...], tuple[AmplitudeDefinition, ...], tuple]:
     """Convert FreeCAD fixed and displacement constraints into framework supports."""
     bag = DiagnosticBag()
     known = {node.key for node in mesh.nodes}
     active = tuple(active_dofs)
     supports: list[SupportCondition] = []
+    amplitudes: dict[str, AmplitudeDefinition] = {}
 
     for index, femobj in enumerate(getattr(member, "cons_fixed", ()) or (), start=1):
         obj = femobj.get("Object")
@@ -111,6 +148,7 @@ def extract_supports(
         values = _prescribed_values(obj, active)
         if not values:
             continue
+        amplitude = _extract_amplitude(obj, document, bag, amplitudes)
         supports.append(
             SupportCondition(
                 EntityRef("support", str(getattr(obj, "Name", index)), _origin(document, obj)),
@@ -119,10 +157,11 @@ def extract_supports(
                 tuple(values),
                 _origin(document, obj),
                 tuple(active),
+                amplitude,
             )
         )
 
-    return tuple(supports), bag.items
+    return tuple(supports), tuple(amplitudes.values()), bag.items
 
 
 def _prescribed_values(obj: object, active: Sequence[str]) -> list[DofValue]:
@@ -150,20 +189,23 @@ def extract_loads(
     mesh: MeshSnapshot,
     fem_mesh: object,
     document: str,
-) -> tuple[tuple[LoadCondition, ...], tuple]:
+) -> tuple[tuple[LoadCondition, ...], tuple[AmplitudeDefinition, ...], tuple]:
     """Convert FreeCAD nodal-force and pressure constraints into framework loads."""
     bag = DiagnosticBag()
     known = {node.key for node in mesh.nodes}
     loads: list[LoadCondition] = []
-    loads.extend(_extract_forces(member, known, document))
+    amplitudes: dict[str, AmplitudeDefinition] = {}
+    loads.extend(_extract_forces(member, known, document, amplitudes, bag))
     loads.extend(_extract_pressures(member, mesh, fem_mesh, document, bag))
-    return tuple(loads), bag.items
+    return tuple(loads), tuple(amplitudes.values()), bag.items
 
 
 def _extract_forces(
     member: object,
     known: set[str],
     document: str,
+    amplitudes: dict[str, AmplitudeDefinition],
+    bag: DiagnosticBag,
 ) -> list[LoadCondition]:
     conditions: list[LoadCondition] = []
     for index, femobj in enumerate(getattr(member, "cons_force", ()) or (), start=1):
@@ -190,12 +232,14 @@ def _extract_forces(
                 )
         if not nodal:
             continue
+        amplitude = _extract_amplitude(obj, document, bag, amplitudes)
         conditions.append(
             LoadCondition(
                 EntityRef("load", str(getattr(obj, "Name", index)), _origin(document, obj)),
                 "nodal_force",
                 tuple(nodal),
                 _origin(document, obj),
+                amplitude=amplitude,
             )
         )
     return conditions
@@ -247,6 +291,13 @@ def _extract_pressures(
         if obj is None:
             continue
         origin = _origin(document, obj)
+        if bool(getattr(obj, "EnableAmplitude", False)):
+            bag.warning(
+                "freecad.amplitude.unsupported",
+                f"pressure {getattr(obj, 'Label', index)!r} has an amplitude enabled, but "
+                "pressure amplitudes are not supported; the pressure will use the default ramp",
+                origin,
+            )
         pressure = float(FreeCAD.Units.Quantity(obj.Pressure).getValueAs("Pa"))
         reversed_ = bool(getattr(obj, "Reversed", False))
         signed = pressure if reversed_ else -pressure

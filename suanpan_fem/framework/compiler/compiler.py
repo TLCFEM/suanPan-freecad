@@ -78,6 +78,7 @@ def compile_snapshot(
         outputs=lowered.outputs,
         controls=lowered.controls,
         modal=lowered.modal,
+        auxiliary_files=lowered.auxiliary_files,
     )
     return CompilationResult(
         deck=deck,

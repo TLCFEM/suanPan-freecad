@@ -155,11 +155,11 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         line_behavior=line_behavior,
     )
     bag.extend(orientation_diagnostics)
-    supports, support_diagnostics = conditions.extract_supports(
+    supports, support_amplitudes, support_diagnostics = conditions.extract_supports(
         member, snapshot_mesh, active_dofs, document_id
     )
     bag.extend(support_diagnostics)
-    loads, load_diagnostics = conditions.extract_loads(
+    loads, load_amplitudes, load_diagnostics = conditions.extract_loads(
         member, snapshot_mesh, getattr(mesh_obj, "FemMesh", None), document_id
     )
     bag.extend(load_diagnostics)
@@ -194,6 +194,7 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         preferences,
         members,
         orientation_assignments,
+        (*support_amplitudes, *load_amplitudes),
     )
     return snapshot, bag.items
 

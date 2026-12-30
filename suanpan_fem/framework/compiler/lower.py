@@ -7,10 +7,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ...catalog.analysis import MODAL_RESULT_NAME
+from ..amplitude import amplitude_relative_path, render_amplitude_file
 from ..diagnostics import Diagnostic, DiagnosticBag
 from ..fields import REQUIRED, CommandDefinition, CommandEntity, TagRef
 from ..identity import OriginRef
 from ..model import (
+    AuxiliaryFile,
     CompiledModal,
     CompiledOutput,
     LoadCondition,
@@ -42,6 +44,7 @@ class LoweredModel:
     controls: Mapping[str, object] = field(default_factory=dict)
     modal: CompiledModal | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
+    auxiliary_files: tuple[AuxiliaryFile, ...] = ()
 
 
 def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
@@ -69,6 +72,7 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
     _emit_section_commands(model, catalog, emit, bag)
     _emit_orientation_commands(model, catalog, emit, bag)
     _emit_element_commands(model, catalog, emit, bag)
+    auxiliary_files = _emit_amplitude_commands(model, catalog, emit)
     _emit_support_commands(model, catalog, emit, bag)
     _emit_load_commands(model, catalog, emit, bag)
     declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
@@ -84,6 +88,7 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
         controls=controls,
         modal=modal,
         diagnostics=bag.items,
+        auxiliary_files=auxiliary_files,
     )
 
 
@@ -310,6 +315,36 @@ def _materialize_optional_defaults(
 
 
 # --------------------------------------------------------------------------------------------------
+# amplitudes
+
+
+def _emit_amplitude_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+) -> tuple[AuxiliaryFile, ...]:
+    command = catalog.command("amplitude.tabular")
+    files: list[AuxiliaryFile] = []
+    seen: set[str] = set()
+    for amplitude in model.snapshot.amplitudes:
+        key = amplitude.id.key
+        if key in seen:
+            continue
+        seen.add(key)
+        relative_path = amplitude_relative_path(key)
+        emit(
+            command,
+            {
+                "tag": TagRef("amplitude", key),
+                "file": relative_path,
+            },
+            amplitude.origin,
+        )
+        files.append(AuxiliaryFile(relative_path, render_amplitude_file(amplitude.points)))
+    return tuple(files)
+
+
+# --------------------------------------------------------------------------------------------------
 # supports
 
 
@@ -473,7 +508,9 @@ def _emit_prescribed(
             definition,
             {
                 "tag": TagRef("load", f"{support.id.key}:{dof.dof}"),
-                "amplitude": 0,
+                "amplitude": (
+                    TagRef("amplitude", support.amplitude) if support.amplitude is not None else 0
+                ),
                 "magnitude": Quantity(dof.value, LENGTH),
                 "dof": token,
                 "nodes": tuple(TagRef("node", node) for node in selected),
@@ -515,22 +552,25 @@ def _emit_load_commands(
     emit: Emit,
     bag: DiagnosticBag,
 ) -> None:
-    forces: dict[tuple[str, int], float] = {}
+    forces: dict[tuple[str, int, str], float] = {}
     for condition in model.snapshot.loads:
         _accumulate_condition(model, catalog, condition, forces, bag)
 
     definition = catalog.condition("nodal_force").command
     node_lookup = {node.key: node for node in model.snapshot.mesh.nodes}
-    for node_key, dof in sorted(forces):
-        magnitude = forces[(node_key, dof)]
+    for node_key, dof, amplitude_key in sorted(forces):
+        magnitude = forces[(node_key, dof, amplitude_key)]
         if magnitude == 0.0:
             continue
         node = node_lookup[node_key]
+        tag_key = f"{node_key}:{dof}"
+        if amplitude_key:
+            tag_key = f"{tag_key}:{amplitude_key}"
         emit(
             definition,
             {
-                "tag": TagRef("load", f"{node_key}:{dof}"),
-                "amplitude": 0,
+                "tag": TagRef("load", tag_key),
+                "amplitude": (TagRef("amplitude", amplitude_key) if amplitude_key else 0),
                 "magnitude": Quantity(magnitude, FORCE),
                 "dof": str(dof),
                 "nodes": (TagRef("node", node_key),),
@@ -543,10 +583,11 @@ def _accumulate_condition(
     model: ResolvedModel,
     catalog: CapabilityCatalog,
     condition: LoadCondition,
-    forces: dict[tuple[str, int], float],
+    forces: dict[tuple[str, int, str], float],
     bag: DiagnosticBag,
 ) -> None:
     known = {node.key for node in model.snapshot.mesh.nodes}
+    amplitude = condition.amplitude or ""
     for load in condition.loads:
         if load.node_id not in known:
             bag.error(
@@ -556,17 +597,19 @@ def _accumulate_condition(
             )
             continue
         for dof, value in enumerate(load.force.components(), start=1):
-            forces[(load.node_id, dof)] = forces.get((load.node_id, dof), 0.0) + value
+            key = (load.node_id, dof, amplitude)
+            forces[key] = forces.get(key, 0.0) + value
 
     for surface in condition.surface_loads:
-        _accumulate_surface(model, catalog, surface, forces, bag)
+        _accumulate_surface(model, catalog, surface, amplitude, forces, bag)
 
 
 def _accumulate_surface(
     model: ResolvedModel,
     catalog: CapabilityCatalog,
     surface: SurfaceLoad,
-    forces: dict[tuple[str, int], float],
+    amplitude: str,
+    forces: dict[tuple[str, int, str], float],
     bag: DiagnosticBag,
 ) -> None:
     cell = next((item for item in model.cells if item.cell_id == surface.cell_id), None)
@@ -604,7 +647,8 @@ def _accumulate_surface(
     loads = facet_nodal_forces(facet, coordinates, surface.pressure, reference)
     for node_key, vector in zip(facet_nodes, loads, strict=True):
         for dof, value in enumerate(vector.components(), start=1):
-            forces[(node_key, dof)] = forces.get((node_key, dof), 0.0) + value
+            key = (node_key, dof, amplitude)
+            forces[key] = forces.get(key, 0.0) + value
 
 
 def _match_facet(

@@ -10,14 +10,21 @@ from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.framework.compiler import compile_snapshot
 from suanpan_fem.framework.diagnostics import DiagnosticError
 from suanpan_fem.framework.model import (
+    AmplitudeDefinition,
+    AmplitudePoint,
     AnalysisSettings,
+    AuxiliaryFile,
     CellRecord,
     DocumentSnapshot,
+    DofValue,
+    LoadCondition,
     MaterialAssignment,
     MeshSnapshot,
+    NodalLoad,
     NodeRecord,
     OutputRequest,
     SolverPreferences,
+    Vector3,
 )
 from suanpan_fem.framework.units import DENSITY, TIME, Quantity, megapascal
 
@@ -945,3 +952,153 @@ def _two_material_snapshot() -> DocumentSnapshot:
         analysis,
         SolverPreferences("suanPan"),
     )
+
+
+def _amplitude(key: str = "A") -> AmplitudeDefinition:
+    return AmplitudeDefinition(
+        ref("amplitude", key),
+        (
+            AmplitudePoint(0.0, 0.0),
+            AmplitudePoint(0.5, 0.25),
+            AmplitudePoint(1.0, 0.5),
+        ),
+        ORIGIN,
+    )
+
+
+def test_tabular_amplitude_lowers_to_a_file_and_manifest() -> None:
+    base = hexa8_snapshot()
+    snapshot = replace(
+        base,
+        loads=(replace(base.loads[0], amplitude="A"),),
+        amplitudes=(_amplitude(),),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    lines = result.deck.splitlines()
+    assert "amplitude Tabular 1 amplitudes/A.txt" in lines
+    assert lines.index("amplitude Tabular 1 amplitudes/A.txt") < min(
+        index for index, line in enumerate(lines) if line.startswith("cload ")
+    )
+    assert "cload 1 1 -1000 3 2" in lines
+    assert "cload 2 1 -1000 3 3" in lines
+    assert result.compiled.auxiliary_files == (
+        AuxiliaryFile("amplitudes/A.txt", "0 0\n0.5 0.25\n1 0.5\n"),
+    )
+    assert result.manifest["amplitudes"] == [
+        {
+            "tag": 1,
+            "id": "A",
+            "framework_id": "A",
+            "relative_path": "amplitudes/A.txt",
+            "points": [
+                {"time": 0.0, "value": 0.0},
+                {"time": 0.5, "value": 0.25},
+                {"time": 1.0, "value": 0.5},
+            ],
+            "origin": {
+                "document": "doc",
+                "object_id": 1,
+                "label": "Test",
+                "object_type": "Part::Feature",
+                "subelement": None,
+            },
+        }
+    ]
+    assert result.manifest["artifacts"]["expected"] == ["results/U.vtm", "results/S.vtm"]
+
+
+def test_prescribed_displacement_amplitude_uses_the_amplitude_tag() -> None:
+    base = hexa8_snapshot()
+    support = replace(
+        base.supports[0],
+        kind="prescribed_displacement",
+        node_ids=("2",),
+        dofs=(DofValue("UZ", 0.001),),
+        amplitude="A",
+    )
+    snapshot = replace(
+        base,
+        supports=(support,),
+        loads=(),
+        amplitudes=(_amplitude(),),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    lines = result.deck.splitlines()
+    assert "amplitude Tabular 1 amplitudes/A.txt" in lines
+    assert "displacement 1 1 0.001 3 2" in lines
+
+
+def test_amplitudes_accumulate_per_node_dof_and_amplitude() -> None:
+    base = hexa8_snapshot()
+    condition_one = LoadCondition(
+        ref("load", "1"),
+        "nodal_force",
+        (
+            NodalLoad("2", Vector3(0.0, 0.0, -1000.0), ORIGIN),
+            NodalLoad("3", Vector3(0.0, 0.0, -1000.0), ORIGIN),
+        ),
+        ORIGIN,
+    )
+    condition_two = LoadCondition(
+        ref("load", "2"),
+        "nodal_force",
+        (
+            NodalLoad("2", Vector3(0.0, 0.0, -500.0), ORIGIN),
+            NodalLoad("3", Vector3(0.0, 0.0, -1000.0), ORIGIN),
+        ),
+        ORIGIN,
+        amplitude="A",
+    )
+    condition_three = LoadCondition(
+        ref("load", "3"),
+        "nodal_force",
+        (NodalLoad("2", Vector3(0.0, 0.0, -250.0), ORIGIN),),
+        ORIGIN,
+        amplitude="A",
+    )
+    snapshot = replace(
+        base,
+        loads=(condition_one, condition_two, condition_three),
+        amplitudes=(_amplitude(),),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    lines = result.deck.splitlines()
+    cloads = [line for line in lines if line.startswith("cload ")]
+    assert cloads == [
+        "cload 1 0 -1000 3 2",
+        "cload 2 1 -750 3 2",
+        "cload 3 0 -1000 3 3",
+        "cload 4 1 -1000 3 3",
+    ]
+
+
+def test_invalid_amplitude_points_are_rejected() -> None:
+    snapshot = replace(
+        hexa8_snapshot(),
+        amplitudes=(
+            AmplitudeDefinition(
+                ref("amplitude", "A"),
+                (AmplitudePoint(0.0, 0.0), AmplitudePoint(1.0, 1.0), AmplitudePoint(1.0, 2.0)),
+                ORIGIN,
+            ),
+        ),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "validate.amplitude.points" in {item.code for item in info.value.diagnostics}
+
+
+def test_unknown_and_duplicate_amplitudes_are_rejected() -> None:
+    base = hexa8_snapshot()
+    unknown = replace(
+        base,
+        loads=(replace(base.loads[0], amplitude="Missing"),),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(unknown, CATALOG)
+    assert "validate.amplitude.reference" in {item.code for item in info.value.diagnostics}
+
+    duplicate = replace(base, amplitudes=(_amplitude(), _amplitude()))
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(duplicate, CATALOG)
+    assert "validate.amplitude.duplicate" in {item.code for item in info.value.diagnostics}

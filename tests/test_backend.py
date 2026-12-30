@@ -263,3 +263,42 @@ def test_write_prepared_run_records_solver_probe(tmp_path: Path) -> None:
     assert manifest["run"]["command_line"] == ["/opt/suanpan", "-f", "model.supan", "-nu"]
     assert manifest["input"]["filename"] == "model.supan"
     assert prepared.command_line == ("/opt/suanpan", "-f", "model.supan", "-nu")
+
+
+def test_write_prepared_run_writes_amplitude_files(tmp_path: Path) -> None:
+    import json
+    from dataclasses import replace
+
+    from suanpan_fem.framework.model import AmplitudeDefinition, AmplitudePoint
+
+    from .factories import ORIGIN, ref
+
+    base = hexa8_snapshot()
+    snapshot = replace(
+        base,
+        loads=(replace(base.loads[0], amplitude="A"),),
+        amplitudes=(
+            AmplitudeDefinition(
+                ref("amplitude", "A"),
+                (AmplitudePoint(0.0, 0.0), AmplitudePoint(1.0, 0.5)),
+                ORIGIN,
+            ),
+        ),
+    )
+    compilation = compile_snapshot(snapshot, CATALOG)
+    workspace = RunWorkspace.create(tmp_path, "amplitude")
+    capabilities = BackendCapabilities(
+        name="suanPan",
+        executable="/opt/suanpan",
+        version="4.4.1",
+        vtk=True,
+    )
+    write_prepared_run(workspace, compilation, "/opt/suanpan", capabilities)
+    amplitude_file = workspace.directory / "amplitudes" / "A.txt"
+    assert amplitude_file.read_text(encoding="utf-8") == "0 0\n1 0.5\n"
+    manifest = json.loads(workspace.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["amplitudes"][0]["relative_path"] == "amplitudes/A.txt"
+    assert (
+        "amplitude Tabular 1 amplitudes/A.txt"
+        in workspace.input_path.read_text(encoding="utf-8").splitlines()
+    )

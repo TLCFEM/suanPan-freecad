@@ -827,6 +827,92 @@ def _check_mooney_example() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_eigen_example() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
+
+    path = _REPO / "examples" / "solid_cantilever_eigen.FCStd"
+    document = FreeCAD.openDocument(str(path))
+    try:
+        results = [obj for obj in document.Objects if "Result" in obj.TypeId]
+        _check(not results, "eigen example must remain uncomputed")
+        analyses = [obj for obj in document.Objects if obj.TypeId == "Fem::FemAnalysis"]
+        _check(len(analyses) == 2, "eigen example must contain two analyses")
+
+        solver_sp = document.getObject("SolverSuanPan")
+        _check(solver_sp is not None, "eigen example has no suanPan solver")
+        _check(
+            solver_sp.AnalysisType == "frequency",
+            "eigen example suanPan solver must be frequency",
+        )
+        _check(solver_sp.EigenModeCount == 4, "eigen example suanPan mode count")
+        _check(solver_sp.EigenModeType == "S", "eigen example suanPan mode type")
+
+        solver_ccx = document.getObject("SolverCalculiX")
+        _check(solver_ccx is not None, "eigen example has no CalculiX solver")
+        _check(
+            solver_ccx.AnalysisType == "frequency",
+            "eigen example CalculiX solver must be frequency",
+        )
+        _check(solver_ccx.EigenmodesCount == 4, "eigen example CalculiX mode count")
+
+        mesh_sp = document.getObject("Mesh_suanPan")
+        mesh_ccx = document.getObject("Mesh_CalculiX")
+        _check(
+            mesh_sp is not None and mesh_ccx is not None,
+            "eigen example is missing a mesh",
+        )
+        _check(
+            mesh_sp.FemMesh.NodeCount == mesh_ccx.FemMesh.NodeCount
+            and mesh_sp.FemMesh.VolumeCount == mesh_ccx.FemMesh.VolumeCount,
+            "eigen example analyses must share the same mesh",
+        )
+        _check(mesh_sp.FemMesh.VolumeCount > 0, "eigen example mesh has no volumes")
+
+        analysis_sp = document.getObject("Analysis_suanPan")
+        _check(analysis_sp is not None, "eigen example has no suanPan analysis")
+        snapshot, diagnostics = extract_snapshot(document, analysis_sp)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "eigen example extraction raised errors",
+        )
+        _check(snapshot.mesh.dimension == 3, "eigen example mesh must be 3D")
+        _check(
+            all(cell.topology_key == "tetra4" for cell in snapshot.mesh.cells),
+            "eigen example must use C3D4 tetrahedra",
+        )
+        _check(
+            any(
+                assignment.parameters.get("density") is not None
+                and assignment.parameters["density"].value > 0.0
+                for assignment in snapshot.materials
+            ),
+            "eigen example material must define a positive density",
+        )
+        settings = snapshot.analysis
+        _check(settings.procedure == "eigen", "eigen example did not extract as eigen")
+        _check(
+            settings.step_parameters == {"num_mode": 4, "type": "S"},
+            "eigen example step parameters",
+        )
+        compilation = compile_snapshot(snapshot, CATALOG)
+        lines = compilation.deck.splitlines()
+        _check("step frequency 1 4 S" in lines, "eigen example deck lost the frequency step")
+        _check(
+            "recorder 1 hdf5 Modal U1 U2 U3" in lines,
+            "eigen example deck lost the modal recorder",
+        )
+        _check("save recorder 1" in lines, "eigen example deck lost modal saving")
+        modal = compilation.manifest["analysis"]["modal"]
+        _check(modal is not None, "eigen example manifest lost modal metadata")
+        _check(modal["relative_path"] == "R1-Modal.h5", "eigen example modal path")
+        _check(modal["num_modes"] == 4, "eigen example modal mode count")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 def _check_export_input() -> None:
     import FreeCAD
     from suanpan_fem.adapters.freecad.hostrun import export_model_input
@@ -1068,6 +1154,7 @@ def main() -> int:
         _check_nonlinear_material_extraction()
         _check_line_extraction()
         _check_mooney_example()
+        _check_eigen_example()
         _check_export_input()
         _check_publication("tria6", _face_nodes("tria6"))
         _check_publication("quad8", _face_nodes("quad8"))

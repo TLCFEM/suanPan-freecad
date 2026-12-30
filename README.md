@@ -217,8 +217,15 @@ solver's `AnalysisType` list automatically.
   wire with one Gmsh line element per member. The solver stores `ModelSpace = "plane stress"` and
   `LineBehavior = "truss"`; the 400 mm² truss area is read from `ElementGeometry1D.TrussArea` and a
   1 kN apex load acts on the pin-and-roller supported triangle.
+- `examples/solid_cantilever_eigen.FCStd`: a 200 × 20 × 10 mm steel cantilever fixed at one end and
+  meshed from the CAD solid with Gmsh tetrahedra. It contains two uncomputed analyses over identical
+  meshes, materials, and constraints for cross-validation: a suanPan frequency analysis
+  (`AnalysisType = "frequency"`, `EigenModeCount = 4`, `EigenModeType = "S"`) and a matching
+  CalculiX frequency analysis (`AnalysisType = "frequency"`, `EigenmodesCount = 4`). The material is
+  steel (`E = 210 GPa`, `ν = 0.3`, `ρ = 7850 kg/m³`).
 
-All example documents contain an uncomputed suanPan analysis and no result objects.
+All example documents are uncomputed and contain no result objects. Each includes an uncomputed
+suanPan analysis, and the cantilever eigen example also includes a matching CalculiX analysis.
 
 ## Usage
 

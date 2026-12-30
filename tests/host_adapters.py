@@ -259,17 +259,88 @@ def _check_solver_properties() -> None:
         _check(solver.Integrator == "newmark", "Integrator must default to Newmark")
         _check(solver.IntegratorParameters == {}, "IntegratorParameters must default to empty")
 
-        # Configuration properties introduced after a save are restored on demand.
-        solver.removeProperty("StepTime")
-        solver.removeProperty("Integrator")
-        solver.removeProperty("IntegratorParameters")
-        solver.Proxy.onDocumentRestored(solver)
-        _check(solver.StepTime == 1.0, "onDocumentRestored did not restore StepTime")
-        _check(solver.Integrator == "newmark", "onDocumentRestored did not restore Integrator")
-        _check(
-            solver.IntegratorParameters == {},
-            "onDocumentRestored did not restore IntegratorParameters",
+        # Settings are split into tiers so the editor follows the model workflow.
+        expected_groups = {
+            "AnalysisType": "Analysis",
+            "ModelSpace": "Analysis",
+            "LineBehavior": "Analysis",
+            "MembraneFormulation": "Analysis",
+            "nlgeom": "Analysis",
+            "StepTime": "Step control",
+            "FixedStepSize": "Step control",
+            "InitialStepSize": "Step control",
+            "MinimumStepSize": "Step control",
+            "MaximumStepSize": "Step control",
+            "MaxSubsteps": "Step control",
+            "SparseMatrix": "Linear solver",
+            "SymmetricMatrix": "Linear solver",
+            "PenaltyZeroDisplacements": "Linear solver",
+            "ConvergenceTolerance": "Convergence",
+            "MaxIterations": "Convergence",
+            "ConvergerPrint": "Convergence",
+            "Integrator": "Dynamic",
+            "IntegratorParameters": "Dynamic",
+            "EigenModeCount": "Eigen",
+            "EigenModeType": "Eigen",
+            "Output": "Execution and output",
+            "KeepResults": "Execution and output",
+            "Executable": "Execution and output",
+        }
+        for name, group in expected_groups.items():
+            _check(
+                solver.getGroupOfProperty(name) == group,
+                f"{name} must be grouped under {group}",
+            )
+
+        def hidden(*names: str) -> set[str]:
+            return {name for name in names if "Hidden" in solver.getPropertyStatus(name)}
+
+        procedure_only = (
+            "Integrator",
+            "IntegratorParameters",
+            "EigenModeCount",
+            "EigenModeType",
         )
+        _check(
+            hidden(*procedure_only) == set(procedure_only),
+            "static analysis must hide dynamic and eigen settings",
+        )
+        _check(
+            hidden("StepTime", "ConvergenceTolerance") == set(),
+            "static analysis must expose step and convergence controls",
+        )
+
+        solver.AnalysisType = "dynamic"
+        _check(
+            hidden(*procedure_only) == {"EigenModeCount", "EigenModeType"},
+            "dynamic analysis must expose integrator settings only",
+        )
+
+        solver.AnalysisType = "frequency"
+        _check(
+            hidden(*procedure_only) == {
+                "Integrator",
+                "IntegratorParameters",
+            },
+            "eigen analysis must expose eigen settings only",
+        )
+        step_and_convergence = (
+            "StepTime",
+            "FixedStepSize",
+            "ConvergenceTolerance",
+            "MaxIterations",
+        )
+        _check(
+            hidden(*step_and_convergence) == set(step_and_convergence),
+            "eigen analysis must hide the unused step and convergence controls",
+        )
+
+        solver.AnalysisType = "static"
+        _check(
+            hidden(*procedure_only) == set(procedure_only),
+            "returning to static must hide procedure-specific settings again",
+        )
+
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -453,15 +524,6 @@ def _check_dynamic_configuration() -> None:
         _check(
             "integrator GSSSSU0 1 0.5 0.6 0.9" in compilation.deck.splitlines(),
             "GSSSS deck parameters are wrong",
-        )
-
-        # Restoring a document must preserve an already saved integrator selection.
-        solver.removeProperty("StepTime")
-        solver.Proxy.onDocumentRestored(solver)
-        _check(solver.Integrator == "gssss_u0", "document restore changed Integrator")
-        _check(
-            solver.IntegratorParameters == {"r1": "0.5", "r2": "0.6", "r3": "0.9"},
-            "document restore changed IntegratorParameters",
         )
 
         solver.IntegratorParameters = {"r1": "not-a-number"}

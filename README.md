@@ -149,7 +149,12 @@ Parameters are unit-aware FreeCAD quantities (`210000 MPa`, `1e-8 1/Pa`, `1000 k
 ## Analysis configuration
 
 The solver object exposes the step and solver controls that are lowered into the suanPan step
-command and the `set`/`converger` commands that follow it.
+command and the `set`/`converger` commands that follow it. The properties are grouped in the
+editor by workflow tier: `Analysis` for the procedure and model space, `Step control`, `Linear
+solver`, `Convergence`, `Dynamic`, `Eigen`, and `Execution and output`. Only the settings that
+apply to the selected `AnalysisType` are shown: dynamic integrator settings appear for `dynamic`,
+eigen settings appear for `frequency`, and the unused step and convergence controls are hidden for
+an eigen analysis. Changing the analysis procedure updates the visible tiers immediately.
 
 | Solver property | suanPan command | Default |
 | --- | --- | --- |

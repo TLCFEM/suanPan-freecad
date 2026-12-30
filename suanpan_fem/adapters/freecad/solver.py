@@ -33,6 +33,28 @@ MEMBRANE_FORMULATIONS = (
 OUTPUT_REQUESTS = ("U", "S", "U,S", "U,S,E")
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
 
+# Property groups form a tiered editor: model setup, numerical step and solver controls,
+# procedure-specific settings, and execution/output preferences.
+GROUP_ANALYSIS = "Analysis"
+GROUP_STEP = "Step control"
+GROUP_SOLVER = "Linear solver"
+GROUP_CONVERGENCE = "Convergence"
+GROUP_DYNAMIC = "Dynamic"
+GROUP_EIGEN = "Eigen"
+GROUP_OUTPUT = "Execution and output"
+
+_STEP_PROPERTIES = (
+    "StepTime",
+    "FixedStepSize",
+    "InitialStepSize",
+    "MinimumStepSize",
+    "MaximumStepSize",
+    "MaxSubsteps",
+)
+_CONVERGENCE_PROPERTIES = ("ConvergenceTolerance", "MaxIterations", "ConvergerPrint")
+_DYNAMIC_PROPERTIES = ("Integrator", "IntegratorParameters")
+_EIGEN_PROPERTIES = ("EigenModeCount", "EigenModeType")
+
 _DEFAULT_STEP_TIME = 1.0
 _DEFAULT_MIN_STEP_SIZE = 1.0e-8
 _DEFAULT_MAX_STEP_SIZE = 0.0
@@ -43,6 +65,15 @@ _DEFAULT_MAX_ITERATIONS = 20
 _DEFAULT_EIGEN_MODE_COUNT = 4
 EIGEN_MODE_TYPES = ("S", "L")
 
+_PROPERTY_TYPES = {
+    "bool": "App::PropertyBool",
+    "enum": "App::PropertyEnumeration",
+    "file": "App::PropertyFile",
+    "float": "App::PropertyFloat",
+    "integer": "App::PropertyInteger",
+    "map": "App::PropertyMap",
+}
+
 
 def create(doc: object, name: str = "SolverSuanPan") -> object:
     """Create a suanPan solver object in *doc* through the host object factory."""
@@ -51,65 +82,42 @@ def create(doc: object, name: str = "SolverSuanPan") -> object:
     return femutils.createObject(doc, name, Proxy, ViewProxy)
 
 
-def _ensure_float(
-    obj: object, name: str, description: str, value: float, *, locked: bool = False
-) -> None:
-    if hasattr(obj, name):
-        return
-    obj.addProperty("App::PropertyFloat", name, "suanPan", description, locked=locked)
-    setattr(obj, name, value)
-
-
-def _ensure_integer(
-    obj: object, name: str, description: str, value: int, *, locked: bool = False
-) -> None:
-    if hasattr(obj, name):
-        return
-    obj.addProperty("App::PropertyInteger", name, "suanPan", description, locked=locked)
-    setattr(obj, name, value)
-
-
-def _ensure_bool(
-    obj: object, name: str, description: str, value: bool, *, locked: bool = False
-) -> None:
-    if hasattr(obj, name):
-        return
-    obj.addProperty("App::PropertyBool", name, "suanPan", description, locked=locked)
-    setattr(obj, name, value)
-
-
-def _ensure_file(obj: object, name: str, description: str, value: str) -> None:
-    if hasattr(obj, name):
-        return
-    obj.addProperty("App::PropertyFile", name, "suanPan", description)
-    setattr(obj, name, value)
-
-
-def _ensure_map(obj: object, name: str, description: str) -> None:
-    if hasattr(obj, name):
-        return
-    obj.addProperty("App::PropertyMap", name, "suanPan", description)
-    setattr(obj, name, {})
-
-
-def _ensure_enum(
+def _add(
     obj: object,
+    kind: str,
     name: str,
     description: str,
-    choices: tuple[str, ...],
-    value: str,
+    value: object,
+    group: str,
     *,
+    choices: tuple[str, ...] = (),
     locked: bool = False,
 ) -> None:
-    choices = tuple(choices)
-    if hasattr(obj, name):
-        current = str(getattr(obj, name))
+    """Create one solver property in *group*."""
+    obj.addProperty(_PROPERTY_TYPES[kind], name, group, description, locked=locked)
+    if choices:
         setattr(obj, name, list(choices))
-        setattr(obj, name, current if current in choices else choices[0])
-        return
-    obj.addProperty("App::PropertyEnumeration", name, "suanPan", description, locked=locked)
-    setattr(obj, name, list(choices))
     setattr(obj, name, value)
+
+
+def _set_hidden(obj: object, names: tuple[str, ...], hidden: bool) -> None:
+    """Show or hide *names* in the property editor without changing their values."""
+    for name in names:
+        if hasattr(obj, name):
+            obj.setPropertyStatus(name, "Hidden" if hidden else "-Hidden")
+
+
+def _update_visibility(obj: object) -> None:
+    """Expose only the settings that apply to the selected analysis procedure."""
+    procedure = str(getattr(obj, "AnalysisType", "static"))
+    dynamic = procedure == "dynamic"
+    eigen = procedure == "frequency"
+
+    # Dynamic integration is only meaningful for a dynamic step.
+    _set_hidden(obj, _DYNAMIC_PROPERTIES, not dynamic)
+    # Mode count and target only apply to an eigen step; eigen steps also skip time stepping.
+    _set_hidden(obj, _EIGEN_PROPERTIES, not eigen)
+    _set_hidden(obj, (*_STEP_PROPERTIES, *_CONVERGENCE_PROPERTIES), eigen)
 
 
 class Proxy(solverbase.Proxy):
@@ -119,176 +127,222 @@ class Proxy(solverbase.Proxy):
 
     def __init__(self, obj: object) -> None:
         super().__init__(obj)
-        obj.Proxy = self
-        self._ensure_properties(obj)
+        self._add_properties(obj)
 
-    def _ensure_properties(self, obj: object) -> None:
-        """Add any missing solver properties without disturbing saved values."""
-        _ensure_enum(
+    def _add_properties(self, obj: object) -> None:
+        """Create the solver properties and their editor tiers."""
+        _add(
             obj,
+            "enum",
             "AnalysisType",
             "Analysis procedure executed by suanPan",
-            ANALYSIS_TYPES,
             "static",
+            GROUP_ANALYSIS,
+            choices=ANALYSIS_TYPES,
             locked=True,
         )
-        _ensure_enum(
+        _add(
             obj,
+            "enum",
             "ModelSpace",
             "Geometric model space: 3D uses solids for volume meshes and shells for face meshes",
-            MODEL_SPACES,
             MODEL_SPACES[0],
+            GROUP_ANALYSIS,
+            choices=MODEL_SPACES,
         )
-        _ensure_enum(
+        _add(
             obj,
+            "enum",
             "LineBehavior",
             "Interpret line elements as beams with rotational degrees of freedom or as "
             "two-node trusses",
-            LINE_BEHAVIORS,
             LINE_BEHAVIORS[0],
+            GROUP_ANALYSIS,
+            choices=LINE_BEHAVIORS,
         )
-        _ensure_enum(
+        _add(
             obj,
+            "enum",
             "MembraneFormulation",
             "Element formulation for planar face meshes in plane stress or plane strain; "
             "default selects CP3 or CP4 by topology",
-            MEMBRANE_FORMULATIONS,
             MEMBRANE_FORMULATIONS[0],
+            GROUP_ANALYSIS,
+            choices=MEMBRANE_FORMULATIONS,
         )
-        _ensure_bool(
+        _add(
             obj,
+            "bool",
             "nlgeom",
             "Use geometrically nonlinear kinematics; disabled runs linear small-strain analysis",
             False,
+            GROUP_ANALYSIS,
         )
-        _ensure_float(
+        _add(
             obj,
+            "float",
             "StepTime",
             "Analysis step period in seconds (suanPan pseudo-time for a static step)",
             _DEFAULT_STEP_TIME,
+            GROUP_STEP,
         )
-        _ensure_bool(
+        _add(
             obj,
+            "bool",
             "FixedStepSize",
             "Use a constant step size instead of adaptive substepping",
             False,
+            GROUP_STEP,
         )
-        _ensure_float(
+        _add(
             obj,
+            "float",
             "InitialStepSize",
             "Initial step size in seconds; zero follows the step time",
             _DEFAULT_INITIAL_STEP_SIZE,
+            GROUP_STEP,
         )
-        _ensure_float(
+        _add(
             obj,
+            "float",
             "MinimumStepSize",
             "Smallest step size in seconds before the analysis aborts",
             _DEFAULT_MIN_STEP_SIZE,
+            GROUP_STEP,
         )
-        _ensure_float(
+        _add(
             obj,
+            "float",
             "MaximumStepSize",
             "Largest step size in seconds; zero follows the step time",
             _DEFAULT_MAX_STEP_SIZE,
+            GROUP_STEP,
         )
-        _ensure_integer(
+        _add(
             obj,
+            "integer",
             "MaxSubsteps",
             "Maximum number of substeps in one analysis step",
             _DEFAULT_MAX_SUBSTEPS,
+            GROUP_STEP,
         )
-        _ensure_bool(
+        _add(
             obj,
+            "bool",
             "SparseMatrix",
             "Use sparse matrix storage; disabled uses dense banded storage",
             False,
+            GROUP_SOLVER,
         )
-        _ensure_bool(
+        _add(
             obj,
+            "bool",
             "SymmetricMatrix",
             "Store only the symmetric part of the system matrix",
             False,
+            GROUP_SOLVER,
         )
-        _ensure_bool(
+        _add(
             obj,
+            "bool",
             "PenaltyZeroDisplacements",
             "Enforce constant zero displacement and rotation supports with penalty constraints",
             False,
+            GROUP_SOLVER,
         )
-        _ensure_float(
+        _add(
             obj,
+            "float",
             "ConvergenceTolerance",
             "Relative incremental displacement convergence tolerance",
             _DEFAULT_TOLERANCE,
+            GROUP_CONVERGENCE,
         )
-        _ensure_integer(
+        _add(
             obj,
+            "integer",
             "MaxIterations",
             "Maximum iterations per substep",
             _DEFAULT_MAX_ITERATIONS,
+            GROUP_CONVERGENCE,
         )
-        _ensure_bool(
+        _add(
             obj,
+            "bool",
             "ConvergerPrint",
             "Print convergence information for every iteration",
             True,
+            GROUP_CONVERGENCE,
         )
-        _ensure_file(
+        _add(
             obj,
+            "file",
             "Executable",
             "Path to the suanPan executable; empty searches the environment and PATH",
             "",
+            GROUP_OUTPUT,
         )
-        _ensure_enum(
+        _add(
             obj,
+            "enum",
             "Output",
             "Result fields exported as final-state VTK snapshots",
-            OUTPUT_REQUESTS,
             "U,S",
+            GROUP_OUTPUT,
+            choices=OUTPUT_REQUESTS,
         )
-        _ensure_bool(
+        _add(
             obj,
+            "bool",
             "KeepResults",
             "Retain result objects from earlier runs in the analysis",
             True,
+            GROUP_OUTPUT,
         )
-        _ensure_integer(
+        _add(
             obj,
+            "integer",
             "EigenModeCount",
             "Number of eigenpairs requested by a frequency analysis",
             _DEFAULT_EIGEN_MODE_COUNT,
+            GROUP_EIGEN,
         )
-        _ensure_enum(
+        _add(
             obj,
+            "enum",
             "EigenModeType",
             "Eigenvalue target: S for smallest magnitude, L for largest magnitude",
-            EIGEN_MODE_TYPES,
             "S",
+            GROUP_EIGEN,
+            choices=EIGEN_MODE_TYPES,
         )
-        _ensure_enum(
+        _add(
             obj,
+            "enum",
             "Integrator",
             "Time integrator for a dynamic analysis",
-            INTEGRATOR_TYPES,
             DEFAULT_INTEGRATOR,
+            GROUP_DYNAMIC,
+            choices=INTEGRATOR_TYPES,
         )
-        _ensure_map(
+        _add(
             obj,
+            "map",
             "IntegratorParameters",
             "Integrator parameter map; keys and defaults are declared by the integrator catalog",
+            {},
+            GROUP_DYNAMIC,
         )
+        _update_visibility(obj)
 
-    def onDocumentRestored(self, obj: object) -> None:
-        """Add configuration properties introduced after a document was saved."""
-        self._ensure_properties(obj)
+    def onChanged(self, obj: object, prop: str) -> None:
+        """Adjust the visible property tiers when the analysis procedure changes."""
+        if prop == "AnalysisType":
+            _update_visibility(obj)
 
     def createMachine(self, obj: object, directory: str, testmode: bool = False) -> run.Machine:
         """Return the solver-framework machine executing the run tasks."""
         return tasks.create_machine(obj, directory, testmode)
-
-    def execute(self, obj: object) -> None:
-        """Document recomputation performs no solver work."""
-        return
 
 
 class ViewProxy(solverbase.ViewProxy):

@@ -192,3 +192,36 @@ def test_poll_escalates_a_hung_cancelled_process(tmp_path: Path) -> None:
     assert outcome is not None
     assert not outcome.succeeded
     assert session.status.state is RunState.CANCELLED
+
+
+def test_overlapping_sessions_keep_their_own_publishers(tmp_path):
+    runner, service = _runner(tmp_path)
+    default = service.publisher = object()
+    first, second = object(), object()
+    a = runner.create_session(object(), publisher=first)
+    b = runner.create_session(object(), publisher=second)
+    c = runner.create_session(object())
+    assert a.service.publisher is first
+    assert b.service.publisher is second
+    assert c.service.publisher is default
+    assert service.publisher is default
+    assert a.service.backend is b.service.backend is service.backend
+
+
+def test_blocking_wait_escalates_after_cancel(tmp_path):
+    runner, service = _async_runner(tmp_path)
+    session = runner.create_session(object())
+    session.request_cancel()
+    session.handle.cancel_requested = time.monotonic() - 10
+    assert not session.wait().succeeded
+    assert service.backend.force_called
+    assert session.status.state is RunState.CANCELLED
+
+
+def test_late_cancel_preserves_finished_result(tmp_path):
+    runner, service = _runner(tmp_path)
+    session = runner.create_session(object())
+    session.handle.process.code = 0
+    assert session.cancel().succeeded
+    assert not service.backend.cancelled
+    assert session.status.state is RunState.COMPLETED

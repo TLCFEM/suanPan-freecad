@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import time
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -95,6 +96,10 @@ class RunSession:
 
     def wait(self) -> RunOutcome:
         """Block until the run completes and return its outcome."""
+        while self.handle.cancelled and self.running():
+            self._escalate_cancel()
+            if self.running():
+                time.sleep(0.05)
         process = self.active.process
         wait = getattr(process, "wait", None)
         if wait is not None and not self.finished:
@@ -112,6 +117,8 @@ class RunSession:
         """
         if self._outcome is not None:
             return self._outcome
+        if not self.running():
+            return self.poll()
         handle = self.active.handle
         request = getattr(self.service.backend, "request_cancel", None)
         if callable(request):
@@ -157,15 +164,17 @@ class AnalysisRunner:
         """Compile, prepare, and start one run without waiting for it.
 
         A caller that already compiled the snapshot passes *compilation* to keep the
-        publisher fingerprint consistent. An optional *publisher* is installed on the
-        service before the run starts and is used when the result is finalised.
+        publisher fingerprint consistent. Each session retains its own publisher while
+        sharing the backend, catalog, and readers with the runner.
         """
         identifier = run_id or self.new_run_id()
         workspace = self.workspace_policy.create(identifier)
         tracker = StatusTracker()
         callbacks = RunCallbacks(on_output=tracker.output, on_state=tracker.set_state)
-        self.service.publisher = publisher
-        active = self.service.begin(
+        service = copy(self.service)
+        if publisher is not None:
+            service.publisher = publisher
+        active = service.begin(
             snapshot,
             workspace.directory.parent,
             identifier,
@@ -176,8 +185,8 @@ class AnalysisRunner:
         tracker.prepared(active.prepared)
         tracker.process(getattr(active.process, "pid", None))
         with contextlib.suppress(Exception):
-            tracker.probe(self.service.backend.inspect())
-        return RunSession(service=self.service, tracker=tracker, active=active)
+            tracker.probe(service.backend.inspect())
+        return RunSession(service=service, tracker=tracker, active=active)
 
     def run_blocking(
         self,

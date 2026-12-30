@@ -1154,6 +1154,296 @@ def _check_mooney_example() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_cdp_example() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
+
+    path = _REPO / "examples" / "cdp_double_edge_notched_specimen.FCStd"
+    document = FreeCAD.openDocument(str(path))
+    try:
+        results = [obj for obj in document.Objects if "Result" in obj.TypeId]
+        _check(not results, "CDP example must remain uncomputed")
+        analyses = [obj for obj in document.Objects if obj.TypeId == "Fem::FemAnalysis"]
+        _check(len(analyses) == 1, "CDP example must not contain a CalculiX analysis")
+        _check(
+            document.getObject("SolverCalculiX") is None,
+            "CDP example must not contain a CalculiX solver",
+        )
+        solver = document.getObject("SolverSuanPan")
+        _check(solver is not None, "CDP example has no solver")
+        _check(solver.AnalysisType == "static", "CDP example solver must be static")
+        _check(solver.ModelSpace == "plane stress", "CDP example solver must use plane stress")
+        _check(
+            solver.MembraneFormulation == "membrane.sgcmq",
+            "CDP example solver must select SGCMQ",
+        )
+        _check(solver.nlgeom is False, "CDP example must keep nlgeom disabled")
+        _check(math.isclose(float(solver.StepTime), 2.0), "CDP example step time must be 2 s")
+        _check(solver.FixedStepSize is True, "CDP example must use fixed steps")
+        _check(
+            math.isclose(float(solver.InitialStepSize), 0.002),
+            "CDP example initial step must be 0.002 s",
+        )
+        _check(
+            math.isclose(float(solver.ConvergenceTolerance), 1.0e-9),
+            "CDP example convergence tolerance must be 1e-9",
+        )
+        _check(solver.MaxIterations == 20, "CDP example maximum iterations must be 20")
+        mesh = document.getObject("Mesh")
+        _check(mesh is not None, "CDP example has no mesh")
+        _check(mesh.FemMesh.FaceCount > 0, "CDP example mesh has no face elements")
+        _check(mesh.FemMesh.VolumeCount == 0, "CDP example mesh must be planar")
+        _check(
+            all(len(mesh.FemMesh.getElementNodes(fid)) == 4 for fid in mesh.FemMesh.Faces),
+            "CDP example mesh must contain quadrilateral elements",
+        )
+
+        snapshot, diagnostics = extract_snapshot(document, document.getObject("Analysis"))
+        _check(
+            [item.render() for item in diagnostics] == [],
+            "CDP example extraction diagnostics",
+        )
+        _check(snapshot.mesh.dimension == 2, "CDP example mesh must be 2D")
+        _check(
+            all(cell.topology_key == "quad4" for cell in snapshot.mesh.cells),
+            "CDP example must use quad4 cells",
+        )
+        _check(
+            len(snapshot.formulations) == 1
+            and snapshot.formulations[0].formulation_key == "membrane.sgcmq",
+            "CDP example must select the SGCMQ formulation",
+        )
+        _check(
+            len(snapshot.materials) == 1 and snapshot.materials[0].law_key == "cdp",
+            "CDP example material law must be cdp",
+        )
+        material = snapshot.materials[0]
+        _check(material.parameters["plane_type"] == 0, "CDP example must use plane stress")
+        quantified = {
+            "young_modulus": 32.8e9,
+            "crack_stress": 3.0e6,
+            "crush_stress": 38.4e6,
+            "crack_energy": 8000.0,
+            "crush_energy": 8.0e5,
+        }
+        for key, value in quantified.items():
+            _check(
+                math.isclose(material.parameters[key].value, value, rel_tol=1.0e-12),
+                f"CDP example parameter {key} is wrong",
+            )
+        dimensionless = {
+            "poissons_ratio": 0.2,
+            "tension_hardening": 0.5,
+            "compression_hardening": 4.0,
+            "tension_stiffness_ratio": 0.6,
+            "compression_stiffness_ratio": 0.9,
+            "dilatancy": 0.2,
+            "biaxial_ratio": 1.16,
+            "stiffness_recovery": 0.2,
+        }
+        for key, value in dimensionless.items():
+            _check(
+                math.isclose(material.parameters[key], value, rel_tol=1.0e-12),
+                f"CDP example parameter {key} is wrong",
+            )
+        _check(
+            len(snapshot.sections) == 1 and snapshot.sections[0].section_key == "shell_thickness",
+            "CDP example thickness section is missing",
+        )
+        _check(
+            math.isclose(snapshot.sections[0].parameters["thickness"].value, 0.05),
+            "CDP example thickness must be 50 mm",
+        )
+
+        amplitudes = {
+            item.id.key: [(point.time, point.value) for point in item.points]
+            for item in snapshot.amplitudes
+        }
+        _check(
+            amplitudes
+            == {
+                "LeftUpperHorizontal": [(0.0, 0.0), (1.0, 1.0), (2.0, 1.0)],
+                "TopVertical": [(0.0, 0.0), (1.0, 0.0), (2.0, 1.0)],
+            },
+            "CDP example amplitude tables changed",
+        )
+        coordinates = {node.key: node.coordinates for node in snapshot.mesh.nodes}
+        supports = {}
+        for support in snapshot.supports:
+            _check(
+                support.kind == "prescribed_displacement",
+                "CDP example supports must be prescribed displacements",
+            )
+            _check(len(support.dofs) == 1, "CDP example support must prescribe one DOF")
+            dof = support.dofs[0]
+            _check(
+                (dof.dof, support.amplitude) not in supports,
+                "CDP example has duplicate support conditions",
+            )
+            supports[(dof.dof, support.amplitude)] = (
+                dof.value,
+                [coordinates[key] for key in support.node_ids],
+            )
+        _check(
+            set(supports)
+            == {
+                ("ROTZ", None),
+                ("UY", None),
+                ("UX", None),
+                ("UX", "LeftUpperHorizontal"),
+                ("UY", "TopVertical"),
+            },
+            "CDP example support set is wrong",
+        )
+        tolerance = 1.0e-9
+        for points in supports.values():
+            _check(len(points[1]) > 0, "CDP example support has no nodes")
+
+        def _in_mm(point: tuple[float, float, float]) -> tuple[float, float]:
+            return (point[0] * 1000.0, point[1] * 1000.0)
+
+        def _node_sets(support_key: tuple[str, str | None]) -> tuple[float, list]:
+            value, nodes = supports[support_key]
+            return value, [_in_mm(node) for node in nodes]
+
+        value, points = _node_sets(("ROTZ", None))
+        _check(math.isclose(value, 0.0, abs_tol=1.0e-15), "CDP drilling rotation must be zero")
+        for x, y in points:
+            on_edge = (
+                abs(y) < tolerance
+                or abs(y - 200.0) < tolerance
+                or (abs(x) < tolerance and y >= 102.0 - tolerance)
+                or (abs(x - 200.0) < tolerance and y <= 98.0 + tolerance)
+            )
+            _check(on_edge, "CDP drilling constraint selected a node off its edge")
+
+        value, points = _node_sets(("UY", None))
+        _check(math.isclose(value, 0.0, abs_tol=1.0e-15), "CDP bottom vertical fix must be zero")
+        _check(
+            all(abs(y) < tolerance for _, y in points),
+            "CDP bottom vertical fix selected off-bottom nodes",
+        )
+
+        value, points = _node_sets(("UX", None))
+        _check(math.isclose(value, 0.0, abs_tol=1.0e-15), "CDP right horizontal fix must be zero")
+        _check(
+            all(abs(x - 200.0) < tolerance and y <= 98.0 + tolerance for x, y in points),
+            "CDP right horizontal fix selected wrong nodes",
+        )
+
+        value, points = _node_sets(("UX", "LeftUpperHorizontal"))
+        _check(
+            math.isclose(value, -1.65e-5, rel_tol=1.0e-9),
+            "CDP left upper horizontal displacement is wrong",
+        )
+        _check(
+            all(abs(x) < tolerance and y >= 102.0 - tolerance for x, y in points),
+            "CDP left upper displacement selected wrong nodes",
+        )
+
+        value, points = _node_sets(("UY", "TopVertical"))
+        _check(math.isclose(value, 1.0e-4, rel_tol=1.0e-9), "CDP top displacement is wrong")
+        _check(
+            all(abs(y - 200.0) < tolerance for _, y in points),
+            "CDP top displacement selected wrong nodes",
+        )
+
+        settings = snapshot.analysis
+        _check(settings.procedure == "linear_static", "CDP example must be a static analysis")
+        _check(settings.dimension == 2, "CDP example analysis must be 2D")
+        _check(settings.nlgeom is False, "CDP example analysis must be geometrically linear")
+        _check(math.isclose(settings.step_time.value, 2.0), "CDP example step period changed")
+        controls = settings.controls
+        _check(controls["fixed_step_size"] is True, "CDP example fixed-step control changed")
+        _check(
+            math.isclose(controls["ini_step_size"].value, 0.002),
+            "CDP example initial-step control changed",
+        )
+        converger = controls["converger"]
+        _check(
+            math.isclose(converger["tolerance"], 1.0e-9),
+            "CDP example converger tolerance changed",
+        )
+        _check(converger["iteration"] == 20, "CDP example converger iteration limit changed")
+
+        compilation = compile_snapshot(snapshot, CATALOG)
+        _check(
+            [item.render() for item in compilation.diagnostics] == [],
+            "CDP example compilation diagnostics",
+        )
+        lines = compilation.deck.splitlines()
+        _check(
+            any(line.startswith("material CDP ") for line in lines),
+            "CDP example deck lost the CDP material",
+        )
+        _check(
+            any(line.startswith("material PlaneStress ") for line in lines),
+            "CDP example deck lost the PlaneStress wrapper",
+        )
+        _check(
+            sum(line.startswith("element SGCMQI ") for line in lines) == len(snapshot.mesh.cells),
+            "CDP example deck lost the SGCMQI elements",
+        )
+        _check(
+            not any(line.startswith("element CP4 ") for line in lines),
+            "CDP example deck unexpectedly emitted CP4 elements",
+        )
+        for expected_line in (
+            "step static 1 2",
+            "set fixed_step_size true",
+            "set ini_step_size 0.002",
+            "converger RelIncreDisp 1 1e-09 20 1",
+        ):
+            _check(expected_line in lines, f"CDP example deck lost {expected_line!r}")
+
+        def _amplitude_tag(name: str) -> str:
+            matches = [
+                line.split()[2]
+                for line in lines
+                if line.startswith("amplitude Tabular ") and line.endswith(f"amplitudes/{name}.txt")
+            ]
+            _check(len(matches) == 1, f"CDP example deck lost amplitude {name}")
+            return matches[0]
+
+        left_tag = _amplitude_tag("LeftUpperHorizontal")
+        top_tag = _amplitude_tag("TopVertical")
+
+        def _amplitude_displacement(tag: str, dof: str) -> list[float]:
+            matches = [
+                line.split()
+                for line in lines
+                if line.startswith("displacement ")
+                and line.split()[2] == tag
+                and line.split()[4] == dof
+            ]
+            _check(len(matches) == 1, f"CDP example deck lost amplitude displacement {dof}")
+            return [float(parts[3]) for parts in matches]
+
+        _check(
+            math.isclose(_amplitude_displacement(left_tag, "1")[0], -1.65e-5),
+            "CDP example deck lost left upper displacement",
+        )
+        _check(
+            math.isclose(_amplitude_displacement(top_tag, "2")[0], 1.0e-4),
+            "CDP example deck lost top displacement",
+        )
+        auxiliary = {
+            item.relative_path: item.content for item in compilation.compiled.auxiliary_files
+        }
+        _check(
+            auxiliary.get("amplitudes/LeftUpperHorizontal.txt") == "0 0\n1 1\n2 1\n",
+            "CDP example left upper amplitude file changed",
+        )
+        _check(
+            auxiliary.get("amplitudes/TopVertical.txt") == "0 0\n1 0\n2 1\n",
+            "CDP example top amplitude file changed",
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 def _same_value(left: object, right: object) -> bool:
     if isinstance(left, (list, tuple)):
         return (
@@ -2320,6 +2610,7 @@ def main() -> int:
         _check_nonlinear_material_extraction()
         _check_line_extraction()
         _check_mooney_example()
+        _check_cdp_example()
         _check_calculix_examples()
         _check_eigen_example()
         _check_export_input()

@@ -325,6 +325,17 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   tetrahedra. The solver stores `ModelSpace = "3D"`, `nlgeom = True`, and a 1 s step split into
   100 fixed 0.01 s increments. The material is Mooney-Rivlin (`C10 = 1 MPa`, `C01 = 0.5 MPa`,
   `D1 = 1e-8 1/Pa`); the left face is fixed and a 0.5 MPa tensile pressure acts on the right face.
+- `examples/cdp_double_edge_notched_specimen.FCStd`: a 200 × 200 mm concrete plate with symmetric
+  25 mm wedge notches at mid-height and a 50 mm thickness, meshed from the CAD face with Gmsh
+  quadrilateral membrane elements. The solver stores `ModelSpace = "plane stress"`,
+  `MembraneFormulation = "membrane.sgcmq"` (emitting `SGCMQI` with the `ROTZ` drilling DOF), and a
+  2 s static step with fixed 0.002 s increments and a `RelIncreDisp` tolerance of `1e-9`. The
+  concrete damaged plasticity material uses `E = 32.8 GPa`, `ν = 0.2`, `f_t = 3 MPa`,
+  `f_c = 38.4 MPa`, crack energy `8e-3 MPa`, crush energy `0.8 MPa`, and the reference hardening,
+  stiffness-recovery, dilatancy (`0.2`), biaxial (`1.16`), and recovery (`0.2`) parameters.
+  Drilling rotation is fixed on the four loaded or supporting edges, the bottom edge is vertically
+  fixed and the lower-right edge horizontally fixed, while tabular amplitudes apply a 0.0165 mm
+  left-upper contraction and a 0.1 mm top vertical displacement over the two-second step.
 - `examples/space_frame_beam_elastic.FCStd`: an L-shaped 500 + 600 + 400 mm spatial frame, meshed
   from the CAD wire with Gmsh line elements. The solver stores `ModelSpace = "3D"` and
   `LineBehavior = "beam"`, uses a 20 × 30 mm rectangular section and the default
@@ -341,14 +352,16 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   steel (`E = 210 GPa`, `ν = 0.3`, `ρ = 7850 kg/m³`).
 
 All example documents are uncomputed and contain no result objects. Each includes an uncomputed
-suanPan analysis. The five static examples (`solid_c3d8_elastic`, `revolved_frame_270_elastic`,
-`plane_stress_plate_elastic`, `space_frame_beam_elastic`, and `planar_truss_elastic`) also include a
-separate `Analysis_CalculiX` for cross-validation, with its own copied mesh, cloned material,
-geometry, constraints, and loads, and a full-integration `SolverCalculiX`; the plane models use
-`ModelSpace = "plane stress"` and the truss sets `ExcludeBendingStiffness = True`. The
-`solid_cantilever_eigen` example includes a matching CalculiX frequency analysis. The
-`mooney_rivlin_perforated_plate` example has no CalculiX analysis because FreeCAD's CalculiX writer
-only emits linear `*ELASTIC` material cards and does not support hyperelastic input.
+suanPan analysis. The five linear-elastic static examples (`solid_c3d8_elastic`,
+`revolved_frame_270_elastic`, `plane_stress_plate_elastic`, `space_frame_beam_elastic`, and
+`planar_truss_elastic`) also include a separate `Analysis_CalculiX` for cross-validation, with its
+own copied mesh, cloned material, geometry, constraints, and loads, and a full-integration
+`SolverCalculiX`; the plane models use `ModelSpace = "plane stress"` and the truss sets
+`ExcludeBendingStiffness = True`. The `solid_cantilever_eigen` example includes a matching CalculiX
+frequency analysis. The `mooney_rivlin_perforated_plate` and
+`cdp_double_edge_notched_specimen` examples have no CalculiX analysis because FreeCAD's CalculiX
+writer only emits linear `*ELASTIC` material cards and does not support hyperelastic or concrete
+damaged plasticity input.
 
 ## Usage
 

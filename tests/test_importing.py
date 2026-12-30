@@ -206,3 +206,19 @@ def test_discontinuous_displacements_block_publication(tmp_path):
     assert publisher.recovered is None
     assert outcome.recovered.fields["U"].discontinuous
     assert "1" not in outcome.recovered.fields["U"].values
+
+
+def test_detached_import_rejects_fatal_solver_log(tmp_path):
+    directory = _run_directory(tmp_path, _MANIFEST)
+    (directory / "solver.log").write_text("[ERROR] Static.cpp ~> Cannot converge\n")
+    publisher = _Publisher()
+    outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), publisher)
+    assert [item.code for item in outcome.diagnostics] == ["solver.log.error"]
+    assert publisher.recovered is None
+
+
+def test_wrong_publisher_is_not_silently_ignored(tmp_path):
+    directory = _run_directory(tmp_path, _MANIFEST)
+    outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), object())
+    assert not outcome.succeeded
+    assert outcome.diagnostics[-1].code == "import.publish"

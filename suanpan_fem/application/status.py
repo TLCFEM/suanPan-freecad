@@ -8,6 +8,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ..framework.diagnostics import Diagnostic, DiagnosticBag, Severity
 from ..framework.execution.protocol import (
@@ -21,6 +22,7 @@ __all__ = [
     "LogScan",
     "StatusTracker",
     "parse_log",
+    "scan_log",
     "strip_terminal_sequences",
 ]
 
@@ -76,6 +78,21 @@ def parse_log(text: str) -> LogScan:
         if warning_match is not None:
             bag.warning("solver.log.warning", warning_match.group(1).strip())
     return LogScan(diagnostics=bag.items, analysis_time=analysis_time)
+
+
+def scan_log(path: Path | None, bag: DiagnosticBag) -> float | None:
+    """Collect persisted solver diagnostics and return the reported analysis time."""
+    if path is None:
+        return None
+    try:
+        if path.is_symlink():
+            raise ValueError("the solver log must not be a symbolic link")
+        scan = parse_log(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError) as error:
+        bag.error("solver.log.read", f"could not read solver log: {error}")
+        return None
+    bag.extend(scan.diagnostics)
+    return scan.analysis_time
 
 
 @dataclass(slots=True)

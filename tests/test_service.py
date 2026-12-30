@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from suanpan_fem.application.service import ActiveRun, AnalysisService
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.framework.compiler import compile_snapshot
 from suanpan_fem.framework.execution.protocol import (
     OutputInventory,
     PreparedRun,
+    RunCallbacks,
     RunHandle,
+    RunState,
     RunWorkspace,
 )
 
@@ -73,3 +77,55 @@ def test_solver_probe_notes_are_reported(tmp_path: Path) -> None:
     outcome = service.complete(_active(workspace, compilation))
     notes = [item for item in outcome.diagnostics if item.code == "run.solver.probe"]
     assert [item.message for item in notes] == ["suanPan 0.0.1 is not tested"]
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected"),
+    [
+        ("reader", "run.reader"),
+        ("mapping", "run.mapping"),
+        ("corrupt", "run.manifest"),
+        ("collection", "run.inventory"),
+        ("exit", "run.exit"),
+        ("cancel", "run.cancelled"),
+        ("modal", "run.modal.reader"),
+    ],
+)
+def test_failure_finishes_callback_sequence(tmp_path, stage, expected):
+    workspace = RunWorkspace.create(tmp_path, stage)
+    compilation = compile_snapshot(hexa8_snapshot(), CATALOG)
+    manifest = dict(compilation.manifest)
+    if stage == "modal":
+        manifest["analysis"] = {"kind": "eigen"}
+    if stage == "mapping":
+        manifest["outputs"] = [{}]
+    workspace.manifest_path.write_text("{" if stage == "corrupt" else json.dumps(manifest))
+
+    class Backend(_Backend):
+        def wait(self, handle):
+            return 7 if stage == "exit" else 0
+
+        def collect_outputs(self, handle):
+            if stage == "collection":
+                raise OSError("disk full")
+            return self.inventory
+
+    class Reader(_Reader):
+        def read(self, inventory):
+            if stage == "reader":
+                return super().read(inventory)
+            return ()
+
+    states = []
+    active = replace(
+        _active(workspace, compilation), callbacks=RunCallbacks(on_state=states.append)
+    )
+    active.handle.cancelled = stage == "cancel"
+    service = AnalysisService(CATALOG, Backend(_inventory(workspace)), Reader())
+    outcome = service.complete(active)
+    assert not outcome.succeeded
+    assert expected in {item.code for item in outcome.diagnostics}
+    terminal = RunState.CANCELLED if stage == "cancel" else RunState.FAILED
+    assert states[-1] == terminal
+    assert states.count(terminal) == 1
+    assert RunState.COMPLETED not in states

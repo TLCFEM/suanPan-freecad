@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,19 +21,14 @@ from ..framework.execution.protocol import (
     SolverBackend,
 )
 from ..framework.model import CompilationResult, DocumentSnapshot
-from ..framework.results.mapping import map_datasets
 from ..framework.results.model import MappedResult, ModalResult, RecoveredResult
-from ..framework.results.recovery import recover
-from .status import parse_log
+from .importing import import_results, read_manifest
+from .status import scan_log
 
 __all__ = ["ActiveRun", "AnalysisService", "RunOutcome"]
 
 if TYPE_CHECKING:
     from ..catalog.registry import CapabilityCatalog
-
-
-OutcomeBuilder = Callable[..., "RunOutcome"]
-"""Build a run outcome from the artifacts accumulated so far."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +37,7 @@ class ActiveRun:
 
     prepared: PreparedRun
     handle: RunHandle
+    callbacks: RunCallbacks = field(default_factory=RunCallbacks)
 
     @property
     def workspace(self) -> RunWorkspace:
@@ -124,18 +119,27 @@ class AnalysisService:
         hooks = callbacks or RunCallbacks()
         prepared = self.prepare(snapshot, parent_directory, run_id, compilation, workspace)
         handle = self.backend.start(prepared, hooks)
-        return ActiveRun(prepared=prepared, handle=handle)
+        return ActiveRun(prepared=prepared, handle=handle, callbacks=hooks)
 
     def complete(self, active: ActiveRun, callbacks: RunCallbacks | None = None) -> RunOutcome:
         """Wait for an active run, then collect, map, and optionally publish."""
-        hooks = callbacks or RunCallbacks()
+        hooks = callbacks or active.callbacks
         code = self.backend.wait(active.handle)
+        compilation = active.prepared.compilation
+        try:
+            inventory = self.backend.collect_outputs(active.handle)
+        except (OSError, ValueError, RecursionError, TypeError) as error:
+            bag = DiagnosticBag()
+            bag.error("run.inventory", f"could not collect solver artifacts: {error}")
+            inventory = OutputInventory(active.workspace.directory, (), exit_code=code)
+            outcome = RunOutcome(compilation, inventory, None, None, diagnostics=bag.items)
+        else:
+            outcome = self._finalize(compilation, active.handle, inventory, hooks, code)
         if active.handle.cancelled:
             hooks.state(RunState.CANCELLED)
-        elif code != 0:
-            hooks.state(RunState.FAILED)
-        inventory = self.backend.collect_outputs(active.handle)
-        return self._finalize(active.prepared.compilation, active.handle, inventory, hooks)
+        else:
+            hooks.state(RunState.COMPLETED if outcome.succeeded else RunState.FAILED)
+        return outcome
 
     def run_blocking(
         self,
@@ -157,9 +161,10 @@ class AnalysisService:
         handle: RunHandle,
         inventory: OutputInventory,
         callbacks: RunCallbacks,
+        code: int,
     ) -> RunOutcome:
         bag = DiagnosticBag()
-        analysis_time = _scan_log(inventory.log_path, bag)
+        analysis_time = scan_log(inventory.log_path, bag)
 
         def outcome(
             mapped: MappedResult | None = None,
@@ -180,10 +185,10 @@ class AnalysisService:
 
         if handle.cancelled:
             bag.error("run.cancelled", "the solver run was cancelled")
-        elif inventory.exit_code not in (0, None):
+        elif code != 0 or inventory.exit_code not in (0, None):
             bag.error(
                 "run.exit",
-                f"the solver exited with code {inventory.exit_code}; see {inventory.log_path}",
+                f"solver exit code {code or inventory.exit_code}; see {inventory.log_path}",
             )
         if inventory.missing:
             names = ", ".join(str(item) for item in inventory.missing)
@@ -207,95 +212,28 @@ class AnalysisService:
         if bag.has_errors():
             return outcome()
 
-        if not handle.workspace.manifest_path.is_file():
-            bag.error("run.manifest", "the run manifest is missing")
-            return outcome()
-        manifest = json.loads(handle.workspace.manifest_path.read_text(encoding="utf-8"))
-        solver = manifest.get("solver", {})
-        for note in solver.get("probe_notes", ()):
-            bag.warning("run.solver.probe", str(note))
-
-        if compilation.compiled.modal is not None:
-            return self._finalize_modal(
-                handle.workspace, inventory, manifest, callbacks, bag, outcome
-            )
-
-        callbacks.state(RunState.COLLECTING)
         try:
-            datasets = self.reader.read(inventory)
-        except Exception as error:
-            bag.error("run.reader", f"could not read result datasets: {error}")
+            manifest = read_manifest(handle.workspace.manifest_path)
+        except (OSError, ValueError, RecursionError) as error:
+            bag.error("run.manifest", f"could not read run manifest: {error}")
             return outcome()
+        solver = manifest.get("solver")
+        if isinstance(solver, Mapping):
+            notes = solver.get("probe_notes")
+            if isinstance(notes, list):
+                for note in notes:
+                    bag.warning("run.solver.probe", str(note))
 
-        callbacks.state(RunState.MAPPING)
-        mapped, _ = map_datasets(datasets, manifest, self.catalog)
-        recovered = recover(mapped, manifest, self.catalog)
-        bag.extend(recovered.diagnostics)
-        if bag.has_errors():
-            return outcome(mapped, recovered)
-
-        published = None
-        if self.publisher is not None:
-            callbacks.state(RunState.PUBLISHING)
-            publish = getattr(self.publisher, "publish", None)
-            if publish is not None:
-                try:
-                    published = publish(recovered, handle.workspace)
-                except Exception as error:
-                    bag.error("run.publish", f"could not publish results: {error}")
-        if bag.has_errors():
-            return outcome(mapped, recovered)
-        callbacks.state(RunState.COMPLETED)
-        return outcome(mapped, recovered, published)
-
-    def _finalize_modal(
-        self,
-        workspace: RunWorkspace,
-        inventory: OutputInventory,
-        manifest: Mapping[str, object],
-        callbacks: RunCallbacks,
-        bag: DiagnosticBag,
-        outcome: OutcomeBuilder,
-    ) -> RunOutcome:
-        """Read and publish the modal recorder output of an eigen analysis."""
-        callbacks.state(RunState.COLLECTING)
-        if self.modal_reader is None:
-            bag.error(
-                "run.modal.reader",
-                "the analysis is an eigen analysis but no modal result reader is configured",
-            )
-            return outcome()
-        try:
-            modal = self.modal_reader.read_modal(inventory, manifest)
-        except Exception as error:
-            bag.error("run.modal.reader", f"could not read modal results: {error}")
-            return outcome()
-        bag.extend(modal.diagnostics)
-        if bag.has_errors():
-            return outcome(modal=modal)
-
-        published = None
-        if self.publisher is not None:
-            callbacks.state(RunState.PUBLISHING)
-            publish = getattr(self.publisher, "publish_modal", None)
-            if publish is not None:
-                try:
-                    published = publish(modal, workspace)
-                except Exception as error:
-                    bag.error("run.publish", f"could not publish results: {error}")
-        if bag.has_errors():
-            return outcome(modal=modal)
-        callbacks.state(RunState.COMPLETED)
-        return outcome(modal=modal, published=published)
-
-
-def _scan_log(log_path: object, bag: DiagnosticBag) -> float | None:
-    """Parse a run log into diagnostics and return the solver-reported analysis time."""
-    if log_path is None:
-        return None
-    path = Path(log_path)
-    if not path.is_file():
-        return None
-    scan = parse_log(path.read_text(encoding="utf-8", errors="replace"))
-    bag.extend(scan.diagnostics)
-    return scan.analysis_time
+        result = import_results(
+            manifest,
+            inventory,
+            handle.workspace,
+            self.catalog,
+            self.reader,
+            self.modal_reader,
+            self.publisher,
+            bag,
+            callbacks=callbacks,
+            prefix="run",
+        )
+        return outcome(result.mapped, result.recovered, result.published, result.modal)

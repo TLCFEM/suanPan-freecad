@@ -222,3 +222,10 @@ def test_wrong_publisher_is_not_silently_ignored(tmp_path):
     outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), object())
     assert not outcome.succeeded
     assert outcome.diagnostics[-1].code == "import.publish"
+
+
+@pytest.mark.parametrize("record", ['{"x":1,"x":2}', '{"x":NaN}', '{"x":Infinity}', '{"x":1e999}'])
+def test_invalid_json_records_fail_before_result_reading(tmp_path, record):
+    (tmp_path / "manifest.json").write_text(record)
+    outcome = import_completed_run(tmp_path, CATALOG, None)
+    assert [item.code for item in outcome.diagnostics] == ["import.manifest"]

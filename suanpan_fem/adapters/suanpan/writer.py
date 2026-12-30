@@ -13,6 +13,7 @@ from ...framework.execution.protocol import (
     BackendCapabilities,
     PreparedRun,
     RunWorkspace,
+    read_manifest,
 )
 from ...framework.model import CompilationResult
 
@@ -36,16 +37,15 @@ def write_prepared_run(
     capabilities: BackendCapabilities,
 ) -> PreparedRun:
     """Write the canonical deck and updated manifest, returning a prepared run."""
-    manifest = json.loads(json.dumps(compilation.manifest))
+    manifest = _input_manifest(compilation, workspace.input_path)
     command_line = (executable, "-f", workspace.input_path.name, "-nu")
-    manifest.setdefault("solver", {})
-    manifest["solver"]["version"] = capabilities.version
-    manifest["solver"]["executable"] = executable
-    manifest["solver"]["probe_notes"] = list(capabilities.notes)
-    manifest["solver"]["command_line"] = list(command_line)
-    manifest.setdefault("input", {})
-    manifest["input"]["filename"] = workspace.input_path.name
-    manifest["input"]["path"] = str(workspace.input_path)
+    manifest["solver"] = {
+        **manifest.get("solver", {}),
+        "version": capabilities.version,
+        "executable": executable,
+        "probe_notes": list(capabilities.notes),
+        "command_line": list(command_line),
+    }
     manifest["run"] = {
         "directory": str(workspace.directory),
         "log": str(workspace.log_path),
@@ -54,15 +54,7 @@ def write_prepared_run(
     }
     manifest["completion"] = {"status": "prepared"}
 
-    entries = (
-        (workspace.input_path, compilation.deck),
-        *_auxiliary_entries(workspace.directory, compilation),
-        (
-            workspace.manifest_path,
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        ),
-    )
-    _write_files(entries)
+    _write_input(compilation, workspace.input_path, workspace.manifest_path, manifest)
     return PreparedRun(
         workspace=workspace,
         compilation=compilation,
@@ -85,42 +77,35 @@ def write_exported_input(
     """
     target = Path(destination).expanduser()
     directory = _is_directory_destination(target, as_directory)
-    if directory:
-        target.mkdir(parents=True, exist_ok=True)
-        input_path = target / "model.supan"
-        manifest_path = target / "manifest.json"
-        manifest = json.loads(json.dumps(compilation.manifest))
-        manifest.setdefault("input", {})
-        manifest["input"]["filename"] = input_path.name
-        manifest["input"]["path"] = str(input_path)
-        auxiliary = _auxiliary_entries(target, compilation)
-        _write_atomic(
-            (
-                (input_path, compilation.deck),
-                *auxiliary,
-                (
-                    manifest_path,
-                    json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                ),
-            )
-        )
-        return ExportedInput(
-            target,
-            input_path,
-            manifest_path,
-            tuple(path for path, _content in auxiliary),
-        )
+    input_path = target / "model.supan" if directory else target
+    manifest_path = target / "manifest.json" if directory else None
+    manifest = _input_manifest(compilation, input_path) if directory else None
+    auxiliary = _write_input(compilation, input_path, manifest_path, manifest)
+    return ExportedInput(input_path.parent, input_path, manifest_path, auxiliary)
 
-    input_path = target
-    input_path.parent.mkdir(parents=True, exist_ok=True)
+
+def _input_manifest(compilation: CompilationResult, path: Path) -> dict[str, object]:
+    manifest = dict(compilation.manifest)
+    manifest["input"] = {
+        **manifest.get("input", {}),
+        "filename": path.name,
+        "path": str(path),
+    }
+    return manifest
+
+
+def _write_input(
+    compilation: CompilationResult,
+    input_path: Path,
+    manifest_path: Path | None,
+    manifest: dict[str, object] | None,
+) -> tuple[Path, ...]:
     auxiliary = _auxiliary_entries(input_path.parent, compilation)
-    _write_atomic(((input_path, compilation.deck), *auxiliary))
-    return ExportedInput(
-        input_path.parent,
-        input_path,
-        None,
-        tuple(path for path, _content in auxiliary),
-    )
+    entries = [(input_path, compilation.deck), *auxiliary]
+    if manifest_path is not None and manifest is not None:
+        entries.append((manifest_path, _serialize(manifest)))
+    _write_atomic(tuple(entries))
+    return tuple(path for path, _ in auxiliary)
 
 
 def _is_directory_destination(target: Path, as_directory: bool | None) -> bool:
@@ -131,23 +116,28 @@ def _is_directory_destination(target: Path, as_directory: bool | None) -> bool:
     return not target.exists() and not target.suffix
 
 
+def _serialize(manifest: dict[str, object]) -> str:
+    return json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
 def _auxiliary_entries(
     base: Path,
     compilation: CompilationResult,
 ) -> tuple[tuple[Path, str], ...]:
-    return tuple(
-        (base / item.relative_path, item.content) for item in compilation.compiled.auxiliary_files
-    )
-
-
-def _write_files(entries: tuple[tuple[Path, str], ...]) -> None:
-    for path, text in entries:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
+    entries = []
+    root = base.resolve()
+    for item in compilation.compiled.auxiliary_files:
+        path = base / item.relative_path
+        if Path(item.relative_path).is_absolute() or not path.resolve().is_relative_to(root):
+            raise ValueError(f"auxiliary path outside destination: {item.relative_path!r}")
+        entries.append((path, item.content))
+    return tuple(entries)
 
 
 def _write_atomic(entries: tuple[tuple[Path, str], ...]) -> None:
     """Atomically replace each target file after staging all contents successfully."""
+    if len({path.resolve() for path, _ in entries}) != len(entries):
+        raise ValueError("multiple inputs target the same file")
     staged: list[tuple[Path, Path]] = []
     try:
         for path, text in entries:
@@ -171,13 +161,9 @@ def _write_atomic(entries: tuple[tuple[Path, str], ...]) -> None:
 
 def update_manifest(workspace: RunWorkspace, **updates: object) -> None:
     """Merge *updates* into the persisted manifest."""
-    manifest = json.loads(workspace.manifest_path.read_text(encoding="utf-8"))
-    for key, value in updates.items():
-        manifest[key] = value
-    workspace.manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    manifest = read_manifest(workspace.manifest_path)
+    manifest.update(updates)
+    _write_atomic(((workspace.manifest_path, _serialize(manifest)),))
 
 
 def mark_inventory(
@@ -190,16 +176,10 @@ def mark_inventory(
     unclaimed: list[str] | None = None,
 ) -> None:
     """Record the collected artifact inventory and completion status."""
-    manifest = json.loads(workspace.manifest_path.read_text(encoding="utf-8"))
-    manifest.setdefault("artifacts", {})
-    manifest["artifacts"]["inventory"] = inventory_files
-    manifest["artifacts"]["blocks"] = blocks or []
-    manifest["artifacts"]["unclaimed"] = unclaimed or []
-    manifest["completion"] = {
-        "status": status,
-        "exit_code": exit_code,
-    }
-    workspace.manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    manifest = read_manifest(workspace.manifest_path)
+    artifacts = manifest.setdefault("artifacts", {})
+    if not isinstance(artifacts, dict):
+        raise ValueError("manifest artifacts must be an object")
+    artifacts.update(inventory=inventory_files, blocks=blocks or [], unclaimed=unclaimed or [])
+    manifest["completion"] = {"status": status, "exit_code": exit_code}
+    _write_atomic(((workspace.manifest_path, _serialize(manifest)),))

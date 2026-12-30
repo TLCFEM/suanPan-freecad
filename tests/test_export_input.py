@@ -7,6 +7,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from suanpan_fem.adapters.suanpan.writer import write_exported_input
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.framework.compiler import compile_snapshot
@@ -150,3 +151,18 @@ def test_export_to_directory_writes_amplitude_files_and_manifest(tmp_path: Path)
         {"time": 0.0, "value": 0.0},
         {"time": 1.0, "value": 0.5},
     ]
+
+
+@pytest.mark.parametrize("path", ["../outside.txt", "model.supan", "manifest.json", "link/A.txt"])
+def test_auxiliary_files_cannot_escape_or_overwrite_export(tmp_path, path):
+    compilation = _amplitude_compilation()
+    auxiliary = replace(compilation.compiled.auxiliary_files[0], relative_path=path)
+    compiled = replace(compilation.compiled, auxiliary_files=(auxiliary,))
+    target = tmp_path / "export"
+    target.mkdir()
+    (target / "link").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match=r"outside destination|same file"):
+        write_exported_input(replace(compilation, compiled=compiled), target)
+    assert not (tmp_path / "outside.txt").exists()
+    assert not (tmp_path / "A.txt").exists()
+    assert not (target / "model.supan").exists()

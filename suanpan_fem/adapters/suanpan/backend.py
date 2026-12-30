@@ -170,7 +170,7 @@ class SuanPanBackend:
             handle.prepared.compilation,
             handle.exit_code,
         )
-        root = handle.workspace.directory
+        root = inventory.root
         files = [
             str(path.relative_to(root))
             for path in (*inventory.artifacts, *inventory.leaf_files)
@@ -183,11 +183,11 @@ class SuanPanBackend:
                 "dataset": None if block.dataset is None else str(block.dataset.relative_to(root)),
             }
             for block in inventory.blocks
-            if _within(block.artifact, root)
-            and (block.dataset is None or _within(block.dataset, root))
+            if block.artifact.is_relative_to(root)
+            and (block.dataset is None or block.dataset.is_relative_to(root))
         ]
         unclaimed = [
-            str(path.relative_to(root)) for path in inventory.unclaimed if _within(path, root)
+            str(path.relative_to(root)) for path in inventory.unclaimed if path.is_relative_to(root)
         ]
         if handle.cancelled:
             status = "cancelled"
@@ -240,14 +240,6 @@ def _pump_output(
             log.flush()
             callbacks.output(line)
     stream.close()
-
-
-def _within(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
 
 
 def elapsed_seconds(started: float) -> float:

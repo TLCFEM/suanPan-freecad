@@ -40,13 +40,14 @@ def referenced_datasets(path: Path) -> tuple[Path, ...]:
     base = path.parent.resolve()
     found: list[Path] = []
     seen: set[Path] = set()
-    pending = [path.resolve()]
+    path = path.resolve()
+    pending = [path]
     while pending:
         candidate = pending.pop()
         if candidate in seen:
             continue
         seen.add(candidate)
-        if candidate != path.resolve():
+        if candidate != path:
             found.append(candidate)
         if not candidate.is_relative_to(base):
             continue
@@ -92,7 +93,7 @@ def collect_outputs(
             artifacts.append(candidate)
             blocks.extend(block_references(candidate))
             for leaf in referenced_datasets(candidate):
-                if not _within(leaf, root) or not leaf.is_file():
+                if not leaf.is_relative_to(root) or not leaf.is_file():
                     if leaf not in missing:
                         missing.append(leaf)
                 elif leaf not in leaves:
@@ -118,11 +119,3 @@ def collect_outputs(
         log_path=workspace.log_path if workspace.log_path.is_file() else None,
         exit_code=exit_code,
     )
-
-
-def _within(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True

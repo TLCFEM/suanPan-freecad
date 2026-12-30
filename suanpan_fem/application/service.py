@@ -19,10 +19,11 @@ from ..framework.execution.protocol import (
     RunState,
     RunWorkspace,
     SolverBackend,
+    read_manifest,
 )
 from ..framework.model import CompilationResult, DocumentSnapshot
 from ..framework.results.model import MappedResult, ModalResult, RecoveredResult
-from .importing import import_results, read_manifest
+from .importing import import_results
 from .status import scan_log
 
 __all__ = ["ActiveRun", "AnalysisService", "RunOutcome"]

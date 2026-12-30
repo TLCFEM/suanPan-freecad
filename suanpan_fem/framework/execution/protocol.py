@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -26,6 +28,7 @@ __all__ = [
     "RunState",
     "RunWorkspace",
     "SolverBackend",
+    "read_manifest",
 ]
 
 
@@ -44,6 +47,35 @@ class RunState(StrEnum):
 
 
 RunManifest = Mapping[str, object]
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("duplicate key in run manifest")
+    return record
+
+
+def _finite_number(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite number in run manifest: {token}")
+    return value
+
+
+def read_manifest(path: Path) -> dict[str, object]:
+    """Load a run-local manifest and check the top-level record."""
+    if path.is_symlink():
+        raise ValueError("the run manifest must not be a symbolic link")
+    manifest = json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=_unique_keys,
+        parse_float=_finite_number,
+        parse_constant=_finite_number,
+    )
+    if not isinstance(manifest, dict):
+        raise ValueError("expected a JSON object")
+    return manifest
 
 
 @dataclass(frozen=True, slots=True)

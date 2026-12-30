@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,13 +14,14 @@ from ..framework.execution.protocol import (
     RunCallbacks,
     RunState,
     RunWorkspace,
+    read_manifest,
 )
 from ..framework.results.mapping import map_datasets
 from ..framework.results.model import MappedResult, ModalResult, RecoveredResult
 from ..framework.results.recovery import recover
 from .status import scan_log
 
-__all__ = ["ImportOutcome", "import_completed_run", "import_results", "read_manifest"]
+__all__ = ["ImportOutcome", "import_completed_run", "import_results"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,16 +100,6 @@ def import_completed_run(
         callbacks=RunCallbacks(),
         prefix="import",
     )
-
-
-def read_manifest(path: Path) -> dict[str, object]:
-    """Load a run-local manifest and check the top-level record."""
-    if path.is_symlink():
-        raise ValueError("the run manifest must not be a symbolic link")
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict):
-        raise ValueError("expected a JSON object")
-    return manifest
 
 
 def import_results(

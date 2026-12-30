@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -13,6 +12,7 @@ import ObjectsFem
 from feminout import importToolsFem
 from femresult import resulttools
 
+from ...framework.execution.protocol import read_manifest
 from ...framework.results.model import ModalMode, ModalResult, RecoveredResult
 
 __all__ = ["FreeCADPublisher", "PublicationError"]
@@ -185,7 +185,7 @@ def _load_manifest(workspace: object) -> Mapping[str, object]:
     path = getattr(workspace, "manifest_path", None)
     if path is None or not Path(path).is_file():
         raise PublicationError("the run manifest is missing; cannot publish results")
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return read_manifest(Path(path))
 
 
 def _node_index(manifest: Mapping[str, object]) -> list[tuple[str, int]]:

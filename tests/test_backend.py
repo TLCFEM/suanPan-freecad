@@ -321,3 +321,42 @@ def test_external_top_level_artifact_is_not_read(tmp_path):
     assert inventory.missing == (outside,)
     assert not inventory.artifacts
     assert not inventory.blocks
+
+
+def test_relative_workspace_collects_absolute_inventory(tmp_path, monkeypatch):
+    from suanpan_fem.adapters.suanpan.backend import SuanPanBackend
+    from suanpan_fem.framework.execution.protocol import RunHandle, read_manifest
+
+    monkeypatch.chdir(tmp_path)
+    workspace = RunWorkspace.create(Path("runs"), "relative")
+    compilation = compile_snapshot(hexa8_snapshot(outputs=("U",)), CATALOG)
+    prepared = write_prepared_run(
+        workspace, compilation, "solver", BackendCapabilities("solver", "solver", "1", True)
+    )
+    assert "path" not in compilation.manifest["input"]
+    assert compilation.manifest["solver"]["version"] == "unknown"
+    (workspace.results_directory / "U.vtm").write_text(
+        '<R><DataSet name="Default" file="leaf.vtu"/></R>'
+    )
+    (workspace.results_directory / "leaf.vtu").touch()
+    handle = RunHandle(workspace, prepared.command_line, prepared=prepared, exit_code=0)
+    SuanPanBackend().collect_outputs(handle)
+    manifest = read_manifest(workspace.manifest_path)
+    assert manifest["completion"]["status"] == "completed"
+    assert manifest["artifacts"]["inventory"] == ["results/U.vtm", "results/leaf.vtu"]
+    assert manifest["artifacts"]["blocks"][0]["dataset"] == "results/leaf.vtu"
+
+
+def test_failed_manifest_replace_preserves_prepared_state(tmp_path, monkeypatch):
+    workspace = RunWorkspace.create(tmp_path, "atomic")
+    original = '{"completion":{"status":"prepared"}}'
+    workspace.manifest_path.write_text(original)
+
+    def fail(*args):
+        raise OSError("replacement failed")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="replacement failed"):
+        mark_inventory(workspace, [], exit_code=0, status="completed")
+    assert workspace.manifest_path.read_text() == original
+    assert not list(workspace.directory.glob("*.tmp"))

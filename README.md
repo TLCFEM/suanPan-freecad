@@ -359,18 +359,25 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   (`AnalysisType = "frequency"`, `EigenModeCount = 4`, `EigenModeType = "S"`) and a matching
   CalculiX frequency analysis (`AnalysisType = "frequency"`, `EigenmodesCount = 4`). The material is
   steel (`E = 210 GPa`, `ν = 0.3`, `ρ = 7850 kg/m³`).
+- `examples/portal_frame_seismic_dynamic.FCStd`: a 4 m × 3 m steel portal frame modelled with twenty
+  B21 line elements (6 + 8 + 6) and a 30 × 40 mm rectangular section. Both column bases are pinned
+  vertically and driven horizontally by a smooth synthetic 8 s ground-displacement record supplied
+  through the displacement constraint's tabular amplitude. The 20 mm reference amplitude is scaled
+  by a dimensionless table sampled every 0.02 s. The dynamic step uses Newmark integration with
+  fixed 0.01 s increments, and the material includes a density so the mass matrix is assembled.
 
 All example documents are uncomputed and contain no result objects. Each includes an uncomputed
-suanPan analysis. The five linear-elastic static examples (`solid_c3d8_elastic`,
-`revolved_frame_270_elastic`, `plane_stress_plate_elastic`, `space_frame_beam_elastic`, and
-`planar_truss_elastic`) also include a separate `Analysis_CalculiX` for cross-validation, with its
-own copied mesh, cloned material, geometry, constraints, and loads, and a full-integration
-`SolverCalculiX`; the plane models use `ModelSpace = "plane stress"` and the truss sets
-`ExcludeBendingStiffness = True`. The `solid_cantilever_eigen` example includes a matching CalculiX
-frequency analysis. The `mooney_rivlin_perforated_plate` and
-`cdp_double_edge_notched_specimen` examples have no CalculiX analysis because FreeCAD's CalculiX
-writer only emits linear `*ELASTIC` material cards and does not support hyperelastic or concrete
-damaged plasticity input.
+suanPan analysis. The five linear-elastic static examples that have a CalculiX counterpart
+(`solid_c3d8_elastic`, `revolved_frame_270_elastic`, `plane_stress_plate_elastic`,
+`space_frame_beam_elastic`, and `planar_truss_elastic`) also include a separate
+`Analysis_CalculiX` for cross-validation, with its own copied mesh, cloned material, geometry,
+constraints, and loads, and a full-integration `SolverCalculiX`; the plane models use
+`ModelSpace = "plane stress"` and the truss sets `ExcludeBendingStiffness = True`. The
+`solid_cantilever_eigen` example includes a matching CalculiX frequency analysis. The
+`mooney_rivlin_perforated_plate` and `cdp_double_edge_notched_specimen` examples have no CalculiX
+analysis because FreeCAD's CalculiX writer only emits linear `*ELASTIC` material cards and does not
+support hyperelastic or concrete damaged plasticity input. The `portal_frame_seismic_dynamic`
+example also has no CalculiX analysis because it targets the suanPan dynamic workflow.
 
 ## Usage
 

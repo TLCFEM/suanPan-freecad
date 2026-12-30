@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 
 from ..diagnostics import Diagnostic, DiagnosticBag
@@ -18,6 +19,12 @@ from ..units import Quantity, format_number
 __all__ = ["render_deck"]
 
 TagLookup = Callable[[str, str], int]
+
+
+def _solver_number(value: float | int) -> str:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"non-finite number {value!r}")
+    return format_number(value)
 
 
 def render_deck(
@@ -60,7 +67,17 @@ def render_deck(
                         entity.origin,
                     )
                 continue
-            rendered = _render_value(declaration, value, tag_lookup, bag, entity)
+            try:
+                rendered = _render_value(declaration, value, tag_lookup, bag, entity)
+                if rendered is not None and any(char in rendered for char in "\r\n\0"):
+                    raise ValueError("line break or null character")
+            except ValueError as error:
+                bag.error(
+                    "render.field.invalid",
+                    f"invalid value for {definition.key}.{declaration.key}: {error}",
+                    entity.origin,
+                )
+                continue
             if rendered is None:
                 continue
             if declaration.prefix and declaration.value_type is not ValueType.KEYWORD:
@@ -111,9 +128,9 @@ def _render_value(
     kind = declaration.value_type
     if kind is ValueType.QUANTITY:
         if isinstance(value, Quantity):
-            return format_number(value.value)
+            return _solver_number(value.value)
         if isinstance(value, int | float):
-            return format_number(value)
+            return _solver_number(value)
         bag.error(
             "render.value.quantity",
             f"field {declaration.key!r} is not a quantity",
@@ -135,9 +152,9 @@ def _render_value(
         return None
     if kind is ValueType.REAL:
         if isinstance(value, Quantity):
-            return format_number(value.value)
+            return _solver_number(value.value)
         if isinstance(value, int | float):
-            return format_number(value)
+            return _solver_number(value)
         bag.error(
             "render.value.real",
             f"field {declaration.key!r} is not a real number",
@@ -163,9 +180,9 @@ def _render_value(
         rendered = []
         for item in value:
             if isinstance(item, Quantity):
-                rendered.append(format_number(item.value))
+                rendered.append(_solver_number(item.value))
             elif isinstance(item, int | float):
-                rendered.append(format_number(item))
+                rendered.append(_solver_number(item))
             else:
                 bag.error(
                     "render.value.quantity_list",
@@ -193,7 +210,7 @@ def _render_value(
         return " ".join(rendered)
     if kind is ValueType.VECTOR:
         components = value.components() if hasattr(value, "components") else value
-        return " ".join(format_number(item) for item in components)
+        return " ".join(_solver_number(item) for item in components)
     if kind is ValueType.DOF_SELECTION:
         return " ".join(str(item) for item in value)
     if kind is ValueType.MATRIX:
@@ -237,11 +254,11 @@ def _render_matrix_item(
     if isinstance(item, TagRef):
         return str(tag_lookup(item.namespace, item.key))
     if isinstance(item, Quantity):
-        return format_number(item.value)
+        return _solver_number(item.value)
     if isinstance(item, bool):
         return "1" if item else "0"
     if isinstance(item, int | float):
-        return format_number(item)
+        return _solver_number(item)
     if isinstance(item, str):
         return item
     bag.error(

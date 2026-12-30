@@ -1490,3 +1490,59 @@ def test_constraint_identifiers_and_amplitude_references_are_validated() -> None
             CATALOG,
         )
     assert "validate.amplitude.reference" in {item.code for item in info.value.diagnostics}
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_nonfinite_mesh_coordinate(value, axis):
+    snapshot = hexa8_snapshot()
+    first, *others = snapshot.mesh.nodes
+    coordinates = list(first.coordinates)
+    coordinates[axis] = value
+    mesh = replace(snapshot.mesh, nodes=(replace(first, coordinates=tuple(coordinates)), *others))
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(replace(snapshot, mesh=mesh), CATALOG)
+    assert "validate.node.coordinates" in {item.code for item in info.value.diagnostics}
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize(
+    ("factory", "code"),
+    [(_dynamic_snapshot, "validate.dynamic.density"), (_eigen_snapshot, "validate.eigen.density")],
+)
+def test_nonfinite_density(factory, code, value):
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(factory(density=value), CATALOG)
+    assert code in {item.code for item in info.value.diagnostics}
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        ("real", float("inf")),
+        ("quantity", Quantity(float("nan"), TIME)),
+        ("quantity_list", [Quantity(float("-inf"), TIME)]),
+        ("vector", (1.0, float("nan"), 3.0)),
+        ("matrix", ((1, float("inf")),)),
+        ("matrix", ((1, "x\ry"),)),
+        ("text", "first\nsecond"),
+        ("text", "first\0second"),
+        ("list", ["first", "a\nb"]),
+    ],
+)
+def test_invalid_command_field_is_diagnosed(kind, value):
+    from suanpan_fem.framework.compiler.render import render_deck
+    from suanpan_fem.framework.fields import (
+        CommandDefinition,
+        CommandEntity,
+        FieldDefinition,
+        ValueType,
+    )
+
+    definition = CommandDefinition(
+        "example", ("example",), None, (FieldDefinition("item", ValueType(kind)),)
+    )
+    command = CommandEntity("example", (("item", value),))
+    deck, diagnostics = render_deck((command,), {"example": definition}, lambda *_: 1)
+    assert [item.code for item in diagnostics] == ["render.field.invalid"]
+    assert deck == "example\n"

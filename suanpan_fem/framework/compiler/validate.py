@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from ..amplitude import validate_amplitude_points
@@ -134,7 +135,7 @@ def validate(
                 node.origin,
             )
         seen_nodes.add(node.key)
-        if not all(value == value for value in node.coordinates):
+        if not all(math.isfinite(value) for value in node.coordinates):
             bag.error(
                 "validate.node.coordinates",
                 f"node {node.key!r} has a non-finite coordinate",
@@ -233,11 +234,11 @@ def _check_mass_density(
                 f"material {material.id!r} has a non-numeric density {raw!r}",
             )
             continue
-        if mass <= 0.0:
+        if not math.isfinite(mass) or mass <= 0.0:
             bag.error(
                 code,
-                f"material {material.id!r} has non-positive density {mass!r}; a {analysis} "
-                "analysis needs a positive mass density",
+                f"material {material.id!r} has invalid density {mass!r}; a {analysis} "
+                "analysis needs a finite positive mass density",
             )
 
 

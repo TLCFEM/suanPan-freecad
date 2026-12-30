@@ -15,6 +15,7 @@ from ..framework.units import DENSITY, PRESSURE
 from .commands import (
     MATERIAL_BILINEAR_J2,
     MATERIAL_BLATZKO,
+    MATERIAL_CDP,
     MATERIAL_ELASTIC1D,
     MATERIAL_ELASTIC3D,
     MATERIAL_MOONEY_RIVLIN,
@@ -30,6 +31,7 @@ CONTINUUM_MECHANICS = "continuum_mechanics"
 __all__ = [
     "BILINEAR_J2",
     "BLATZ_KO",
+    "CDP",
     "CONTINUUM_MECHANICS",
     "ELASTIC",
     "MATERIALS",
@@ -224,6 +226,17 @@ MOONEY_RIVLIN = MaterialLawDefinition(
     requires_nlgeom=True,
 )
 
+CDP = MaterialLawDefinition(
+    key="cdp",
+    parameters=_law_parameters(MATERIAL_CDP),
+    supported_responses=("plastic_damage", CONTINUUM_MECHANICS),
+    realizations={
+        "2d": _wrapped_realization(MATERIAL_CDP),
+        "3d": MaterialRealization(model_command=MATERIAL_CDP),
+    },
+    description="Concrete damaged plasticity material with tensile and compressive damage",
+)
+
 YEOH = MaterialLawDefinition(
     key="yeoh",
     parameters=_law_parameters(MATERIAL_YEOH),
@@ -238,5 +251,5 @@ YEOH = MaterialLawDefinition(
 )
 
 MATERIALS: dict[str, MaterialLawDefinition] = {
-    law.key: law for law in (ELASTIC, BILINEAR_J2, BLATZ_KO, MOONEY_RIVLIN, YEOH)
+    law.key: law for law in (ELASTIC, BILINEAR_J2, BLATZ_KO, CDP, MOONEY_RIVLIN, YEOH)
 }

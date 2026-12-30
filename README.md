@@ -105,8 +105,9 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
 
 The material object's flat `Material` map selects the constitutive law. Without an explicit
 selection the plugin uses `linear_elastic`, so existing analyses keep their behavior. Set
-`MaterialLaw` to one of `linear_elastic`, `bilinear_j2`, `blatz_ko`, `mooney_rivlin`, or `yeoh`;
-the hyperelastic cards also accept `HyperelasticModel` with `BlatzKo`, `MooneyRivlin`, or `Yeoh`.
+`MaterialLaw` to one of `linear_elastic`, `bilinear_j2`, `blatz_ko`, `cdp`, `mooney_rivlin`, or
+`yeoh`; the hyperelastic cards also accept `HyperelasticModel` with `BlatzKo`, `MooneyRivlin`, or
+`Yeoh`.
 Parameters are unit-aware FreeCAD quantities (`210000 MPa`, `1e-8 1/Pa`, `1000 kg/m^3`, ...).
 
 | Law key | suanPan model | Required parameters | Dimensions |
@@ -114,6 +115,7 @@ Parameters are unit-aware FreeCAD quantities (`210000 MPa`, `1e-8 1/Pa`, `1000 k
 | `linear_elastic` | `Elastic3D` / `Elastic1D` | `YoungsModulus`, `PoissonRatio` | 1D, 2D, 3D |
 | `bilinear_j2` | `BilinearJ2` | `YoungsModulus`, `PoissonRatio`, yield data | 2D, 3D |
 | `blatz_ko` | `BlatzKo` | `YoungsModulus`, `PoissonRatio` | 2D, 3D |
+| `cdp` | `CDP` | `YoungsModulus`, `PoissonRatio`, `CrackStress`, `CrushStress`, `CrackEnergy`, `CrushEnergy`, `TensionHardening`, `CompressionHardening`, `TensionStiffnessRatio`, `CompressionStiffnessRatio`, `Dilatancy`, `BiaxialRatio`, `StiffnessRecovery` | 2D, 3D |
 | `mooney_rivlin` | `MooneyRivlin` | `C10`, `C01`, `D1` | 2D, 3D |
 | `yeoh` | `Yeoh` | `C10`..., `D1`... | 2D, 3D |
 
@@ -132,6 +134,13 @@ Parameters are unit-aware FreeCAD quantities (`210000 MPa`, `1e-8 1/Pa`, `1000 k
   `1 / D`, and the `C` and `D` lists must have equal length. All three laws require the solver's
   `nlgeom` property, and they are available for 2D membranes/shells and 3D solids but not for 1D
   trusses or beams. `Density` is optional for every law.
+- **Concrete damaged plasticity.** `cdp` emits `material CDP` with positive Young's modulus,
+  crack/crush stresses and normalized energies (pressure units), Poisson's ratio below `0.5`,
+  tension hardening `0 < a_t < 1`, compression hardening `a_c > 1`, stiffness recovery ratios in
+  `(0, 1)`, non-negative dilatancy, biaxial strength ratio above `1`, and stiffness recovery in
+  `[0, 1]`; density is optional. The solver's small-strain formulation is used without requiring
+  `nlgeom`. Besides the canonical names above, common short aliases such as `Ft`, `Fc`, `Gt`, `Gc`,
+  `At`, `Ac`, `Dt`, `Dc`, `AlphaP`, and `Recovery` are accepted.
 - **2D wrappers.** All non-1D laws reuse the 3D material model and are wrapped by `PlaneStress` or
   `PlaneStrain`. The wrapper is selected by the model space, never by the material name.
 
@@ -516,8 +525,9 @@ opt-in through `nlgeom`; the hyperelastic laws require it.
 
 Current limitations:
 
-- declared materials are linear elasticity, bilinear J2 plasticity, and the Blatz-Ko,
-  Mooney-Rivlin, and Yeoh hyperelastic laws; 1D trusses and beams remain linear elastic only;
+- declared materials are linear elasticity, bilinear J2 plasticity, concrete damaged plasticity
+  (`cdp`), and the Blatz-Ko, Mooney-Rivlin, and Yeoh hyperelastic laws; 1D trusses and beams remain
+  linear elastic only;
 - supports are fixed constraints and prescribed displacements; the generic constraint catalog
   currently declares multipoint constraints (`mpc`) only, while native FreeCAD constraints such as
   tie, contact, or rigid-body constraints are not supported; nodal force and pressure loads are

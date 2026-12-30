@@ -83,6 +83,9 @@ _LAW_ALIASES = {
     "j2": "bilinear_j2",
     "blatzko": "blatz_ko",
     "blatz": "blatz_ko",
+    "cdp": "cdp",
+    "concretedamageplasticity": "cdp",
+    "concretedamagedplasticity": "cdp",
     "mooneyrivlin": "mooney_rivlin",
     "mooney": "mooney_rivlin",
     "yeoh": "yeoh",
@@ -94,6 +97,21 @@ _REQUIRED_PARAMETERS = {
     "linear_elastic": ("young_modulus",),
     "bilinear_j2": ("young_modulus", "poissons_ratio", "yield_stress"),
     "blatz_ko": ("young_modulus", "poissons_ratio"),
+    "cdp": (
+        "young_modulus",
+        "poissons_ratio",
+        "crack_stress",
+        "crush_stress",
+        "crack_energy",
+        "crush_energy",
+        "tension_hardening",
+        "compression_hardening",
+        "tension_stiffness_ratio",
+        "compression_stiffness_ratio",
+        "dilatancy",
+        "biaxial_ratio",
+        "stiffness_recovery",
+    ),
     "mooney_rivlin": ("bulk_modulus", "a10", "a01"),
     "yeoh": ("a0", "a1"),
 }
@@ -402,6 +420,142 @@ def _bilinear_parameters(
     return parameters
 
 
+def _cdp_parameters(
+    material: Mapping[str, object],
+    label: str,
+    origin: OriginRef,
+    bag: DiagnosticBag,
+) -> dict[str, object]:
+    parameters: dict[str, object] = {}
+    young = _quantity_parameter(
+        material,
+        ("YoungsModulus", "young_modulus"),
+        "Pa",
+        PRESSURE,
+        label,
+        origin,
+        bag,
+        required=True,
+    )
+    if young is not None:
+        parameters["young_modulus"] = pascal.quantity(young.value)
+    poisson = _real_parameter(
+        material,
+        ("PoissonRatio", "poissons_ratio"),
+        label,
+        origin,
+        bag,
+        required=True,
+    )
+    if poisson is not None:
+        parameters["poissons_ratio"] = poisson
+
+    quantity_parameters = (
+        (
+            "crack_stress",
+            ("CrackStress", "crack_stress", "TensileStrength", "Ft", "f_t"),
+        ),
+        (
+            "crush_stress",
+            ("CrushStress", "crush_stress", "CompressiveStrength", "Fc", "f_c"),
+        ),
+        (
+            "crack_energy",
+            ("CrackEnergy", "crack_energy", "NormalizedCrackEnergy", "Gt", "g_t"),
+        ),
+        (
+            "crush_energy",
+            ("CrushEnergy", "crush_energy", "NormalizedCrushEnergy", "Gc", "g_c"),
+        ),
+    )
+    for key, aliases in quantity_parameters:
+        value = _quantity_parameter(
+            material,
+            aliases,
+            "Pa",
+            PRESSURE,
+            label,
+            origin,
+            bag,
+            required=True,
+        )
+        if value is not None:
+            parameters[key] = pascal.quantity(value.value)
+
+    real_parameters = (
+        (
+            "tension_hardening",
+            ("TensionHardening", "tension_hardening", "At", "a_t"),
+        ),
+        (
+            "compression_hardening",
+            ("CompressionHardening", "compression_hardening", "Ac", "a_c"),
+        ),
+        (
+            "tension_stiffness_ratio",
+            (
+                "TensionStiffnessRatio",
+                "tension_stiffness_ratio",
+                "OneMinusDt",
+                "1-d_t",
+                "Dt",
+                "d_t",
+            ),
+        ),
+        (
+            "compression_stiffness_ratio",
+            (
+                "CompressionStiffnessRatio",
+                "compression_stiffness_ratio",
+                "OneMinusDc",
+                "1-d_c",
+                "Dc",
+                "d_c",
+            ),
+        ),
+        (
+            "dilatancy",
+            ("Dilatancy", "dilatancy", "DilatancyParameter", "AlphaP", "alpha_p"),
+        ),
+        (
+            "biaxial_ratio",
+            (
+                "BiaxialRatio",
+                "biaxial_ratio",
+                "BiaxialCompressionRatio",
+                "Bc",
+                "b_c",
+            ),
+        ),
+        (
+            "stiffness_recovery",
+            (
+                "StiffnessRecovery",
+                "stiffness_recovery",
+                "StiffnessRecoveryFactor",
+                "Recovery",
+                "recovery",
+            ),
+        ),
+    )
+    for key, aliases in real_parameters:
+        value = _real_parameter(
+            material,
+            aliases,
+            label,
+            origin,
+            bag,
+            required=True,
+        )
+        if value is not None:
+            parameters[key] = value
+
+    density = _density_parameter(material, label, origin, bag)
+    if density is not None:
+        parameters["density"] = density
+    return parameters
+
+
 def _has_value(material: Mapping[str, object], keys: Sequence[str]) -> bool:
     pair = _lookup(material, keys)
     return pair is not None and pair[1] not in (None, "")
@@ -446,6 +600,32 @@ def _declared_law(
         law = _LAW_ALIASES.get(_normalise_token(key))
         if law in _HYPERELASTIC_LAWS and (not elastic or _has_value(material, (key,))):
             return law
+    if any(
+        _has_value(material, (key,))
+        for key in (
+            "CrackStress",
+            "crack_stress",
+            "TensileStrength",
+            "Ft",
+            "f_t",
+            "CrushStress",
+            "crush_stress",
+            "CompressiveStrength",
+            "Fc",
+            "f_c",
+            "CrackEnergy",
+            "crack_energy",
+            "NormalizedCrackEnergy",
+            "Gt",
+            "g_t",
+            "CrushEnergy",
+            "crush_energy",
+            "NormalizedCrushEnergy",
+            "Gc",
+            "g_c",
+        )
+    ):
+        return "cdp"
     if _first_present(material, ("C01", "a01")):
         return "mooney_rivlin"
     if _first_present(material, ("C20", "C30", "a20", "a30")):
@@ -605,6 +785,8 @@ def _material_law_and_parameters(
             parameters = _elastic_parameters(material, label, origin, bag, required=True)
         elif law == "bilinear_j2":
             parameters = _bilinear_parameters(material, None, label, origin, bag)
+        elif law == "cdp":
+            parameters = _cdp_parameters(material, label, origin, bag)
         else:
             parameters = _hyperelastic_parameters(law, material, label, origin, bag)
     if plane_type is not None:

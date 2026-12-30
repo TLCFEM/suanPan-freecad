@@ -454,6 +454,7 @@ def test_nonlinear_material_declarations() -> None:
     expected = {
         "bilinear_j2": ("material", "BilinearJ2"),
         "blatz_ko": ("material", "BlatzKo"),
+        "cdp": ("material", "CDP"),
         "mooney_rivlin": ("material", "MooneyRivlin"),
         "yeoh": ("material", "Yeoh"),
     }
@@ -467,7 +468,8 @@ def test_nonlinear_material_declarations() -> None:
         assert planar.wrapper_commands[0].tokens == ("material", "PlaneStress")
         assert planar.wrapper_commands[1].tokens == ("material", "PlaneStrain")
         assert "continuum_mechanics" in law.supported_responses
-    assert CATALOG.material("bilinear_j2").requires_nlgeom is False
+    for key in ("bilinear_j2", "cdp"):
+        assert CATALOG.material(key).requires_nlgeom is False
     for key in ("blatz_ko", "mooney_rivlin", "yeoh"):
         assert CATALOG.material(key).requires_nlgeom is True
     for formulation in CATALOG.formulations.values():
@@ -502,6 +504,59 @@ def test_nonlinear_material_parameter_validation() -> None:
 
     problems = yeoh.validate_parameters({"a0": (), "a1": ()})
     assert any("a0" in problem and "empty" in problem for problem in problems)
+
+    cdp = CATALOG.material("cdp")
+    assert cdp.parameters[0].key == "young_modulus"
+    assert [item.key for item in cdp.parameters] == [
+        "young_modulus",
+        "poissons_ratio",
+        "crack_stress",
+        "crush_stress",
+        "crack_energy",
+        "crush_energy",
+        "tension_hardening",
+        "compression_hardening",
+        "tension_stiffness_ratio",
+        "compression_stiffness_ratio",
+        "dilatancy",
+        "biaxial_ratio",
+        "stiffness_recovery",
+        "density",
+        "plane_type",
+    ]
+    valid = {
+        "young_modulus": megapascal.quantity(32800.0),
+        "poissons_ratio": 0.2,
+        "crack_stress": megapascal.quantity(3.0),
+        "crush_stress": megapascal.quantity(38.4),
+        "crack_energy": megapascal.quantity(8.0e-3),
+        "crush_energy": megapascal.quantity(0.8),
+        "tension_hardening": 0.5,
+        "compression_hardening": 4.0,
+        "tension_stiffness_ratio": 0.6,
+        "compression_stiffness_ratio": 0.9,
+        "dilatancy": 0.2,
+        "biaxial_ratio": 1.16,
+        "stiffness_recovery": 0.2,
+    }
+    assert cdp.validate_parameters(valid) == ()
+    for key, invalid in (
+        ("young_modulus", megapascal.quantity(0.0)),
+        ("poissons_ratio", 0.5),
+        ("crack_stress", megapascal.quantity(-1.0)),
+        ("crush_stress", megapascal.quantity(0.0)),
+        ("crack_energy", megapascal.quantity(0.0)),
+        ("crush_energy", megapascal.quantity(-1.0)),
+        ("tension_hardening", 1.0),
+        ("compression_hardening", 1.0),
+        ("tension_stiffness_ratio", 0.0),
+        ("compression_stiffness_ratio", 1.0),
+        ("dilatancy", -0.1),
+        ("biaxial_ratio", 1.0),
+        ("stiffness_recovery", 1.1),
+    ):
+        problems = cdp.validate_parameters({**valid, key: invalid})
+        assert any(key in problem for problem in problems), (key, problems)
 
 
 def test_dof_tokens() -> None:

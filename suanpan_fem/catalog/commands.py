@@ -8,6 +8,7 @@ from ..framework.fields import (
     ValueType,
     all_positive,
     non_empty,
+    non_negative,
     positive,
     range_validator,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "FIX_COMMAND",
     "MATERIAL_BILINEAR_J2",
     "MATERIAL_BLATZKO",
+    "MATERIAL_CDP",
     "MATERIAL_ELASTIC1D",
     "MATERIAL_ELASTIC3D",
     "MATERIAL_MOONEY_RIVLIN",
@@ -144,6 +146,61 @@ MATERIAL_MOONEY_RIVLIN = CommandDefinition(
         ),
         FieldDefinition("a10", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
         FieldDefinition("a01", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
+    ),
+)
+
+MATERIAL_CDP = CommandDefinition(
+    key="material.cdp",
+    tokens=("material", "CDP"),
+    tag_namespace="material",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("young_modulus", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition(
+            "poissons_ratio",
+            ValueType.REAL,
+            validators=(range_validator(-1.0, 0.5, high_inclusive=False),),
+        ),
+        FieldDefinition("crack_stress", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition("crush_stress", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition("crack_energy", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition("crush_energy", ValueType.QUANTITY, PRESSURE, validators=(positive,)),
+        FieldDefinition(
+            "tension_hardening",
+            ValueType.REAL,
+            validators=(range_validator(0.0, 1.0, low_inclusive=False, high_inclusive=False),),
+        ),
+        FieldDefinition(
+            "compression_hardening",
+            ValueType.REAL,
+            validators=(
+                range_validator(1.0, float("inf"), low_inclusive=False, high_inclusive=False),
+            ),
+        ),
+        FieldDefinition(
+            "tension_stiffness_ratio",
+            ValueType.REAL,
+            validators=(range_validator(0.0, 1.0, low_inclusive=False, high_inclusive=False),),
+        ),
+        FieldDefinition(
+            "compression_stiffness_ratio",
+            ValueType.REAL,
+            validators=(range_validator(0.0, 1.0, low_inclusive=False, high_inclusive=False),),
+        ),
+        FieldDefinition("dilatancy", ValueType.REAL, validators=(non_negative,)),
+        FieldDefinition(
+            "biaxial_ratio",
+            ValueType.REAL,
+            validators=(
+                range_validator(1.0, float("inf"), low_inclusive=False, high_inclusive=False),
+            ),
+        ),
+        FieldDefinition(
+            "stiffness_recovery",
+            ValueType.REAL,
+            validators=(range_validator(0.0, 1.0),),
+        ),
         FieldDefinition("density", ValueType.QUANTITY, DENSITY, required=False, default=None),
     ),
 )

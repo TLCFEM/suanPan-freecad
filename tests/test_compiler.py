@@ -460,6 +460,72 @@ def _bilinear_parameters(**overrides: object) -> dict[str, object]:
     return parameters
 
 
+def _cdp_parameters(**overrides: object) -> dict[str, object]:
+    parameters: dict[str, object] = {
+        "young_modulus": megapascal.quantity(32_800.0),
+        "poissons_ratio": 0.2,
+        "crack_stress": megapascal.quantity(3.0),
+        "crush_stress": megapascal.quantity(38.4),
+        "crack_energy": megapascal.quantity(8.0e-3),
+        "crush_energy": megapascal.quantity(0.8),
+        "tension_hardening": 0.5,
+        "compression_hardening": 4.0,
+        "tension_stiffness_ratio": 0.6,
+        "compression_stiffness_ratio": 0.9,
+        "dilatancy": 0.2,
+        "biaxial_ratio": 1.16,
+        "stiffness_recovery": 0.2,
+    }
+    parameters.update(overrides)
+    return parameters
+
+
+def test_cdp_lowers_to_deck_command_and_manifest() -> None:
+    snapshot = _with_material(
+        hexa8_snapshot(),
+        "cdp",
+        _cdp_parameters(density=Quantity(2400.0, DENSITY)),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    expected = (
+        "material CDP 1 32800000000 0.2 3000000 38400000 8000 800000 "
+        "0.5 4 0.6 0.9 0.2 1.16 0.2 2400"
+    )
+    assert expected in result.deck.splitlines()
+    manifest = result.manifest["materials"][0]
+    assert manifest["law"] == "cdp"
+    assert manifest["model_command"] == "material.cdp"
+    assert manifest["parameters"]["crack_stress"]["dimension"] == "Pa"
+    assert manifest["parameters"]["density"]["dimension"] == "kg/m^3"
+    assert result.manifest["analysis"]["nlgeom"] is False
+
+
+def test_cdp_uses_plane_wrapper_for_membranes() -> None:
+    snapshot = _with_material(
+        quad4_snapshot(outputs=("U", "S")),
+        "cdp",
+        _cdp_parameters(plane_type=1),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    lines = result.deck.splitlines()
+    assert (
+        "material CDP 1 32800000000 0.2 3000000 38400000 8000 800000 0.5 4 0.6 0.9 0.2 1.16 0.2"
+        in lines
+    )
+    assert "material PlaneStrain 2 1" in lines
+    material = result.manifest["materials"][0]
+    assert material["tag"] == 2
+    assert material["model_tag"] == 1
+    assert material["wrapper"] == "material.plane_strain"
+
+
+def test_cdp_rejects_invalid_parameters() -> None:
+    snapshot = _with_material(hexa8_snapshot(), "cdp", _cdp_parameters(biaxial_ratio=0.8))
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "resolve.material.invalid" in {item.code for item in info.value.diagnostics}
+
+
 def test_bilinear_j2_lowering_uses_model_defaults_for_positional_gaps() -> None:
     snapshot = _with_material(hexa8_snapshot(), "bilinear_j2", _bilinear_parameters())
     result = compile_snapshot(snapshot, CATALOG)

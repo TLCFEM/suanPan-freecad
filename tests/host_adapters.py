@@ -891,6 +891,93 @@ def _check_nonlinear_material_extraction() -> None:
     finally:
         FreeCAD.closeDocument(document.Name)
 
+    # CDP cards extract the concrete damaged-plasticity parameters with unit conversion.
+    document, analysis = _volume_document("hexa20")
+    try:
+        material = document.getObject("Material")
+        material.Material = {
+            "Name": "Concrete",
+            "MaterialLaw": "CDP",
+            "YoungsModulus": "32800 MPa",
+            "PoissonRatio": "0.2",
+            "CrackStress": "3 MPa",
+            "CrushStress": "38.4 MPa",
+            "CrackEnergy": "8e-3 MPa",
+            "CrushEnergy": "0.8 MPa",
+            "TensionHardening": "0.5",
+            "CompressionHardening": "4",
+            "TensionStiffnessRatio": "0.6",
+            "CompressionStiffnessRatio": "0.9",
+            "Dilatancy": "0.2",
+            "BiaxialRatio": "1.16",
+            "StiffnessRecovery": "0.2",
+            "Density": "2400 kg/m^3",
+        }
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "CDP extraction diagnostics")
+        assignment = snapshot.materials[0]
+        _check(assignment.law_key == "cdp", "CDP law was not selected")
+        parameters = assignment.parameters
+        _check(math.isclose(parameters["young_modulus"].value, 32.8e9), "CDP E is wrong")
+        _check(math.isclose(parameters["poissons_ratio"], 0.2), "CDP nu is wrong")
+        _check(math.isclose(parameters["crack_stress"].value, 3.0e6), "CDP f_t is wrong")
+        _check(math.isclose(parameters["crush_stress"].value, 38.4e6), "CDP f_c is wrong")
+        _check(math.isclose(parameters["crack_energy"].value, 8000.0), "CDP g_t is wrong")
+        _check(math.isclose(parameters["crush_energy"].value, 8.0e5), "CDP g_c is wrong")
+        _check(math.isclose(parameters["tension_hardening"], 0.5), "CDP a_t is wrong")
+        _check(math.isclose(parameters["compression_hardening"], 4.0), "CDP a_c is wrong")
+        _check(math.isclose(parameters["tension_stiffness_ratio"], 0.6), "CDP ratio is wrong")
+        _check(math.isclose(parameters["compression_stiffness_ratio"], 0.9), "CDP ratio is wrong")
+        _check(math.isclose(parameters["dilatancy"], 0.2), "CDP dilatancy is wrong")
+        _check(math.isclose(parameters["biaxial_ratio"], 1.16), "CDP biaxial ratio is wrong")
+        _check(math.isclose(parameters["stiffness_recovery"], 0.2), "CDP recovery is wrong")
+        _check(math.isclose(parameters["density"].value, 2400.0), "CDP density is wrong")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    # Alias spellings select CDP and inject the plane wrapper for membranes.
+    document, analysis = _face_document("quad4", model_space="plane stress")
+    try:
+        material = document.getObject("Material")
+        material.Material = {
+            "Name": "Concrete",
+            "Ft": "3 MPa",
+            "Fc": "38.4 MPa",
+            "Gt": "8e-3 MPa",
+            "Gc": "0.8 MPa",
+            "YoungsModulus": "32800 MPa",
+            "PoissonRatio": "0.2",
+            "At": "0.5",
+            "Ac": "4",
+            "Dt": "0.6",
+            "Dc": "0.9",
+            "AlphaP": "0.2",
+            "BiaxialRatio": "1.16",
+            "Recovery": "0.2",
+        }
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "2D CDP alias diagnostics")
+        assignment = snapshot.materials[0]
+        _check(assignment.law_key == "cdp", "CDP aliases did not select CDP")
+        _check(assignment.parameters["plane_type"] == 0, "2D CDP lost its plane type")
+        _check("density" not in assignment.parameters, "CDP density should be optional")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+    # Missing CDP parameters are reported instead of silently using solver defaults.
+    document, analysis = _volume_document("hexa20")
+    try:
+        material = document.getObject("Material")
+        material.Material = {"Name": "Concrete", "MaterialLaw": "CDP", "Ft": "3 MPa"}
+        document.recompute()
+        _, diagnostics = extract_snapshot(document, analysis)
+        codes = {item.code for item in diagnostics}
+        _check("freecad.material.parameter" in codes, "incomplete CDP card was accepted")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
     # Incomplete hyperelastic cards report their missing constants instead of guessing.
     document, analysis = _volume_document("hexa20")
     try:

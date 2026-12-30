@@ -461,6 +461,120 @@ def test_frequency_analysis_reads_planar_mode_shapes(tmp_path: Path) -> None:
         assert peak > 0.0
 
 
+def _dynamic_hexa(
+    integrator: str | None = None,
+    integrator_parameters: dict[str, object] | None = None,
+) -> DocumentSnapshot:
+    coordinates = _hexa_coordinates()
+    cells = (
+        CellRecord(
+            _ref("cell", "1"),
+            "hexa8",
+            1,
+            ("1", "2", "3", "4", "5", "6", "7", "8"),
+            ORIGIN,
+        ),
+    )
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        "linear_elastic",
+        {
+            "young_modulus": megapascal.quantity(210_000.0),
+            "poissons_ratio": 0.3,
+            "density": kilogram_per_cubic_metre.quantity(7850.0),
+        },
+        ("1",),
+        ORIGIN,
+    )
+    active = ("UX", "UY", "UZ")
+    supports = (
+        _support(
+            "fix",
+            "fixed",
+            ("1", "4", "5", "8"),
+            (("UX", 0.0), ("UY", 0.0), ("UZ", 0.0)),
+            active,
+        ),
+    )
+    loads = (
+        LoadCondition(
+            _ref("load", "1"),
+            "nodal_force",
+            tuple(
+                NodalLoad(node, Vector3(0.0, 0.0, -1000.0), ORIGIN) for node in ("2", "3", "6", "7")
+            ),
+            ORIGIN,
+        ),
+    )
+    analysis = AnalysisSettings(
+        "dynamic",
+        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
+        3,
+        controls={
+            "fixed_step_size": True,
+            "ini_step_size": Quantity(2.0e-4, TIME),
+            "max_step_size": Quantity(2.0e-4, TIME),
+        },
+        step_time=Quantity(0.002, TIME),
+        integrator=integrator,
+        integrator_parameters=integrator_parameters or {},
+    )
+    return DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        MeshSnapshot("mesh", 3, _nodes(coordinates), cells),
+        (),
+        (material,),
+        (),
+        supports,
+        loads,
+        analysis,
+        SolverPreferences("suanPan"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("integrator", "parameters", "command"),
+    [
+        ("newmark", {}, "integrator Newmark 1"),
+        (
+            "newmark",
+            {"alpha": 0.3, "beta": 0.6},
+            "integrator Newmark 1 0.3 0.6",
+        ),
+        (
+            "gssss_u0",
+            {"r1": 0.5, "r2": 0.6, "r3": 0.9},
+            "integrator GSSSSU0 1 0.5 0.6 0.9",
+        ),
+        (
+            "gssss_v0",
+            {"r1": 0.5, "r2": 0.6, "r3": 0.9},
+            "integrator GSSSSV0 1 0.5 0.6 0.9",
+        ),
+    ],
+)
+def test_dynamic_analysis_runs_with_declared_integrators(
+    tmp_path: Path,
+    integrator: str,
+    parameters: dict[str, object],
+    command: str,
+) -> None:
+    outcome = _run(_dynamic_hexa(integrator, parameters), tmp_path)
+    assert command in outcome.compilation.deck.splitlines()
+    assert "step dynamic 1 0.002" in outcome.compilation.deck.splitlines()
+    metadata = outcome.compilation.manifest["analysis"]["integrator"]
+    assert metadata["key"] == integrator
+    assert metadata["parameters"] == parameters or (
+        integrator == "newmark" and metadata["parameters"] == {"alpha": 0.25, "beta": 0.5}
+    )
+    assert outcome.recovered is not None
+    fields = outcome.recovered.fields
+    assert set(fields) == {"U", "S", "E"}
+    assert max(abs(value[i]) for value in fields["U"].values.values() for i in range(3)) > 0.0
+    assert max(abs(value[0]) for value in fields["S"].values.values()) > 0.0
+    assert max(abs(value[0]) for value in fields["E"].values.values()) > 0.0
+
+
 def _nonlinear_hexa(law: str, parameters: dict[str, object], *, nlgeom: bool) -> DocumentSnapshot:
     material = MaterialAssignment(
         _ref("material", "1"),

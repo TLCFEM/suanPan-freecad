@@ -142,9 +142,11 @@ command and the `set`/`converger` commands that follow it.
 
 | Solver property | suanPan command | Default |
 | --- | --- | --- |
-| `AnalysisType` | analysis procedure (`step static`, or `step frequency` for `frequency`) | `static` |
+| `AnalysisType` | analysis procedure (`step static`, `step frequency` for `frequency`, or `step dynamic` for `dynamic`) | `static` |
 | `EigenModeCount` | number of eigenpairs requested by `step frequency` | `4` |
 | `EigenModeType` | eigenvalue target: `S` smallest, `L` largest magnitude | `S` |
+| `Integrator` | time integrator for `dynamic`: `newmark`, `gssss_u0`, `gssss_v0`, or `gssss_optimal` | `newmark` |
+| `IntegratorParameters` | string-to-number parameter map for the selected dynamic integrator | `{}` |
 | `StepTime` | step period argument | `1 s` |
 | `FixedStepSize` | `set fixed_step_size` | off |
 | `InitialStepSize` | `set ini_step_size` | `0 s` (uses `StepTime`) |
@@ -185,6 +187,38 @@ displacement. Mode shapes are normalized by modal mass, so their absolute magnit
 and only the deformed shape is meaningful; `U` output is always recorded and stress/strain
 fields are not produced by an eigen analysis. Detached import of a completed eigen run recreates
 the same per-mode result objects.
+
+### Dynamic analysis
+
+Set `AnalysisType` to `dynamic` to run implicit time integration. The step period is `StepTime`,
+the step and storage controls in the table above are reused, and the deck emits
+`step dynamic <tag> <time>` followed by the selected `integrator` command and `analyze`. A dynamic
+analysis needs a mass matrix, so every material must define a positive `Density`; a missing or
+non-positive density is reported as a diagnostic.
+
+`Integrator` selects a time integrator from the catalog, and `IntegratorParameters` supplies any
+non-default parameters as a FreeCAD property map with numeric string values:
+
+| Integrator | suanPan type | Parameters |
+| --- | --- | --- |
+| `newmark` | `Newmark` | optional `alpha` (default `0.25`) and `beta` (default `0.5`) |
+| `gssss_u0` | `GSSSSU0` | required `r1`, `r2`, and `r3` in `[0, 1]` |
+| `gssss_v0` | `GSSSSV0` | required `r1`, `r2`, and `r3` in `[0, 1]` |
+| `gssss_optimal` | `GSSSSOptimal` | optional `radius` (default `0.5`) in `[0, 1]` |
+
+For example, set `IntegratorParameters = {"alpha": "0.3", "beta": "0.6"}` for a custom Newmark
+scheme or `{"r1": "0.5", "r2": "0.6", "r3": "0.9"}` for `gssss_u0`. Omitted optional parameters
+use their catalog defaults; missing required parameters, unknown names, and out-of-range values
+are reported as diagnostics. The compiled manifest records the resolved integrator key, suanPan
+type, tag, and full parameter set. Static and frequency analyses ignore the host integrator
+properties, and the framework rejects an integrator selection supplied to a procedure that does
+not declare one.
+
+Integrators are declared in `suanpan_fem/catalog/integrators.py` as `IntegratorDefinition`
+entries whose `CommandDefinition` fields declare each parameter. Adding a declaration makes the
+integrator available to lowering, validation, the manifest, and the solver's `Integrator`
+enumeration; its parameters are carried through the generic `IntegratorParameters` map without
+adapter changes.
 
 New procedures are declared in `suanpan_fem/catalog/analysis.py`. An `AnalysisDefinition`
 declares the suanPan step command, an optional step-time field, the control commands emitted after
@@ -428,10 +462,10 @@ PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
 
 ## Scope
 
-Initial support covers linear static analysis, linear-elastic and selected nonlinear materials,
-fixed constraints, prescribed displacements, nodal forces with optional tabular amplitudes,
-lowered surface pressure, and final-state VTK snapshot export into native FreeCAD mechanical
-result objects. Geometrically nonlinear kinematics are available as an explicit opt-in through
+Initial support covers linear static, frequency, and implicit dynamic analysis, linear-elastic
+and selected nonlinear materials, fixed constraints, prescribed displacements, nodal forces with
+optional tabular amplitudes, lowered surface pressure, and final-state VTK snapshot export into
+native FreeCAD mechanical result objects. Geometrically nonlinear kinematics are available as an explicit opt-in through
 `nlgeom`; the hyperelastic laws require it.
 
 Current limitations:
@@ -453,4 +487,7 @@ Current limitations:
   the exported field;
 - synthetic `CellData`/`FieldData` arrays are read and preserved for future capabilities but are
   not interpreted as mechanical results;
-- time-history recording is not implemented; each run publishes one final-state frame.
+- time-history recording is not implemented; each run including dynamic analyses publishes one
+  final-state frame;
+- dynamic analysis supports implicit integrators only; Newmark and the GSSSS U0, V0, and optimal
+  schemes are declared initially.

@@ -7,11 +7,13 @@ from pathlib import Path
 from femsolver import run, solverbase
 
 from ...catalog.analysis import ANALYSIS_TYPES
+from ...catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES
 from . import tasks
 
 __all__ = [
     "ANALYSIS_TYPES",
     "EIGEN_MODE_TYPES",
+    "INTEGRATOR_TYPES",
     "LINE_BEHAVIORS",
     "MODEL_SPACES",
     "OUTPUT_REQUESTS",
@@ -75,6 +77,13 @@ def _ensure_file(obj: object, name: str, description: str, value: str) -> None:
         return
     obj.addProperty("App::PropertyFile", name, "suanPan", description)
     setattr(obj, name, value)
+
+
+def _ensure_map(obj: object, name: str, description: str) -> None:
+    if hasattr(obj, name):
+        return
+    obj.addProperty("App::PropertyMap", name, "suanPan", description)
+    setattr(obj, name, {})
 
 
 def _ensure_enum(
@@ -235,6 +244,18 @@ class Proxy(solverbase.Proxy):
             "Eigenvalue target: S for smallest magnitude, L for largest magnitude",
             EIGEN_MODE_TYPES,
             "S",
+        )
+        _ensure_enum(
+            obj,
+            "Integrator",
+            "Time integrator for a dynamic analysis",
+            INTEGRATOR_TYPES,
+            DEFAULT_INTEGRATOR,
+        )
+        _ensure_map(
+            obj,
+            "IntegratorParameters",
+            "Integrator parameter map; keys and defaults are declared by the integrator catalog",
         )
 
     def onDocumentRestored(self, obj: object) -> None:

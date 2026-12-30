@@ -251,11 +251,20 @@ def _check_solver_properties() -> None:
         _check(solver.EigenModeType == "S", "EigenModeType must default to smallest magnitude")
         _check(solver.ConvergerPrint is True, "ConvergerPrint must default to True")
         _check(solver.Output == "U,S", "unexpected default Output request")
+        _check(solver.Integrator == "newmark", "Integrator must default to Newmark")
+        _check(solver.IntegratorParameters == {}, "IntegratorParameters must default to empty")
 
         # Configuration properties introduced after a save are restored on demand.
         solver.removeProperty("StepTime")
+        solver.removeProperty("Integrator")
+        solver.removeProperty("IntegratorParameters")
         solver.Proxy.onDocumentRestored(solver)
         _check(solver.StepTime == 1.0, "onDocumentRestored did not restore StepTime")
+        _check(solver.Integrator == "newmark", "onDocumentRestored did not restore Integrator")
+        _check(
+            solver.IntegratorParameters == {},
+            "onDocumentRestored did not restore IntegratorParameters",
+        )
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -357,6 +366,130 @@ def _check_eigen_configuration() -> None:
             settings.step_time.value == 1.0,
             "StepTime is not used but must keep its default",
         )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
+def _check_dynamic_configuration() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
+
+    document, analysis = _volume_document("hexa20")
+    try:
+        solver = next(obj for obj in analysis.Group if obj.TypeId == "Fem::FemSolverObjectPython")
+        material = next(obj for obj in analysis.Group if obj.isDerivedFrom("App::MaterialObject"))
+        material.Material = {
+            "Name": "Steel",
+            "YoungsModulus": "210000 MPa",
+            "PoissonRatio": "0.3",
+            "Density": "7850 kg/m^3",
+        }
+        solver.AnalysisType = "dynamic"
+        solver.StepTime = 0.5
+        document.recompute()
+
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "dynamic configuration extraction raised errors",
+        )
+        settings = snapshot.analysis
+        _check(settings.procedure == "dynamic", "dynamic analysis type was not mapped")
+        _check(settings.integrator == "newmark", "dynamic analysis must default to Newmark")
+        _check(
+            settings.integrator_parameters == {},
+            "empty integrator parameter map must stay empty for defaults",
+        )
+        _check(settings.step_time.value == 0.5, "dynamic step time was not extracted")
+        compilation = compile_snapshot(snapshot, CATALOG)
+        lines = compilation.deck.splitlines()
+        _check("step dynamic 1 0.5" in lines, "dynamic deck lost the step command")
+        _check("integrator Newmark 1" in lines, "dynamic deck lost default Newmark")
+        integrator = compilation.manifest["analysis"]["integrator"]
+        _check(integrator["key"] == "newmark", "dynamic manifest integrator key is wrong")
+        _check(
+            integrator["parameters"] == {"alpha": 0.25, "beta": 0.5},
+            "dynamic manifest Newmark defaults are wrong",
+        )
+
+        solver.IntegratorParameters = {"alpha": "0.3", "beta": "0.6"}
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "custom Newmark extraction raised errors",
+        )
+        _check(
+            snapshot.analysis.integrator_parameters == {"alpha": 0.3, "beta": 0.6},
+            "custom Newmark parameters were not extracted",
+        )
+        compilation = compile_snapshot(snapshot, CATALOG)
+        _check(
+            "integrator Newmark 1 0.3 0.6" in compilation.deck.splitlines(),
+            "custom Newmark deck parameters are wrong",
+        )
+
+        solver.Integrator = "gssss_u0"
+        solver.IntegratorParameters = {"r1": "0.5", "r2": "0.6", "r3": "0.9"}
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "GSSSS extraction raised errors",
+        )
+        _check(snapshot.analysis.integrator == "gssss_u0", "GSSSS integrator was not extracted")
+        _check(
+            snapshot.analysis.integrator_parameters == {"r1": 0.5, "r2": 0.6, "r3": 0.9},
+            "GSSSS parameters were not extracted",
+        )
+        compilation = compile_snapshot(snapshot, CATALOG)
+        _check(
+            "integrator GSSSSU0 1 0.5 0.6 0.9" in compilation.deck.splitlines(),
+            "GSSSS deck parameters are wrong",
+        )
+
+        # Restoring a document must preserve an already saved integrator selection.
+        solver.removeProperty("StepTime")
+        solver.Proxy.onDocumentRestored(solver)
+        _check(solver.Integrator == "gssss_u0", "document restore changed Integrator")
+        _check(
+            solver.IntegratorParameters == {"r1": "0.5", "r2": "0.6", "r3": "0.9"},
+            "document restore changed IntegratorParameters",
+        )
+
+        solver.IntegratorParameters = {"r1": "not-a-number"}
+        document.recompute()
+        _, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            "freecad.integrator.parameter" in {item.code for item in diagnostics},
+            "non-numeric integrator parameter was accepted",
+        )
+
+        # Static and eigen analyses ignore dynamic integrator settings.
+        for analysis_type, expected_procedure in (
+            ("static", "linear_static"),
+            ("frequency", "eigen"),
+        ):
+            solver.AnalysisType = analysis_type
+            solver.Integrator = "gssss_v0"
+            solver.IntegratorParameters = {"r1": "0.5", "r2": "0.5", "r3": "0.5"}
+            document.recompute()
+            snapshot, diagnostics = extract_snapshot(document, analysis)
+            _check(
+                not any(item.severity == "error" for item in diagnostics),
+                f"{analysis_type} extraction raised errors",
+            )
+            _check(
+                snapshot.analysis.procedure == expected_procedure,
+                f"{analysis_type} procedure mapping changed",
+            )
+            _check(
+                snapshot.analysis.integrator is None
+                and snapshot.analysis.integrator_parameters == {},
+                f"{analysis_type} analysis must ignore integrator settings",
+            )
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -1718,6 +1851,7 @@ def main() -> int:
         _check_solver_properties()
         _check_analysis_configuration()
         _check_eigen_configuration()
+        _check_dynamic_configuration()
         _check_shell_and_quadratic_extraction()
         _check_nonlinear_material_extraction()
         _check_line_extraction()

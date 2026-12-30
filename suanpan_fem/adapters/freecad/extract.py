@@ -9,7 +9,9 @@ from femmesh import meshsetsgetter
 from femtools import femutils, membertools
 
 from ...catalog.analysis import ANALYSIS_PROCEDURES, storage_controls
+from ...catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATORS
 from ...framework.diagnostics import DiagnosticBag
+from ...framework.fields import ValueType
 from ...framework.identity import EntityRef, OriginRef
 from ...framework.model import (
     AnalysisMemberRecord,
@@ -166,14 +168,18 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
 
     outputs = _requested_outputs(solver)
     step_time = _step_time(solver)
+    procedure = _analysis_procedure(solver)
+    integrator, integrator_parameters = _integrator_settings(solver, procedure, bag)
     analysis_settings = AnalysisSettings(
-        procedure=_analysis_procedure(solver),
+        procedure=procedure,
         outputs=tuple(OutputRequest(key, OutputStrategy.FINAL_SNAPSHOT) for key in outputs),
         dimension=analysis_dimension,
         controls=_analysis_controls(solver, step_time),
         nlgeom=_nlgeom(solver),
         step_time=step_time,
         step_parameters=_step_parameters(solver),
+        integrator=integrator,
+        integrator_parameters=integrator_parameters,
     )
     preferences = SolverPreferences(
         name="suanPan",
@@ -328,6 +334,95 @@ def _step_parameters(solver: object | None) -> Mapping[str, object]:
     if mode_type is not None:
         parameters["type"] = str(mode_type)
     return parameters
+
+
+def _resolve_integrator_key(raw: object) -> str:
+    token = str(raw)
+    if token in INTEGRATORS:
+        return token
+    lowered = token.lower()
+    for key, definition in INTEGRATORS.items():
+        if lowered in (key.lower(), definition.solver_token.lower()):
+            return key
+    return token
+
+
+def _integrator_settings(
+    solver: object | None,
+    procedure: str,
+    bag: DiagnosticBag,
+) -> tuple[str | None, Mapping[str, object]]:
+    if solver is None or procedure != "dynamic":
+        return None, {}
+    raw_key = getattr(solver, "Integrator", None)
+    key = DEFAULT_INTEGRATOR if raw_key is None else _resolve_integrator_key(raw_key)
+
+    raw_parameters = getattr(solver, "IntegratorParameters", None)
+    if not raw_parameters:
+        return key, {}
+    if not isinstance(raw_parameters, Mapping):
+        bag.error(
+            "freecad.integrator.parameter",
+            "IntegratorParameters must be a parameter map",
+        )
+        return key, {}
+
+    definition = INTEGRATORS.get(key)
+    parameters: dict[str, object] = {}
+    for raw_name, raw_value in raw_parameters.items():
+        name = str(raw_name).strip().lower()
+        if not name:
+            bag.error(
+                "freecad.integrator.parameter",
+                "integrator parameter names must not be empty",
+            )
+            continue
+        declaration = (
+            definition.parameter(name)
+            if definition is not None and name in definition.parameter_names
+            else None
+        )
+        parsed = _parse_integrator_parameter(raw_value, declaration)
+        if parsed is None:
+            bag.error(
+                "freecad.integrator.parameter",
+                f"integrator parameter {name!r} must have a numeric value",
+            )
+            continue
+        parameters[name] = parsed
+    return key, parameters
+
+
+def _parse_integrator_parameter(
+    raw_value: object,
+    declaration: object,
+) -> object | None:
+    kind = getattr(declaration, "value_type", None)
+    try:
+        if kind is ValueType.INTEGER:
+            if isinstance(raw_value, bool):
+                return None
+            return int(raw_value) if isinstance(raw_value, int) else int(str(raw_value).strip())
+        if kind is ValueType.REAL:
+            if isinstance(raw_value, bool):
+                return None
+            return float(raw_value)
+        if kind is ValueType.FLAG:
+            if isinstance(raw_value, bool):
+                return raw_value
+            token = str(raw_value).strip().lower()
+            if token in {"true", "1", "yes", "on"}:
+                return True
+            if token in {"false", "0", "no", "off"}:
+                return False
+            return None
+        if kind in (ValueType.TEXT, ValueType.KEYWORD, ValueType.CHOICE):
+            return str(raw_value)
+        if isinstance(raw_value, bool):
+            return None
+        return float(raw_value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _nlgeom(solver: object | None) -> bool:

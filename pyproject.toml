@@ -58,6 +58,7 @@ ignore = [
 "suanpan_fem/Init.py" = ["D", "F", "N999"]
 "suanpan_fem/InitGui.py" = ["D", "F", "N999"]
 "suanpan_fem/adapters/freecad/solver.py" = ["N802"]
+"suanpan_fem/adapters/freecad/constraints.py" = ["N802"]
 "suanpan_fem/gui/*" = ["N802"]
 
 [tool.ruff.lint.pydocstyle]

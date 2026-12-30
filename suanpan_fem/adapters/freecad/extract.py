@@ -23,7 +23,7 @@ from ...framework.model import (
     SolverPreferences,
 )
 from ...framework.units import TIME, Quantity
-from . import conditions, materials, mesh
+from . import conditions, constraints, materials, mesh
 
 __all__ = ["ExtractionError", "extract_snapshot", "select_mesh"]
 
@@ -165,6 +165,10 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         member, snapshot_mesh, getattr(mesh_obj, "FemMesh", None), document_id
     )
     bag.extend(load_diagnostics)
+    generic_constraints, constraint_amplitudes, constraint_diagnostics = (
+        constraints.extract_constraints(analysis, snapshot_mesh, active_dofs, document_id)
+    )
+    bag.extend(constraint_diagnostics)
 
     outputs = _requested_outputs(solver)
     step_time = _step_time(solver)
@@ -200,7 +204,8 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         preferences,
         members,
         orientation_assignments,
-        (*support_amplitudes, *load_amplitudes),
+        (*support_amplitudes, *load_amplitudes, *constraint_amplitudes),
+        generic_constraints,
     )
     return snapshot, bag.items
 
@@ -462,7 +467,7 @@ def _member_records(
         origin = _origin(document, obj)
         label = str(getattr(obj, "Label", ""))
         object_type = str(getattr(obj, "TypeId", ""))
-        if obj is solver:
+        if obj is solver or constraints.is_generic_constraint(obj):
             disposition, reason = "supported", None
         elif _matches(obj, _IGNORED_TYPES):
             disposition, reason = "ignored", "not part of the solver input"

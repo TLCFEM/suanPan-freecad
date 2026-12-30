@@ -8,6 +8,7 @@ import FreeCAD
 import FreeCADGui
 from PySide6 import QtCore, QtWidgets
 
+from ..adapters.freecad.constraints import create_constraint, is_generic_constraint
 from ..adapters.freecad.hostrun import (
     analysis_of,
     export_model_input,
@@ -26,6 +27,7 @@ __all__ = ["COMMANDS", "register"]
 COMMANDS = (
     "SuanPan_CreateSolver",
     "SuanPan_Run",
+    "SuanPan_DefineConstraint",
     "SuanPan_EditAmplitude",
     "SuanPan_ExportInput",
     "SuanPan_ImportResults",
@@ -117,8 +119,13 @@ def _resolve_executable(parent: QtWidgets.QWidget, analysis: object) -> str | No
 
 
 def _supports_amplitude(obj: object) -> bool:
+    from ..adapters.freecad.constraints import is_generic_constraint
+
     return (
-        getattr(obj, "TypeId", "") in ("Fem::ConstraintForce", "Fem::ConstraintDisplacement")
+        (
+            getattr(obj, "TypeId", "") in ("Fem::ConstraintForce", "Fem::ConstraintDisplacement")
+            or is_generic_constraint(obj)
+        )
         and hasattr(obj, "EnableAmplitude")
         and hasattr(obj, "AmplitudeValues")
     )
@@ -138,14 +145,72 @@ def _amplitude_candidates() -> list[object]:
     return [obj for obj in getattr(analysis, "Group", ()) if _supports_amplitude(obj)]
 
 
-class EditAmplitudeCommand:
-    """Edit the tabular amplitude attached to a force or displacement constraint."""
+class DefineConstraintCommand:
+    """Create or edit a generic suanPan constraint."""
 
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
         return _resources(
-            "Edit load amplitude",
-            "Edit the two-column amplitude table of a force or displacement constraint",
+            "Define generic constraint",
+            "Create or edit a catalog-driven generic suanPan constraint",
+        )
+
+    def IsActive(self) -> bool:
+        """Return whether a document with an analysis is open."""
+        return _active_analysis()[1] is not None
+
+    def Activated(self) -> None:
+        """Open the generic constraint editor and store the accepted definition."""
+        from .constraint import ConstraintDialog
+
+        document, analysis = _active_analysis()
+        if document is None or analysis is None:
+            return
+        selection = FreeCADGui.Selection.getSelection()
+        existing = next((obj for obj in selection if is_generic_constraint(obj)), None)
+        dialog = ConstraintDialog(existing, FreeCADGui.getMainWindow())
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return
+        transaction = hasattr(document, "openTransaction")
+        if transaction:
+            document.openTransaction("Define suanPan constraint")
+        try:
+            if existing is None:
+                obj = create_constraint(
+                    document,
+                    _constraint_name(document),
+                    dialog.constraint_type,
+                )
+                analysis.addObject(obj)
+            else:
+                obj = existing
+            dialog.apply(obj)
+            document.recompute()
+        finally:
+            if transaction:
+                document.commitTransaction()
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(obj)
+
+
+def _constraint_name(document: object) -> str:
+    base = "ConstraintSuanPan"
+    if document.getObject(base) is None:
+        return base
+    index = 1
+    while document.getObject(f"{base}{index:03d}") is not None:
+        index += 1
+    return f"{base}{index:03d}"
+
+
+class EditAmplitudeCommand:
+    """Edit the tabular amplitude attached to a force, displacement, or generic constraint."""
+
+    def GetResources(self) -> dict[str, str]:
+        """Return command presentation metadata."""
+        return _resources(
+            "Edit constraint amplitude",
+            "Edit the two-column amplitude table of a load, support, or generic constraint",
         )
 
     def IsActive(self) -> bool:
@@ -484,6 +549,7 @@ def register() -> None:
     commands = {
         "SuanPan_CreateSolver": CreateSolverCommand(),
         "SuanPan_Run": RunCommand(),
+        "SuanPan_DefineConstraint": DefineConstraintCommand(),
         "SuanPan_EditAmplitude": EditAmplitudeCommand(),
         "SuanPan_ExportInput": ExportInputCommand(),
         "SuanPan_ImportResults": ImportResultsCommand(),

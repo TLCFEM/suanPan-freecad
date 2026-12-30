@@ -227,14 +227,59 @@ declarations, so dynamic, eigen, or buckling procedures can reuse the same lower
 manifest, and host-property pipeline. Adding a definition makes its procedure available in the
 solver's `AnalysisType` list automatically.
 
+### Generic constraints
+
+suanPan constraints are exposed through a catalog-driven generic host object,
+`Fem::ConstraintPython` with the `Fem::ConstraintSuanPan` proxy. Select an analysis and open
+**suanPan → Define generic constraint** to create one, or select an existing generic constraint
+and use the same command to edit it. The dialog selects a catalog constraint type and builds its
+parameter editors from the catalog declaration: scalar fields become line edits, flags become
+check boxes, choice fields become combos, and term fields become a table of `node, dof, weight`
+rows.
+
+The host object stores the selected `ConstraintType` enumeration value, scalar parameters in the
+`Parameters` string map (with `ConstraintParameters` accepted as an alias), and term rows in
+`Entries` (with `Terms` accepted as an alias). For convenience the MPC magnitude can also be
+edited through the `Magnitude` property. Constraint objects created before a new property was
+added have it restored when the document is opened.
+
+Constraint declarations live in `suanpan_fem/catalog/constraints.py`. A `ConstraintDefinition`
+wraps the solver `CommandDefinition`; command fields after the tag and optional amplitude are
+generic parameters, with optional `term_fields` declaring node/DOF/weight term tables. Lowering
+resolves node identifiers to allocated node tags, normalizes DOF names to solver tokens, validates
+active DOFs and nonzero finite weights, rejects duplicate node/DOF pairs and unknown parameters,
+and records every compiled constraint in the manifest and `CompiledModel.constraints`. Adding a
+declaration makes the type available to lowering, validation, the manifest, the host enumeration,
+and the dialog without adapter changes.
+
+#### Multipoint constraints
+
+The initial generic constraint is the multipoint constraint (`mpc`), which lowers to suanPan's
+
+```text
+mpc <tag> <amplitude> <magnitude> <node> <dof> <weight> [<node> <dof> <weight> ...]
+```
+
+command. It enforces the linear relation
+`sum(weight_i * u[node_i, dof_i]) = magnitude * amplitude_value` between two or more nodal
+degrees of freedom on existing nodes with active DOFs. The right-hand-side `magnitude` defaults
+to zero, and `amplitude` defaults to suanPan's ramp (`amplitude 0`) unless a tabular amplitude is
+enabled. The host `Entries` rows accept comma-separated or whitespace-separated triples, and DOF
+fields accept canonical names (`UX`, `UY`, `UZ`, `ROTX`, `ROTY`, `ROTZ`), solver tokens (`1`-`6`),
+and common aliases such as `U1`-`U6` or `UR1`-`UR3`. Nodes must exist in the mesh, the DOF must be
+active on that node for its formulation, weights must be finite and nonzero, and a node/DOF pair
+may appear only once in a constraint. Generic constraints are emitted after supports and before
+loads. Native FreeCAD `Fem::ConstraintPython` objects such as `Fem::ConstraintTie` are not treated
+as generic suanPan constraints.
+
 ### Tabular amplitudes
 
-Force and prescribed-displacement constraints support FreeCAD's native `EnableAmplitude` and
-`AmplitudeValues` properties. Select a constraint and open **suanPan → Edit load amplitude** to
-edit the enable flag and its two-column table: each row contains a time in seconds and a
-dimensionless magnitude multiplier. The dialog can add or remove rows and has **Load from file...**
-to populate the table from a UTF-8 text file. The file may use whitespace or comma separators;
-blank lines and `#` comments are ignored.
+Force, prescribed-displacement, and generic constraints support FreeCAD's native `EnableAmplitude`
+and `AmplitudeValues` properties. Select a constraint and open **suanPan → Edit constraint
+amplitude** to edit the enable flag and its two-column table: each row contains a time in seconds
+and a dimensionless magnitude multiplier. The dialog can add or remove rows and has **Load from
+file...** to populate the table from a UTF-8 text file. The file may use whitespace or comma
+separators; blank lines and `#` comments are ignored.
 
 Amplitude tables must contain at least two rows with finite numeric values in exactly two columns
 and strictly increasing times. Malformed rows are reported as diagnostics instead of silently
@@ -243,10 +288,10 @@ falling back to the default ramp.
 When enabled, the constraint's amplitude is compiled to suanPan's
 `amplitude Tabular <tag> amplitudes/<safe-name>.txt` command and its rows are written to a
 deterministic auxiliary file beside the input deck (in the run workspace, export directory, or
-next to an exported input file). Force and prescribed-displacement commands reference that tag.
-Constraints without an enabled amplitude keep suanPan's default ramp (`amplitude 0`). Loads on the
-same node and degree of freedom that carry different amplitudes are emitted separately, while
-loads with the same amplitude are summed.
+next to an exported input file). Force, prescribed-displacement, and generic constraint commands
+reference that tag. Constraints without an enabled amplitude keep suanPan's default ramp
+(`amplitude 0`). Loads on the same node and degree of freedom that carry different amplitudes are
+emitted separately, while loads with the same amplitude are summed.
 
 Amplitude time is the solver pseudo-time measured from the start of the step. suanPan interpolates
 the table linearly and clamps values outside its endpoints, so a table `0, 0` / `1, 0.5` on a
@@ -463,19 +508,22 @@ PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
 ## Scope
 
 Initial support covers linear static, frequency, and implicit dynamic analysis, linear-elastic
-and selected nonlinear materials, fixed constraints, prescribed displacements, nodal forces with
-optional tabular amplitudes, lowered surface pressure, and final-state VTK snapshot export into
-native FreeCAD mechanical result objects. Geometrically nonlinear kinematics are available as an explicit opt-in through
-`nlgeom`; the hyperelastic laws require it.
+and selected nonlinear materials, fixed constraints, prescribed displacements, generic
+catalog-driven constraints (starting with multipoint constraints), nodal forces with optional
+tabular amplitudes, lowered surface pressure, and final-state VTK snapshot export into native
+FreeCAD mechanical result objects. Geometrically nonlinear kinematics are available as an explicit
+opt-in through `nlgeom`; the hyperelastic laws require it.
 
 Current limitations:
 
 - declared materials are linear elasticity, bilinear J2 plasticity, and the Blatz-Ko,
   Mooney-Rivlin, and Yeoh hyperelastic laws; 1D trusses and beams remain linear elastic only;
-- supports are fixed constraints and prescribed displacements only; nodal force and pressure
-  loads are supported, while distributed body loads and thermal loads are not;
-- tabular amplitudes are supported on force and prescribed-displacement constraints only; pressure
-  amplitudes are ignored with a warning;
+- supports are fixed constraints and prescribed displacements; the generic constraint catalog
+  currently declares multipoint constraints (`mpc`) only, while native FreeCAD constraints such as
+  tie, contact, or rigid-body constraints are not supported; nodal force and pressure loads are
+  supported, while distributed body loads and thermal loads are not;
+- tabular amplitudes are supported on force, prescribed-displacement, and generic constraints;
+  pressure amplitudes are ignored with a warning;
 - surface pressure is lowered to consistent nodal forces using facet shape functions and
   quadrature; quadratic facets therefore preserve the pressure resultant and moment;
 - stress and strain use a shared block for one material region and material-grouped blocks for

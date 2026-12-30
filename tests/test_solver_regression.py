@@ -23,6 +23,8 @@ from suanpan_fem.framework.model import (
     AmplitudePoint,
     AnalysisSettings,
     CellRecord,
+    ConstraintCondition,
+    ConstraintTerm,
     DocumentIdentity,
     DocumentSnapshot,
     DofValue,
@@ -316,6 +318,56 @@ def test_tabular_amplitudes_scale_nodal_force_and_prescribed_displacement(
     assert all(
         value[0] == pytest.approx(52.5e6, rel=1.0e-6) for value in fields["S"].values.values()
     )
+
+
+def test_mpc_relates_node_degrees_of_freedom_and_scales_with_amplitude(
+    tmp_path: Path,
+) -> None:
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        "linear_elastic",
+        {"young_modulus": megapascal.quantity(210_000.0), "poissons_ratio": 0.3},
+        ("1",),
+        ORIGIN,
+    )
+    base = _prescribed_hexa(material)
+    terms = (ConstraintTerm("3", "UY", 1.0), ConstraintTerm("7", "UY", -1.0))
+    cases = (None, "A", "B")
+    amplitudes = (
+        AmplitudeDefinition(
+            _ref("amplitude", "A"),
+            (AmplitudePoint(0.0, 0.0), AmplitudePoint(1.0, 0.5)),
+            ORIGIN,
+        ),
+        AmplitudeDefinition(
+            _ref("amplitude", "B"),
+            (AmplitudePoint(0.0, 0.0), AmplitudePoint(1.0, 2.0)),
+            ORIGIN,
+        ),
+    )
+    for amplitude in cases:
+        constraint = ConstraintCondition(
+            _ref("constraint", "mpc"),
+            "mpc",
+            {"magnitude": 0.0002, "terms": terms},
+            ORIGIN,
+            amplitude,
+        )
+        snapshot = replace(
+            base,
+            constraints=(constraint,),
+            amplitudes=amplitudes if amplitude is not None else (),
+        )
+        outcome = _run(snapshot, tmp_path / f"mpc-{amplitude or 'ramp'}")
+        assert outcome.recovered is not None
+        lines = outcome.compilation.deck.splitlines()
+        assert any(line.startswith("mpc 4 ") for line in lines)
+        fields = outcome.recovered.fields
+        difference = fields["U"].values["3"][1] - fields["U"].values["7"][1]
+        scale = {"A": 0.5, "B": 2.0}.get(amplitude, 1.0)
+        assert difference == pytest.approx(0.0002 * scale, rel=1.0e-8)
+        assert fields["U"].values["3"][0] == pytest.approx(0.001, rel=1.0e-8)
+        assert fields["U"].values["7"][0] == pytest.approx(0.001, rel=1.0e-8)
 
 
 def _eigen_hexa() -> DocumentSnapshot:

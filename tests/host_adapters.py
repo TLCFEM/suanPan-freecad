@@ -1670,6 +1670,304 @@ def _check_amplitude_extraction() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_generic_constraints() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.constraints import (
+        create_constraint,
+        is_generic_constraint,
+    )
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.adapters.freecad.hostrun import export_model_input
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
+    from suanpan_fem.framework.model import ConstraintTerm
+
+    document, analysis = _volume_document("hexa20")
+    try:
+        constraint = create_constraint(
+            document,
+            "GenericMPC",
+            "mpc",
+            entries=["2, U2, -1.0", "3, UY, 1.5"],
+            magnitude=0.25,
+        )
+        _check(is_generic_constraint(constraint), "generic constraint was not recognized")
+        _check(
+            constraint.TypeId == "Fem::ConstraintPython",
+            "generic constraint has an unexpected FreeCAD type",
+        )
+        constraint.EnableAmplitude = True
+        constraint.AmplitudeValues = ["0, 0", "1, 0.5"]
+        analysis.addObject(constraint)
+        document.recompute()
+
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "generic constraint extraction reported errors: "
+            + "; ".join(item.render() for item in diagnostics),
+        )
+        _check(len(snapshot.constraints) == 1, "generic constraint was not extracted")
+        extracted = snapshot.constraints[0]
+        _check(extracted.id.key == "GenericMPC", "constraint identifier was not preserved")
+        _check(extracted.kind == "mpc", "constraint kind was not preserved")
+        _check(extracted.amplitude == "GenericMPC", "constraint amplitude was not extracted")
+        _check(
+            extracted.parameters
+            == {
+                "magnitude": 0.25,
+                "terms": (
+                    ConstraintTerm("2", "UY", -1.0),
+                    ConstraintTerm("3", "UY", 1.5),
+                ),
+            },
+            "generic constraint parameters were not extracted",
+        )
+        _check(
+            [(point.time, point.value) for point in snapshot.amplitudes[0].points]
+            == [(0.0, 0.0), (1.0, 0.5)],
+            "constraint amplitude rows were not extracted",
+        )
+        member = next(item for item in snapshot.members if item.id.key == "GenericMPC")
+        _check(member.disposition == "supported", "generic constraint member was not supported")
+
+        compilation = compile_snapshot(snapshot, CATALOG)
+        lines = compilation.deck.splitlines()
+        _check(
+            "amplitude Tabular 1 amplitudes/GenericMPC.txt" in lines,
+            "constraint amplitude command is missing",
+        )
+        _check(
+            "mpc 1 1 0.25 2 2 -1 3 2 1.5" in lines,
+            "generic constraint did not lower to the expected mpc command",
+        )
+        manifest = compilation.manifest["constraints"]
+        _check(len(manifest) == 1, "manifest constraint count is wrong")
+        _check(manifest[0]["kind"] == "mpc", "manifest constraint kind is wrong")
+        _check(manifest[0]["solver_token"] == "mpc", "manifest solver token is wrong")
+        _check(manifest[0]["amplitude"] == "GenericMPC", "manifest amplitude is wrong")
+        _check(
+            manifest[0]["parameters"]["terms"]
+            == [
+                {"node": "2", "dof": "UY", "weight": -1.0},
+                {"node": "3", "dof": "UY", "weight": 1.5},
+            ],
+            "manifest constraint terms are wrong",
+        )
+
+        with tempfile.TemporaryDirectory(prefix="suanpan-constraint-") as temporary:
+            target = Path(temporary) / "generic.FCStd"
+            document.saveAs(str(target))
+            document_name = document.Name
+            FreeCAD.closeDocument(document_name)
+            reopened = FreeCAD.openDocument(str(target))
+            try:
+                reloaded_analysis = reopened.getObject("Analysis")
+                reloaded = reopened.getObject("GenericMPC")
+                _check(
+                    is_generic_constraint(reloaded),
+                    "reloaded generic constraint lost its proxy",
+                )
+                _check(
+                    reloaded.ConstraintType == "mpc",
+                    "reloaded generic constraint lost its type",
+                )
+                _check(
+                    list(reloaded.Entries) == ["2, U2, -1.0", "3, UY, 1.5"],
+                    "reloaded generic constraint lost its entries",
+                )
+                _check(reloaded.Magnitude == 0.25, "reloaded generic constraint lost its magnitude")
+                _check(
+                    reloaded.EnableAmplitude is True
+                    and list(reloaded.AmplitudeValues) == ["0, 0", "1, 0.5"],
+                    "reloaded generic constraint lost its amplitude",
+                )
+                reopened_snapshot, reopened_diagnostics = extract_snapshot(
+                    reopened, reloaded_analysis
+                )
+                _check(
+                    not any(item.severity == "error" for item in reopened_diagnostics),
+                    "reloaded generic constraint extraction reported errors",
+                )
+                _check(
+                    len(reopened_snapshot.constraints) == 1,
+                    "reloaded generic constraint was not extracted",
+                )
+            finally:
+                FreeCAD.closeDocument(reopened.Name)
+        # The document was closed for the save/reload check; rebuild for the remaining checks.
+        document, analysis = _volume_document("hexa20")
+        alias = document.addObject("Fem::ConstraintPython", "AliasMPC")
+        from suanpan_fem.adapters.freecad.constraints import Proxy
+
+        Proxy(alias)
+        alias.ConstraintType = "mpc"
+        alias.ConstraintParameters = {"Magnitude": "0.125"}
+        alias.Terms = ["2, 3, -2", "4, 2, 2"]
+        analysis.addObject(alias)
+        document.recompute()
+        alias_snapshot, alias_diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in alias_diagnostics),
+            "alias constraint properties were not extracted",
+        )
+        _check(
+            alias_snapshot.constraints[0].parameters["magnitude"] == 0.125,
+            "ConstraintParameters alias did not supply the magnitude",
+        )
+        _check(
+            [term.dof for term in alias_snapshot.constraints[0].parameters["terms"]]
+            == ["UZ", "UY"],
+            "Terms alias did not supply the constraint entries",
+        )
+        alias_compilation = compile_snapshot(alias_snapshot, CATALOG)
+        _check(
+            "mpc 1 0 0.125 2 3 -2 4 2 2" in alias_compilation.deck.splitlines(),
+            "alias constraint properties lowered to the wrong command",
+        )
+
+        # Invalid entries are reported during extraction without crashing.
+        alias.Entries = ["malformed row", "2, UQ, 1", "2, UY, nope", "2, UY, inf"]
+        document.recompute()
+        _, invalid_diagnostics = extract_snapshot(document, analysis)
+        entry_errors = [
+            item for item in invalid_diagnostics if item.code == "freecad.constraint.entry"
+        ]
+        _check(len(entry_errors) == 4, "malformed constraint entries were not all reported")
+
+        alias.Entries = []
+        alias.Terms = []
+        alias.ConstraintParameters = {"Magnitude": "not-a-number"}
+        document.recompute()
+        _, parameter_diagnostics = extract_snapshot(document, analysis)
+        _check(
+            "freecad.constraint.parameter" in {item.code for item in parameter_diagnostics},
+            "non-numeric generic constraint parameter was accepted",
+        )
+
+        alias.ConstraintParameters = {}
+        alias.Entries = []
+        alias.Terms = []
+        document.recompute()
+        _, empty_diagnostics = extract_snapshot(document, analysis)
+        _check(
+            "freecad.constraint.entries" in {item.code for item in empty_diagnostics},
+            "empty generic constraint entries were accepted",
+        )
+
+        with tempfile.TemporaryDirectory(prefix="suanpan-constraint-export-") as temporary:
+            folder = Path(temporary) / "exported"
+            alias.ConstraintParameters = {"Magnitude": "0.125"}
+            alias.Entries = ["2, 3, -2", "4, 2, 2"]
+            document.recompute()
+            exported = export_model_input(document, analysis, folder)
+            _check(exported.succeeded, "generic constraint export reported failure")
+            manifest = json.loads(exported.manifest_path.read_text(encoding="utf-8"))
+            _check(
+                manifest["constraints"][0]["id"] == "AliasMPC",
+                "exported manifest lost generic constraint metadata",
+            )
+    finally:
+        if document is not None and document.Name in FreeCAD.listDocuments():
+            FreeCAD.closeDocument(document.Name)
+
+    # Native FreeCAD Python constraints remain unsupported and are not generic constraints.
+    document, analysis = _volume_document("hexa20")
+    try:
+        import ObjectsFem
+
+        tie = ObjectsFem.makeConstraintTie(document, "Tie")
+        _check(not is_generic_constraint(tie), "Fem::ConstraintTie was misclassified as generic")
+        analysis.addObject(tie)
+        document.recompute()
+        tie_snapshot, tie_diagnostics = extract_snapshot(document, analysis)
+        _check(tie_snapshot.constraints == (), "native constraint leaked into generic constraints")
+        _check(
+            "freecad.member.unsupported" in {item.code for item in tie_diagnostics},
+            "unsupported native constraint was not reported",
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
+def _check_constraint_dialog() -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import FreeCAD
+    from PySide6 import QtWidgets
+    from suanpan_fem.adapters.freecad.constraints import create_constraint
+    from suanpan_fem.gui.constraint import ConstraintDialog
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    document, analysis = _volume_document("hexa20")
+    try:
+        constraint = create_constraint(
+            document,
+            "DialogMPC",
+            "mpc",
+            entries=["2, U2, -1.0", "3, UY, 1.5"],
+            magnitude=0.25,
+        )
+        analysis.addObject(constraint)
+        document.recompute()
+
+        dialog = ConstraintDialog(constraint)
+        _check(dialog.constraint_type == "mpc", "dialog did not load the constraint type")
+        _check(dialog.parameter_stack.currentIndex() == 0, "dialog selected the wrong type page")
+        magnitude_editor = dialog._editors["mpc"]["magnitude"]
+        terms_editor = dialog._editors["mpc"]["terms"]
+        _check(magnitude_editor.text() == "0.25", "dialog did not load the magnitude")
+        _check(
+            terms_editor.rows() == ("2, U2, -1.0", "3, UY, 1.5"),
+            "dialog did not load the constraint terms",
+        )
+        terms_editor._add_term()
+        _check(terms_editor.rows()[-1] == ", UX, 1", "dialog add-term failed")
+        terms_editor._remove_terms()
+        _check(len(terms_editor.rows()) == 2, "dialog remove-term failed")
+        magnitude_editor.setText("0.5")
+        dialog._accept()
+        _check(
+            dialog.result() == QtWidgets.QDialog.DialogCode.Accepted,
+            "valid constraint dialog was not accepted",
+        )
+        _check(
+            dialog.parameter_values == {"magnitude": 0.5},
+            "dialog did not parse the scalar parameter",
+        )
+        _check(
+            dialog.term_rows == {"terms": ("2, U2, -1.0", "3, UY, 1.5")},
+            "dialog lost the accepted term rows",
+        )
+        dialog.apply(constraint)
+        document.recompute()
+        _check(constraint.Parameters == {"magnitude": "0.5"}, "dialog did not store parameters")
+        _check(
+            list(constraint.Entries) == ["2, U2, -1.0", "3, UY, 1.5"],
+            "dialog did not store term rows",
+        )
+
+        warnings: list[str] = []
+        original = QtWidgets.QMessageBox.warning
+        QtWidgets.QMessageBox.warning = staticmethod(
+            lambda _parent, _title, text: warnings.append(text)
+        )
+        try:
+            invalid = ConstraintDialog()
+            invalid._accept()
+        finally:
+            QtWidgets.QMessageBox.warning = original
+        _check(bool(warnings), "empty constraint dialog was accepted")
+        _check(
+            invalid.result() != QtWidgets.QDialog.DialogCode.Accepted,
+            "invalid constraint dialog was accepted",
+        )
+    finally:
+        del app
+        FreeCAD.closeDocument(document.Name)
+
+
 class _Workspace:
     def __init__(self, manifest_path: Path) -> None:
         self.manifest_path = manifest_path
@@ -1861,6 +2159,8 @@ def main() -> int:
         _check_export_input()
         _check_amplitude_dialog()
         _check_amplitude_extraction()
+        _check_generic_constraints()
+        _check_constraint_dialog()
         _check_publication("tria6", _face_nodes("tria6"))
         _check_publication("quad8", _face_nodes("quad8"))
         _check_publication("hexa20", _hexa20_nodes())

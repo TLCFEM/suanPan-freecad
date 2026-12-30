@@ -223,6 +223,8 @@ def _check_solver_properties() -> None:
         _check(solver.SymmetricMatrix is False, "SymmetricMatrix must default to asymmetric")
         _check(solver.ConvergenceTolerance == 1.0e-10, "unexpected convergence tolerance")
         _check(solver.MaxIterations == 20, "unexpected default MaxIterations")
+        _check(solver.EigenModeCount == 4, "EigenModeCount must default to four modes")
+        _check(solver.EigenModeType == "S", "EigenModeType must default to smallest magnitude")
         _check(solver.ConvergerPrint is True, "ConvergerPrint must default to True")
         _check(solver.Output == "U,S", "unexpected default Output request")
 
@@ -283,6 +285,54 @@ def _check_analysis_configuration() -> None:
         )
         _check(controls["converger"]["iteration"] == 12, "MaxIterations was not extracted")
         _check(controls["converger"]["print_flag"] == 0, "ConvergerPrint was not extracted")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
+def _check_eigen_configuration() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+
+    document, analysis = _volume_document("hexa20")
+    try:
+        solver = next(obj for obj in analysis.Group if obj.TypeId == "Fem::FemSolverObjectPython")
+        material = next(obj for obj in analysis.Group if obj.isDerivedFrom("App::MaterialObject"))
+        material.Material = {
+            "Name": "Steel",
+            "YoungsModulus": "210000 MPa",
+            "PoissonRatio": "0.3",
+            "Density": "7850 kg/m^3",
+        }
+        solver.AnalysisType = "frequency"
+        solver.EigenModeCount = 6
+        solver.EigenModeType = "L"
+        solver.SparseMatrix = False
+        solver.SymmetricMatrix = True
+        document.recompute()
+
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "eigen configuration extraction raised errors",
+        )
+        settings = snapshot.analysis
+        _check(settings.procedure == "eigen", "frequency analysis type was not mapped")
+        _check(
+            settings.step_parameters == {"num_mode": 6, "type": "L"},
+            "eigen step parameters were not extracted",
+        )
+        controls = settings.controls
+        _check(
+            set(controls) == {"sparse_mat", "band_mat", "symm_mat"},
+            "eigen controls must only expose the storage switches",
+        )
+        _check(controls["sparse_mat"] is False, "eigen dense storage kept sparse enabled")
+        _check(controls["band_mat"] is True, "eigen dense storage must use banded matrices")
+        _check(controls["symm_mat"] is True, "eigen symmetric storage was not extracted")
+        _check(
+            settings.step_time.value == 1.0,
+            "StepTime is not used but must keep its default",
+        )
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -936,10 +986,84 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_modal_publication() -> None:
+    import FreeCAD
+    import ObjectsFem
+    from suanpan_fem.adapters.freecad.publish import FreeCADPublisher
+    from suanpan_fem.framework.results.model import ModalMode, ModalResult
+
+    document = FreeCAD.newDocument("PublishModal")
+    try:
+        analysis = ObjectsFem.makeAnalysis(document, "Analysis")
+        coordinates = [
+            (0.0, 0.0, 0.0),
+            (1.0, 0.0, 0.0),
+            (1.0, 1.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (0.0, 0.0, 1.0),
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, 1.0),
+            (0.0, 1.0, 1.0),
+        ]
+        manifest = {
+            "nodes": [
+                {
+                    "tag": index,
+                    "framework_id": str(index),
+                    "host_index": index,
+                    "coordinates": list(point),
+                }
+                for index, point in enumerate(coordinates, start=1)
+            ],
+            "cells": [
+                {
+                    "framework_id": "1",
+                    "topology": "hexa8",
+                    "connectivity": list(range(1, 9)),
+                }
+            ],
+        }
+        directory = Path(tempfile.mkdtemp(prefix="suanpan-host-modal-"))
+        manifest_path = directory / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        modes = tuple(
+            ModalMode(
+                number=number,
+                eigenvalue=(2.0 * math.pi * frequency) ** 2,
+                frequency=frequency,
+                displacement={
+                    str(index): (0.001 * number, 0.0, -0.001 * number) for index in range(1, 9)
+                },
+            )
+            for number, frequency in ((1, 652.6957), (2, 1021.0294))
+        )
+        modal = ModalResult(modes, 8, 1, "", 2, "S")
+        results = FreeCADPublisher(document, analysis, "").publish_modal(
+            modal, _Workspace(manifest_path)
+        )
+        _check(len(results) == 2, "modal publication must create one result per mode")
+        for number, result in enumerate(results, start=1):
+            _check(result.Eigenmode == number, "modal result has the wrong eigenmode number")
+            expected = (652.6957, 1021.0294)[number - 1]
+            _check(
+                math.isclose(result.EigenmodeFrequency, expected, rel_tol=1.0e-6),
+                "modal result has the wrong eigenmode frequency",
+            )
+            _check(len(result.NodeNumbers) == 8, "modal result lost nodal values")
+            _check(
+                max(abs(float(value)) for value in result.DisplacementLengths) > 0.0,
+                "modal result displacement is zero",
+            )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 def main() -> int:
     try:
         _check_solver_properties()
         _check_analysis_configuration()
+        _check_eigen_configuration()
         _check_shell_and_quadratic_extraction()
         _check_nonlinear_material_extraction()
         _check_line_extraction()
@@ -949,6 +1073,7 @@ def main() -> int:
         _check_publication("quad8", _face_nodes("quad8"))
         _check_publication("hexa20", _hexa20_nodes())
         _check_publication("line2", [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)])
+        _check_modal_publication()
     except BaseException:
         traceback.print_exc()
         return 1

@@ -11,6 +11,7 @@ from . import tasks
 
 __all__ = [
     "ANALYSIS_TYPES",
+    "EIGEN_MODE_TYPES",
     "LINE_BEHAVIORS",
     "MODEL_SPACES",
     "OUTPUT_REQUESTS",
@@ -31,6 +32,8 @@ _DEFAULT_INITIAL_STEP_SIZE = 0.0
 _DEFAULT_MAX_SUBSTEPS = 1000
 _DEFAULT_TOLERANCE = 1.0e-10
 _DEFAULT_MAX_ITERATIONS = 20
+_DEFAULT_EIGEN_MODE_COUNT = 4
+EIGEN_MODE_TYPES = ("S", "L")
 
 
 def create(doc: object, name: str = "SolverSuanPan") -> object:
@@ -219,6 +222,19 @@ class Proxy(solverbase.Proxy):
             "KeepResults",
             "Retain result objects from earlier runs in the analysis",
             True,
+        )
+        _ensure_integer(
+            obj,
+            "EigenModeCount",
+            "Number of eigenpairs requested by a frequency analysis",
+            _DEFAULT_EIGEN_MODE_COUNT,
+        )
+        _ensure_enum(
+            obj,
+            "EigenModeType",
+            "Eigenvalue target: S for smallest magnitude, L for largest magnitude",
+            EIGEN_MODE_TYPES,
+            "S",
         )
 
     def onDocumentRestored(self, obj: object) -> None:

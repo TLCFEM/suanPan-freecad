@@ -12,6 +12,7 @@ from ...application.workspace import WorkspacePolicy, default_root
 from ...catalog.registry import CATALOG
 from ...framework.diagnostics import Diagnostic, DiagnosticBag, Severity
 from ...framework.model import CompilationResult, DocumentSnapshot
+from ..hdf5.modal import Hdf5ModalReader
 from ..suanpan.backend import SuanPanBackend
 from ..suanpan.writer import ExportedInput, write_exported_input
 from ..vtk.reader import VtkXmlReader
@@ -137,7 +138,9 @@ def start_run(
     extraction.extend(diagnostics)
     extraction.raise_if_errors()
     backend = SuanPanBackend(_executable(analysis, executable))
-    service = AnalysisService(CATALOG, backend, VtkXmlReader())
+    service = AnalysisService(
+        CATALOG, backend, VtkXmlReader(), modal_reader=Hdf5ModalReader(CATALOG)
+    )
     compilation = service.compile(snapshot)
 
     publisher = FreeCADPublisher(
@@ -205,7 +208,13 @@ def import_run_directory(
     mesh is reconstructed from the manifest.
     """
     publisher = FreeCADPublisher(document, analysis, "", base_name=base_name)
-    return import_completed_run(run_directory, CATALOG, VtkXmlReader(), publisher)
+    return import_completed_run(
+        run_directory,
+        CATALOG,
+        VtkXmlReader(),
+        publisher,
+        modal_reader=Hdf5ModalReader(CATALOG),
+    )
 
 
 def run_blocking(

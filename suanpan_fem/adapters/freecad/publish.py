@@ -13,7 +13,7 @@ import ObjectsFem
 from feminout import importToolsFem
 from femresult import resulttools
 
-from ...framework.results.model import RecoveredResult
+from ...framework.results.model import ModalMode, ModalResult, RecoveredResult
 
 __all__ = ["FreeCADPublisher", "PublicationError"]
 
@@ -78,35 +78,86 @@ class FreeCADPublisher:
             self._discard(created)
             raise
         if not self.keep_results:
-            self._purge_previous(result_obj)
+            self._purge_previous((result_obj,))
         return result_obj
 
-    def _purge_previous(self, current: object) -> None:
-        """Remove earlier suanPan result objects now that the new result is valid."""
+    def publish_modal(self, modal: ModalResult, workspace: object) -> tuple[object, ...]:
+        """Create one native FreeCAD result object for every eigenmode."""
+        if self.expected_fingerprint and modal.fingerprint != self.expected_fingerprint:
+            raise PublicationError(
+                "the result source-mesh fingerprint does not match the open document; "
+                "refusing to publish a stale result"
+            )
+        if not modal.modes:
+            raise PublicationError("the modal result contains no eigenmodes")
+
+        manifest = _load_manifest(workspace)
+        node_index = _node_index(manifest)
+        cell_entries = _cell_entries(manifest, node_index)
+
+        fem_mesh = _build_result_mesh(manifest, cell_entries)
+        base = self._unique_name()
+        created: list[object] = []
+        results: list[object] = []
+        try:
+            result_mesh = ObjectsFem.makeMeshResult(self.document, f"{base}_Mesh")
+            created.append(result_mesh)
+            result_mesh.FemMesh = fem_mesh
+            for mode in modal.modes:
+                result_obj = ObjectsFem.makeResultMechanical(
+                    self.document, f"{base}_Mode_{mode.number:03d}"
+                )
+                created.append(result_obj)
+                results.append(result_obj)
+                result_obj.Mesh = result_mesh
+                importToolsFem.fill_femresult_mechanical(
+                    result_obj, _modal_result_set(mode, node_index)
+                )
+                if mode.frequency is not None:
+                    result_obj.EigenmodeFrequency = float(mode.frequency)
+                result_obj.Label = _mode_label(base, mode)
+                self.analysis.addObject(result_obj)
+                result_obj = resulttools.add_disp_apps(result_obj)
+                resulttools.fill_femresult_stats(result_obj)
+                result_obj.recompute()
+        except Exception:
+            self._discard(created)
+            raise
+        if not self.keep_results:
+            self._purge_previous(tuple(created))
+        return tuple(results)
+
+    def _purge_previous(self, current: Sequence[object]) -> None:
+        """Remove earlier suanPan result objects now that the new results are valid."""
         prefix = self.base_name
+        current_ids = {id(item) for item in current}
         previous = [
             obj
             for obj in list(getattr(self.analysis, "Group", ()))
-            if obj is not current
+            if id(obj) not in current_ids
             and getattr(obj, "TypeId", "") == "Fem::FemResultObjectPython"
             and (
                 getattr(obj, "Name", "") == prefix
                 or str(getattr(obj, "Name", "")).startswith(f"{prefix}_")
             )
         ]
+        meshes: dict[str, object] = {}
         for obj in previous:
             mesh = getattr(obj, "Mesh", None)
             with contextlib.suppress(Exception):
                 self.analysis.removeObject(obj)
             with contextlib.suppress(Exception):
                 self.document.removeObject(obj.Name)
-            if mesh is not None:
+            mesh_name = getattr(mesh, "Name", None)
+            if mesh_name:
+                meshes[mesh_name] = mesh
+        existing = {item.Name for item in self.document.Objects}
+        for mesh_name, mesh in meshes.items():
+            with contextlib.suppress(Exception):
+                self.analysis.removeObject(mesh)
+            if mesh_name in existing:
                 with contextlib.suppress(Exception):
-                    self.analysis.removeObject(mesh)
-                mesh_name = getattr(mesh, "Name", None)
-                if mesh_name and mesh_name in {item.Name for item in self.document.Objects}:
-                    with contextlib.suppress(Exception):
-                        self.document.removeObject(mesh_name)
+                    self.document.removeObject(mesh_name)
 
     def _discard(self, objects: Sequence[object]) -> None:
         """Remove partially created result objects after a failed publication."""
@@ -240,6 +291,30 @@ def _result_set(
             if framework_id in strain.values
         }
     return result
+
+
+def _modal_result_set(
+    mode: ModalMode,
+    node_index: Sequence[tuple[str, int]],
+) -> dict[str, object]:
+    disp: dict[int, object] = {}
+    for framework_id, host in node_index:
+        value = mode.displacement.get(framework_id)
+        if value is None:
+            disp[host] = FreeCAD.Vector(0.0, 0.0, 0.0)
+        else:
+            disp[host] = FreeCAD.Vector(
+                value[0] * _MM_PER_M,
+                value[1] * _MM_PER_M,
+                value[2] * _MM_PER_M,
+            )
+    return {"number": mode.number, "disp": disp}
+
+
+def _mode_label(base: str, mode: ModalMode) -> str:
+    if mode.frequency is None:
+        return f"{base} Mode {mode.number}"
+    return f"{base} Mode {mode.number} ({mode.frequency:.3f} Hz)"
 
 
 def _components(field: object, framework_id: str) -> tuple[float, ...]:

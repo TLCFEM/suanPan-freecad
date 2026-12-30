@@ -173,6 +173,7 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         controls=_analysis_controls(solver, step_time),
         nlgeom=_nlgeom(solver),
         step_time=step_time,
+        step_parameters=_step_parameters(solver),
     )
     preferences = SolverPreferences(
         name="suanPan",
@@ -268,6 +269,11 @@ def _step_time(solver: object | None) -> Quantity:
 def _analysis_controls(solver: object | None, step_time: Quantity) -> Mapping[str, object]:
     if solver is None:
         return {}
+    if _analysis_procedure(solver) == "eigen":
+        return storage_controls(
+            sparse=bool(getattr(solver, "SparseMatrix", False)),
+            symmetric=bool(getattr(solver, "SymmetricMatrix", False)),
+        )
     controls: dict[str, object] = {}
     fixed = getattr(solver, "FixedStepSize", None)
     if fixed is not None:
@@ -310,6 +316,17 @@ def _analysis_controls(solver: object | None, step_time: Quantity) -> Mapping[st
     if converger:
         controls["converger"] = converger
     return controls
+
+
+def _step_parameters(solver: object | None) -> Mapping[str, object]:
+    if solver is None or _analysis_procedure(solver) != "eigen":
+        return {}
+    count = getattr(solver, "EigenModeCount", None)
+    mode_type = getattr(solver, "EigenModeType", None)
+    parameters: dict[str, object] = {"num_mode": 4 if count is None else int(count)}
+    if mode_type is not None:
+        parameters["type"] = str(mode_type)
+    return parameters
 
 
 def _nlgeom(solver: object | None) -> bool:

@@ -9,13 +9,14 @@ from pathlib import Path
 
 from femsolver import run
 
-from ...adapters.suanpan.backend import BackendError, SuanPanBackend
 from ...adapters.vtk.reader import VtkXmlReader
 from ...application.service import ActiveRun, AnalysisService
 from ...catalog.registry import CATALOG
 from ...framework.diagnostics import Diagnostic, DiagnosticError, Severity
 from ...framework.execution.protocol import PreparedRun, RunCallbacks, RunHandle
 from ...framework.model import CompilationResult, DocumentSnapshot
+from ..hdf5.modal import Hdf5ModalReader
+from ..suanpan.backend import BackendError, SuanPanBackend
 from .extract import ExtractionError, extract_snapshot
 from .hostthread import HostThread
 from .preferences import executable_preference
@@ -165,6 +166,7 @@ class Prepare(_HostTask, run.Prepare):
             CATALOG,
             SuanPanBackend(_executable(self.solver)),
             VtkXmlReader(),
+            modal_reader=Hdf5ModalReader(CATALOG),
         )
         try:
             compilation = service.compile(snapshot)
@@ -262,10 +264,14 @@ class Results(_HostTask, run.Results):
         if not outcome.succeeded:
             self.fail()
             return
-        published = outcome.published
-        name = getattr(published, "Label", None) or getattr(published, "Name", "results")
         analysis_time = "" if outcome.analysis_time is None else f" at t={outcome.analysis_time}"
-        self.pushStatus(f"Published result object {name!r}{analysis_time}.\n")
+        if outcome.modal is not None:
+            count = len(outcome.modal.modes)
+            self.pushStatus(f"Published {count} eigenmode result objects{analysis_time}.\n")
+        else:
+            published = outcome.published
+            name = getattr(published, "Label", None) or getattr(published, "Name", "results")
+            self.pushStatus(f"Published result object {name!r}{analysis_time}.\n")
         if state.compilation is not None:
             self.pushStatus(f"Result fingerprint {state.compilation.fingerprint[:16]}...\n")
 

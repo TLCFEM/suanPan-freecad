@@ -142,7 +142,9 @@ command and the `set`/`converger` commands that follow it.
 
 | Solver property | suanPan command | Default |
 | --- | --- | --- |
-| `AnalysisType` | analysis procedure (`step static` for the current type) | `static` |
+| `AnalysisType` | analysis procedure (`step static`, or `step frequency` for `frequency`) | `static` |
+| `EigenModeCount` | number of eigenpairs requested by `step frequency` | `4` |
+| `EigenModeType` | eigenvalue target: `S` smallest, `L` largest magnitude | `S` |
 | `StepTime` | step period argument | `1 s` |
 | `FixedStepSize` | `set fixed_step_size` | off |
 | `InitialStepSize` | `set ini_step_size` | `0 s` (uses `StepTime`) |
@@ -165,6 +167,24 @@ always assumes a banded matrix (`set band_mat true`); `SymmetricMatrix` selects 
 over asymmetric storage in either category. Mutually exclusive sparse/banded flags, unknown
 controls, and inconsistent step sizes are reported as diagnostics instead of being silently
 resolved. The compiled manifest records the step kind, period, and the resolved control values.
+
+### Frequency analysis
+
+Set `AnalysisType` to `frequency` to run an eigen (modal) analysis. `EigenModeCount` and
+`EigenModeType` map to the `step frequency <tag> <num_mode> [S|L]` command, and the solver stores
+the requested mode count and target in the compiled manifest. A frequency analysis needs a mass
+matrix, so every material must define a positive `Density`; a missing or non-positive density is
+reported as a diagnostic instead of silently producing zero modes. The step-time, load-step, and
+convergence controls are not used, but only the matrix storage switches are emitted.
+
+suanPan's `Modal` recorder writes `R1-Modal.h5` into the run directory. The plugin reads that HDF5
+file with a self-contained parser, so no `h5py` or system HDF5 library is required. One native
+`Fem::FemResultObjectPython` is published per mode, sharing a single result mesh; each object
+stores its one-based `Eigenmode`, its `EigenmodeFrequency` in Hz, and the mode shape as
+displacement. Mode shapes are normalized by modal mass, so their absolute magnitude is arbitrary
+and only the deformed shape is meaningful; `U` output is always recorded and stress/strain
+fields are not produced by an eigen analysis. Detached import of a completed eigen run recreates
+the same per-mode result objects.
 
 New procedures are declared in `suanpan_fem/catalog/analysis.py`. An `AnalysisDefinition`
 declares the suanPan step command, an optional step-time field, the control commands emitted after
@@ -218,8 +238,10 @@ All example documents contain an uncomputed suanPan analysis and no result objec
 5. The result is published as a native `Fem::FemResultObjectPython` with displacement, stress,
    strain when requested, von Mises, principal stresses, and statistics, exactly like other
    FreeCAD solvers. Face results are published as shell/membrane result faces, volume results as
-   result volumes, and line results as result edges. Clear the solver's `KeepResults` property to
-   remove earlier suanPan result objects after a newer run is published successfully.
+   result volumes, and line results as result edges. A frequency analysis instead publishes one
+   result object per eigenmode with its mode number and frequency. Clear the solver's
+   `KeepResults` property to remove earlier suanPan result objects after a newer run is published
+   successfully.
 
 The GUI run is asynchronous: the solver executes in a separate process, and the document is only
 touched on the host thread after the process has exited. **Cancel** terminates the process and

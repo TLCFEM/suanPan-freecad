@@ -11,6 +11,7 @@ properties survive. The script prints ``HOST-OK`` and exits with code 0 on succe
 
 from __future__ import annotations
 
+import math
 import sys
 import traceback
 from pathlib import Path
@@ -164,6 +165,91 @@ def _check_detached_import(host_run: object, out: Path) -> None:
         FreeCAD.closeDocument(detached.Name)
 
 
+def _check_eigen_run(document: object, analysis: object, executable: str, out: Path) -> None:
+    """A frequency analysis must publish one native result object per eigenmode."""
+    import FreeCAD
+    import ObjectsFem
+    from suanpan_fem.adapters.freecad.hostrun import (
+        import_run_directory,
+        run_blocking,
+        solver_object,
+    )
+
+    solver = solver_object(analysis)
+    if solver is None:
+        raise RuntimeError("the analysis has no solver to configure for an eigen run")
+    solver.AnalysisType = "frequency"
+    solver.EigenModeCount = 3
+    solver.EigenModeType = "S"
+    solver.SparseMatrix = False
+    document.recompute()
+
+    host_run, outcome = run_blocking(
+        document,
+        analysis,
+        executable=executable or None,
+        parent_directory=out / "runs",
+        run_id="eigen",
+    )
+    errors = [item.render() for item in outcome.diagnostics if item.severity.value == "error"]
+    if not outcome.succeeded:
+        raise RuntimeError("eigen run failed:\n" + "\n".join(errors))
+    if outcome.modal is None:
+        raise RuntimeError("an eigen run produced no modal result")
+    if len(outcome.modal.modes) != 3:
+        raise RuntimeError(f"unexpected eigenmode count: {len(outcome.modal.modes)}")
+
+    published = outcome.published
+    if not isinstance(published, tuple) or len(published) != 3:
+        raise RuntimeError("eigen publication did not create one object per mode")
+    frequencies = sorted(
+        mode.frequency for mode in outcome.modal.modes if mode.frequency is not None
+    )
+    if len(frequencies) != 3 or frequencies[0] <= 0.0:
+        raise RuntimeError(f"unexpected modal frequencies: {frequencies}")
+    for number, result in enumerate(published, start=1):
+        if int(result.Eigenmode) != number:
+            raise RuntimeError(f"result {result.Name} has the wrong eigenmode number")
+        frequency = abs(float(result.EigenmodeFrequency))
+        if not math.isclose(frequency, frequencies[number - 1], rel_tol=1.0e-6):
+            raise RuntimeError(
+                f"result {result.Name} has frequency {frequency} not {frequencies[number - 1]}"
+            )
+        if _magnitude(result.DisplacementLengths) <= 0.0:
+            raise RuntimeError(f"result {result.Name} has an all-zero mode shape")
+
+    remaining = _result_objects(document)
+    if {obj.Name for obj in remaining} != {obj.Name for obj in published}:
+        raise RuntimeError("KeepResults=False did not replace the earlier static result")
+
+    detached = FreeCAD.newDocument("DetachedEigen")
+    try:
+        detached_analysis = ObjectsFem.makeAnalysis(detached, "DetachedAnalysis")
+        imported = import_run_directory(
+            detached,
+            detached_analysis,
+            host_run.session.prepared.workspace.directory,
+        )
+        imported_errors = [
+            item.render() for item in imported.diagnostics if item.severity.value == "error"
+        ]
+        if not imported.succeeded:
+            raise RuntimeError("detached eigen import failed:\n" + "\n".join(imported_errors))
+        if imported.modal is None or len(imported.modal.modes) != 3:
+            raise RuntimeError("detached eigen import recovered no modes")
+        imported_objects = imported.published
+        if not isinstance(imported_objects, tuple) or len(imported_objects) != 3:
+            raise RuntimeError("detached eigen import published the wrong object count")
+        for result in imported_objects:
+            if int(result.Eigenmode) <= 0:
+                raise RuntimeError("detached eigen import lost the mode number")
+            if _magnitude(result.DisplacementLengths) <= 0.0:
+                raise RuntimeError("detached eigen import lost the mode shape")
+    finally:
+        FreeCAD.closeDocument(detached.Name)
+    return [result.Name for result in published]
+
+
 def check(out: Path) -> None:
     import FreeCAD
     import ObjectsFem
@@ -213,6 +299,7 @@ def check(out: Path) -> None:
     _check_failed_publication_is_atomic(document, host_run)
     _check_unsupported_member(document, analysis, executable, out)
     _check_detached_import(host_run, out)
+    eigen_names = _check_eigen_run(document, analysis, executable, out)
 
     path = out / "host_model.FCStd"
     document.saveAs(str(path))
@@ -221,7 +308,14 @@ def check(out: Path) -> None:
     results = _result_objects(reloaded)
     if not results:
         raise RuntimeError("the result object did not survive a save/reload cycle")
-    result = next((obj for obj in results if obj.Name == result_name), results[0])
+    result = next(
+        (
+            obj
+            for obj in results
+            if obj.Name == result_name and int(getattr(obj, "Eigenmode", 0)) == 0
+        ),
+        results[0],
+    )
     if not result.NodeNumbers or not result.DisplacementVectors:
         raise RuntimeError("the reloaded result object lost its data")
     if result.Mesh.FemMesh.NodeCount != len(result.NodeNumbers):
@@ -229,12 +323,23 @@ def check(out: Path) -> None:
     if _magnitude(result.DisplacementLengths) <= 0.0:
         raise RuntimeError("the reloaded displacement is all zero")
 
+    reloaded_modes = {obj.Name: obj for obj in results if int(getattr(obj, "Eigenmode", 0)) > 0}
+    for name in eigen_names:
+        mode = reloaded_modes.get(name)
+        if mode is None:
+            raise RuntimeError(f"the reloaded document lost eigenmode result {name}")
+        if abs(float(mode.EigenmodeFrequency)) <= 0.0:
+            raise RuntimeError(f"the reloaded eigenmode {name} lost its frequency")
+        if _magnitude(mode.DisplacementLengths) <= 0.0:
+            raise RuntimeError(f"the reloaded eigenmode {name} lost its mode shape")
+
     print(
         "HOST-OK "
         f"nodes={len(result.NodeNumbers)} "
         f"cells={len(result.Mesh.FemMesh.Volumes)} "
         f"max_u={_magnitude(result.DisplacementLengths):.6g} mm "
-        f"max_vm={_magnitude(result.vonMises):.6g} MPa "
+        f"modes={len(eigen_names)} "
+        f"f1={abs(float(reloaded_modes[eigen_names[0]].EigenmodeFrequency)):.6g} Hz "
         f"run={host_run.session.status.run_directory}",
         flush=True,
     )

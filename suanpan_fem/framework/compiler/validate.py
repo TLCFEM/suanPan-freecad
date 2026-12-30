@@ -126,15 +126,27 @@ def validate(
     _check_constraints(model, bag)
     _check_fully_constrained(model, catalog, mesh_cells, bag)
 
-    seen_nodes: set[str] = set()
-    for node in model.snapshot.mesh.nodes:
-        if node.key in seen_nodes:
-            bag.error(
-                "validate.node.duplicate",
-                f"duplicate node identifier {node.key!r}",
-                node.origin,
-            )
-        seen_nodes.add(node.key)
+    mesh = model.snapshot.mesh
+    for kind, records in (("node", mesh.nodes), ("cell", mesh.cells)):
+        seen_keys: set[str] = set()
+        seen_hosts: set[int] = set()
+        for record in records:
+            if record.key in seen_keys:
+                bag.error(
+                    f"validate.{kind}.duplicate",
+                    f"duplicate {kind} identifier {record.key!r}",
+                    record.origin,
+                )
+            if record.host_index in seen_hosts:
+                bag.error(
+                    f"validate.{kind}.host_index",
+                    f"duplicate {kind} host index {record.host_index}",
+                    record.origin,
+                )
+            seen_keys.add(record.key)
+            seen_hosts.add(record.host_index)
+
+    for node in mesh.nodes:
         if not all(math.isfinite(value) for value in node.coordinates):
             bag.error(
                 "validate.node.coordinates",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -44,16 +45,8 @@ class FreeCADPublisher:
 
     def publish(self, recovered: RecoveredResult, workspace: object) -> object:
         """Validate the mesh fingerprint and create the result objects."""
-        if self.expected_fingerprint and recovered.fingerprint != self.expected_fingerprint:
-            raise PublicationError(
-                "the result source-mesh fingerprint does not match the open document; "
-                "refusing to publish a stale result"
-            )
-        manifest = _load_manifest(workspace)
-        node_index = _node_index(manifest)
-        cell_entries = _cell_entries(manifest, node_index)
-
-        fem_mesh = _build_result_mesh(manifest, cell_entries)
+        fem_mesh, node_index = self._publication_mesh(workspace, recovered.fingerprint)
+        result_set = _result_set(recovered, node_index)
         base = self._unique_name()
         created: list[object] = []
         try:
@@ -64,7 +57,6 @@ class FreeCADPublisher:
             created.append(result_obj)
             result_obj.Mesh = result_mesh
 
-            result_set = _result_set(recovered, node_index)
             importToolsFem.fill_femresult_mechanical(result_obj, result_set)
             self.analysis.addObject(result_obj)
 
@@ -83,19 +75,9 @@ class FreeCADPublisher:
 
     def publish_modal(self, modal: ModalResult, workspace: object) -> tuple[object, ...]:
         """Create one native FreeCAD result object for every eigenmode."""
-        if self.expected_fingerprint and modal.fingerprint != self.expected_fingerprint:
-            raise PublicationError(
-                "the result source-mesh fingerprint does not match the open document; "
-                "refusing to publish a stale result"
-            )
         if not modal.modes:
             raise PublicationError("the modal result contains no eigenmodes")
-
-        manifest = _load_manifest(workspace)
-        node_index = _node_index(manifest)
-        cell_entries = _cell_entries(manifest, node_index)
-
-        fem_mesh = _build_result_mesh(manifest, cell_entries)
+        fem_mesh, node_index = self._publication_mesh(workspace, modal.fingerprint)
         base = self._unique_name()
         created: list[object] = []
         results: list[object] = []
@@ -126,6 +108,20 @@ class FreeCADPublisher:
         if not self.keep_results:
             self._purge_previous(tuple(created))
         return tuple(results)
+
+    def _publication_mesh(
+        self, workspace: object, fingerprint: str
+    ) -> tuple[object, list[tuple[str, int]]]:
+        if self.expected_fingerprint and fingerprint != self.expected_fingerprint:
+            raise PublicationError("result mesh fingerprint does not match the open document")
+        path = getattr(workspace, "manifest_path", None)
+        if path is None or not Path(path).is_file():
+            raise PublicationError("missing run manifest")
+        manifest = read_manifest(Path(path))
+        source = manifest.get("source_mesh")
+        if isinstance(source, Mapping) and source.get("fingerprint", "") != fingerprint:
+            raise PublicationError("result mesh fingerprint does not match the manifest")
+        return _build_result_mesh(manifest)
 
     def _purge_previous(self, current: Sequence[object]) -> None:
         """Remove earlier suanPan result objects now that the new results are valid."""
@@ -181,75 +177,53 @@ class FreeCADPublisher:
         return f"{self.base_name}_{index:03d}"
 
 
-def _load_manifest(workspace: object) -> Mapping[str, object]:
-    path = getattr(workspace, "manifest_path", None)
-    if path is None or not Path(path).is_file():
-        raise PublicationError("the run manifest is missing; cannot publish results")
-    return read_manifest(Path(path))
-
-
-def _node_index(manifest: Mapping[str, object]) -> list[tuple[str, int]]:
-    entries: list[tuple[str, int]] = []
-    for item in manifest.get("nodes", ()):  # type: ignore[union-attr]
-        if isinstance(item, Mapping):
-            entries.append((str(item["framework_id"]), int(item["host_index"])))
-    return entries
-
-
-def _cell_entries(
-    manifest: Mapping[str, object],
-    node_index: Sequence[tuple[str, int]],
-) -> list[tuple[str, str, list[int]]]:
-    tag_to_host = {
-        int(item["tag"]): int(item["host_index"])
-        for item in manifest.get("nodes", ())  # type: ignore[union-attr]
-        if isinstance(item, Mapping)
-    }
-    entries: list[tuple[str, str, list[int]]] = []
-    for item in manifest.get("cells", ()):  # type: ignore[union-attr]
-        if not isinstance(item, Mapping):
-            continue
-        connectivity = [tag_to_host[int(tag)] for tag in item["connectivity"]]
-        entries.append((str(item["framework_id"]), str(item["topology"]), connectivity))
-    return entries
-
-
-def _build_result_mesh(
-    manifest: Mapping[str, object],
-    cell_entries: Sequence[tuple[str, str, list[int]]],
-) -> object:
-    fem_mesh = Fem.FemMesh()
-    for item in manifest.get("nodes", ()):  # type: ignore[union-attr]
-        if not isinstance(item, Mapping):
-            continue
-        coordinates = item["coordinates"]
-        fem_mesh.addNode(
-            float(coordinates[0]) * _MM_PER_M,
-            float(coordinates[1]) * _MM_PER_M,
-            float(coordinates[2]) * _MM_PER_M,
-            int(item["host_index"]),
-        )
+def _build_result_mesh(manifest: Mapping[str, object]) -> tuple[object, list[tuple[str, int]]]:
     from ...catalog.registry import CATALOG
 
-    for element_id, topology_key, connectivity in cell_entries:
-        try:
-            topology = CATALOG.topology(topology_key)
-        except KeyError as error:
-            raise PublicationError(
-                f"manifest cell topology {topology_key!r} is not declared in the catalog"
-            ) from error
+    fem_mesh = Fem.FemMesh()
+    node_index: dict[str, int] = {}
+    tag_to_host: dict[int, int] = {}
+    hosts: set[int] = set()
+    for item in manifest["nodes"]:
+        key, tag, host = str(item["framework_id"]), int(item["tag"]), int(item["host_index"])
+        if key in node_index or tag in tag_to_host or host in hosts:
+            raise PublicationError(f"ambiguous manifest node {key!r}")
+        node_index[key] = host
+        tag_to_host[tag] = host
+        hosts.add(host)
+        x, y, z = (float(value) * _MM_PER_M for value in item["coordinates"])
+        fem_mesh.addNode(x, y, z, host)
+
+    elements: set[int] = set()
+    for item in manifest["cells"]:
+        element_id = int(item.get("host_index", item["framework_id"]))
+        if element_id in elements:
+            raise PublicationError(f"duplicate result element {element_id}")
+        elements.add(element_id)
+        topology = CATALOG.topology(str(item["topology"]))
+        canonical = tuple(tag_to_host[int(tag)] for tag in item["connectivity"])
+        connectivity = list(topology.connectivity_to_host(canonical))
         if topology.domain_dimension == 3:
-            fem_mesh.addVolume(connectivity, int(element_id))
+            fem_mesh.addVolume(connectivity, element_id)
         elif topology.domain_dimension == 2:
-            fem_mesh.addFace(connectivity, int(element_id))
+            fem_mesh.addFace(connectivity, element_id)
         elif topology.domain_dimension == 1:
-            fem_mesh.addEdge(connectivity, int(element_id))
+            fem_mesh.addEdge(connectivity, element_id)
         else:
-            raise PublicationError(
-                f"manifest cell topology {topology_key!r} has unsupported dimension "
-                f"{topology.domain_dimension}"
-            )
-    return fem_mesh
+            raise PublicationError(f"unsupported topology {topology.key!r}")
+    return fem_mesh, list(node_index.items())
+
+
+def _displacements(
+    values: Mapping[str, tuple[float, ...]], node_index: Sequence[tuple[str, int]]
+) -> dict[int, object]:
+    result = {}
+    for key, host in node_index:
+        vector = values.get(key)
+        if vector is None or len(vector) != 3 or not all(map(math.isfinite, vector)):
+            raise PublicationError(f"missing or invalid displacement at node {key!r}")
+        result[host] = FreeCAD.Vector(*(component * _MM_PER_M for component in vector))
+    return result
 
 
 def _result_set(
@@ -259,37 +233,18 @@ def _result_set(
     displacement = recovered.fields.get("U")
     if displacement is None or displacement.discontinuous:
         raise PublicationError("a displacement field is required to publish a result")
-    order = [framework_id for framework_id, _ in node_index]
-    host_of = dict(node_index)
-
-    disp: dict[int, object] = {}
-    for framework_id in order:
-        host = host_of[framework_id]
-        value = displacement.values.get(framework_id)
-        if value is None:
-            disp[host] = FreeCAD.Vector(0.0, 0.0, 0.0)
-        else:
-            disp[host] = FreeCAD.Vector(
-                value[0] * _MM_PER_M,
-                value[1] * _MM_PER_M,
-                value[2] * _MM_PER_M,
-            )
-    result: dict[str, object] = {"disp": disp}
-
-    stress = recovered.fields.get("S")
-    if stress is not None and not stress.discontinuous:
-        result["stress"] = {
-            host: tuple(component * _MPA_PER_PA for component in _components(stress, framework_id))
-            for framework_id, host in node_index
-            if framework_id in stress.values
-        }
-    strain = recovered.fields.get("E")
-    if strain is not None and not strain.discontinuous:
-        result["strain"] = {
-            host: _components(strain, framework_id)
-            for framework_id, host in node_index
-            if framework_id in strain.values
-        }
+    result: dict[str, object] = {"disp": _displacements(displacement.values, node_index)}
+    for key, name, scale in (("S", "stress", _MPA_PER_PA), ("E", "strain", 1.0)):
+        field = recovered.fields.get(key)
+        if field is None or field.discontinuous:
+            continue
+        tensors = {}
+        for node, host in node_index:
+            tensor = field.values.get(node)
+            if tensor is None or len(tensor) != 6 or not all(map(math.isfinite, tensor)):
+                raise PublicationError(f"missing or invalid {name} at node {node!r}")
+            tensors[host] = tuple(component * scale for component in tensor)
+        result[name] = tensors
     return result
 
 
@@ -297,27 +252,10 @@ def _modal_result_set(
     mode: ModalMode,
     node_index: Sequence[tuple[str, int]],
 ) -> dict[str, object]:
-    disp: dict[int, object] = {}
-    for framework_id, host in node_index:
-        value = mode.displacement.get(framework_id)
-        if value is None:
-            disp[host] = FreeCAD.Vector(0.0, 0.0, 0.0)
-        else:
-            disp[host] = FreeCAD.Vector(
-                value[0] * _MM_PER_M,
-                value[1] * _MM_PER_M,
-                value[2] * _MM_PER_M,
-            )
-    return {"number": mode.number, "disp": disp}
+    return {"number": mode.number, "disp": _displacements(mode.displacement, node_index)}
 
 
 def _mode_label(base: str, mode: ModalMode) -> str:
     if mode.frequency is None:
         return f"{base} Mode {mode.number}"
     return f"{base} Mode {mode.number} ({mode.frequency:.3f} Hz)"
-
-
-def _components(field: object, framework_id: str) -> tuple[float, ...]:
-    values = getattr(field, "values", {})
-    value = values.get(framework_id)
-    return tuple(value) if value is not None else (0.0,) * 6

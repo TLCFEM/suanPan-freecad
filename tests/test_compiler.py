@@ -1546,3 +1546,21 @@ def test_invalid_command_field_is_diagnosed(kind, value):
     deck, diagnostics = render_deck((command,), {"example": definition}, lambda *_: 1)
     assert [item.code for item in diagnostics] == ["render.field.invalid"]
     assert deck == "example\n"
+
+
+@pytest.mark.parametrize("kind", ["node", "cell"])
+@pytest.mark.parametrize("duplicate", ["host_index", "duplicate"])
+def test_mesh_identity_must_be_unambiguous(kind, duplicate):
+    snapshot = hexa8_snapshot()
+    attribute = f"{kind}s"
+    records = getattr(snapshot.mesh, attribute)
+    first = records[0]
+    extra = (
+        replace(first, id=replace(first.id, key="99"))
+        if duplicate == "host_index"
+        else replace(first, host_index=99)
+    )
+    mesh = replace(snapshot.mesh, **{attribute: (*records, extra)})
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(replace(snapshot, mesh=mesh), CATALOG)
+    assert f"validate.{kind}.{duplicate}" in {item.code for item in info.value.diagnostics}

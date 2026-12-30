@@ -225,17 +225,24 @@ class TopologyDefinition:
         """Convert VTK local connectivity into canonical order."""
         return _apply(self.vtk_to_canonical, connectivity)
 
-    def connectivity_to_solver(self, connectivity: tuple[int, ...]) -> tuple[int, ...]:
-        """Convert canonical connectivity into solver input order."""
+    def _external_order(
+        self, connectivity: tuple[int, ...], permutation: tuple[int, ...]
+    ) -> tuple[int, ...]:
         if len(connectivity) != self.node_count:
             raise ValueError("connectivity length does not match topology")
-        return tuple(connectivity[index] for index in self.solver_to_canonical)
+        return tuple(connectivity[index] for index in permutation)
+
+    def connectivity_to_host(self, connectivity: tuple[int, ...]) -> tuple[int, ...]:
+        """Restore the FreeCAD node order from canonical connectivity."""
+        return self._external_order(connectivity, self.host_to_canonical)
+
+    def connectivity_to_solver(self, connectivity: tuple[int, ...]) -> tuple[int, ...]:
+        """Convert canonical connectivity into solver input order."""
+        return self._external_order(connectivity, self.solver_to_canonical)
 
     def connectivity_to_vtk(self, connectivity: tuple[int, ...]) -> tuple[int, ...]:
         """Convert canonical connectivity into VTK local order."""
-        if len(connectivity) != self.node_count:
-            raise ValueError("connectivity length does not match topology")
-        return tuple(connectivity[index] for index in self.vtk_to_canonical)
+        return self._external_order(connectivity, self.vtk_to_canonical)
 
     def facet(self, key: str) -> FacetDefinition:
         """Return the facet named *key*."""

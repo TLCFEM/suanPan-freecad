@@ -2432,7 +2432,7 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
 
     import FreeCAD
     import ObjectsFem
-    from suanpan_fem.adapters.freecad.publish import FreeCADPublisher, _result_set
+    from suanpan_fem.adapters.freecad.publish import FreeCADPublisher, PublicationError, _result_set
     from suanpan_fem.framework.results.model import RecoveredField, RecoveredResult
 
     document = FreeCAD.newDocument(f"Publish_{topology}")
@@ -2452,7 +2452,8 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
             ],
             "cells": [
                 {
-                    "framework_id": "1",
+                    "framework_id": "cell-a",
+                    "host_index": 42,
                     "topology": topology,
                     "connectivity": tags,
                 }
@@ -2506,6 +2507,14 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
             payload = _result_set(partial, [("1", 1)])
             _check(set(payload) == {"disp", retained}, f"unexpected grouped {key} publication")
 
+        for key in ("U", "S", "E"):
+            incomplete = replace(fields[key], values={})
+            try:
+                _result_set(replace(recovered, fields={**fields, key: incomplete}), [("1", 1)])
+            except PublicationError:
+                pass
+            else:
+                raise AssertionError(f"accepted missing {key} values")
         result = FreeCADPublisher(document, analysis, "").publish(
             recovered, _Workspace(manifest_path)
         )
@@ -2524,6 +2533,8 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
             len(element_nodes) == count,
             f"{topology} result element has {len(element_nodes)} nodes instead of {count}",
         )
+        expected = (1, 3, 2, 4) if topology == "tetra4" else tuple(tags)
+        _check(tuple(fem_mesh.getElementNodes(42)) == expected, f"{topology} host connectivity")
         _check(len(result.NodeNumbers) == count, f"{topology} result lost nodal fields")
         displacement = max(abs(float(value)) for value in result.DisplacementLengths)
         _check(displacement > 0.0, f"{topology} result displacement is zero")
@@ -2631,6 +2642,9 @@ def main() -> int:
         _check_amplitude_extraction()
         _check_generic_constraints()
         _check_constraint_dialog()
+        _check_publication(
+            "tetra4", [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (0.0, 0.0, 10.0)]
+        )
         _check_publication("tria6", _face_nodes("tria6"))
         _check_publication("quad8", _face_nodes("quad8"))
         _check_publication("hexa20", _hexa20_nodes())

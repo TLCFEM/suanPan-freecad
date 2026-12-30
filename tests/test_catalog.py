@@ -646,3 +646,12 @@ def test_output_layout_changes_catalog_fingerprint(change):
     output = replace(CATALOG.output("U"), **change)
     catalog = replace(CATALOG, outputs={**CATALOG.outputs, "U": output})
     assert catalog.fingerprint() != CATALOG.fingerprint()
+
+
+@pytest.mark.parametrize("key", sorted(CATALOG.topologies))
+def test_host_connectivity_round_trip(key):
+    topology = CATALOG.topology(key)
+    nodes = tuple(5 * i + 2 for i in range(topology.node_count))
+    assert topology.connectivity_to_host(topology.connectivity_from_host(nodes)) == nodes
+    with pytest.raises(ValueError, match="connectivity length"):
+        topology.connectivity_to_host(nodes[:-1])

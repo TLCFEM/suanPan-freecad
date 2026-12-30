@@ -165,3 +165,32 @@ def test_publisher_failure_is_reported(tmp_path: Path) -> None:
     outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), _Failing())
     assert not outcome.succeeded
     assert [item.code for item in outcome.diagnostics][-1] == "import.publish"
+
+
+@pytest.mark.parametrize("data", [b"{", b"[]", b"null", b"\xff"])
+def test_corrupt_manifest(tmp_path, data):
+    (tmp_path / "manifest.json").write_bytes(data)
+    outcome = import_completed_run(tmp_path, CATALOG, None)
+    assert [item.code for item in outcome.diagnostics] == ["import.manifest"]
+
+
+@pytest.mark.parametrize("key", ["inventory", "expected"])
+@pytest.mark.parametrize("kind", ["relative", "absolute", "link"])
+def test_external_artifacts_rejected(tmp_path, key, kind):
+    external = tmp_path / "external.vtm"
+    external.touch()
+    reference = {"relative": "../external.vtm", "absolute": str(external), "link": "link"}[kind]
+    artifacts = {**_MANIFEST["artifacts"], key: [reference]}
+    directory = _run_directory(tmp_path, {**_MANIFEST, "artifacts": artifacts})
+    (directory / "link").symlink_to(external)
+    outcome = import_completed_run(directory, CATALOG, None)
+    assert [item.code for item in outcome.diagnostics] == ["import.manifest"]
+
+
+@pytest.mark.parametrize("outputs", [[], [{}], None])
+def test_bad_output_contract_blocks_publication(tmp_path, outputs):
+    directory = _run_directory(tmp_path, {**_MANIFEST, "outputs": outputs})
+    publisher = _Publisher()
+    outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), publisher)
+    assert not outcome.succeeded
+    assert publisher.recovered is None

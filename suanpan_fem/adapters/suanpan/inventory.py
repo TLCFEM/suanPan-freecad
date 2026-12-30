@@ -37,21 +37,28 @@ def block_references(path: Path) -> tuple[BlockReference, ...]:
 
 def referenced_datasets(path: Path) -> tuple[Path, ...]:
     """Return every dataset referenced by a VTK XML file, recursively."""
-    root = _parse_vtm(path)
-    if root is None:
-        return ()
+    base = path.parent.resolve()
     found: list[Path] = []
     seen: set[Path] = set()
-    for element in root.iter():
-        reference = element.get("file")
-        if not reference:
-            continue
-        candidate = (path.parent / reference).resolve()
+    pending = [path.resolve()]
+    while pending:
+        candidate = pending.pop()
         if candidate in seen:
             continue
         seen.add(candidate)
-        found.append(candidate)
-        found.extend(referenced_datasets(candidate))
+        if candidate != path.resolve():
+            found.append(candidate)
+        if not candidate.is_relative_to(base):
+            continue
+        root = _parse_vtm(candidate)
+        if root is None:
+            continue
+        for element in reversed(list(root.iter())):
+            reference = element.get("file")
+            if reference:
+                child = (candidate.parent / reference).resolve()
+                if child not in seen:
+                    pending.append(child)
     return tuple(found)
 
 
@@ -81,7 +88,7 @@ def collect_outputs(
         expected_paths.append(modal.relative_path)
     for relative_path in expected_paths:
         candidate = (workspace.directory / relative_path).resolve()
-        if candidate.is_file():
+        if candidate.is_relative_to(root) and candidate.is_file():
             artifacts.append(candidate)
             blocks.extend(block_references(candidate))
             for leaf in referenced_datasets(candidate):

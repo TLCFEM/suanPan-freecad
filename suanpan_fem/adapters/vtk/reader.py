@@ -66,7 +66,15 @@ def _check_references(path: Path) -> None:
     """Reject a multiblock file that points to a missing or external leaf dataset."""
     if path.suffix.lower() != ".vtm":
         return
-    base = path.parent.resolve()
+    _validate_tree(path.resolve(), path.parent.resolve(), set(), set())
+
+
+def _validate_tree(path: Path, base: Path, active: set[Path], checked: set[Path]) -> None:
+    if path in active:
+        raise ValueError(f"cyclic VTK multiblock reference at {path}")
+    if path in checked:
+        return
+    active.add(path)
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as error:
@@ -81,6 +89,10 @@ def _check_references(path: Path) -> None:
                 f"VTK multiblock dataset {path} references a missing or external file: "
                 f"{reference!r}"
             )
+        if candidate.suffix.lower() == ".vtm":
+            _validate_tree(candidate, base, active, checked)
+    active.remove(path)
+    checked.add(path)
 
 
 def _walk(

@@ -123,3 +123,18 @@ def test_duplicate_cells_are_preserved_for_mapping_validation() -> None:
     block = dataset.blocks[0]
     assert len(block.cells) == 2
     assert block.cells[0] == block.cells[1]
+
+
+@pytest.mark.parametrize(
+    ("reference", "message"),
+    [("root.vtm", "cyclic"), ("../external.vtu", "external"), ("missing.vtu", "missing")],
+)
+def test_nested_vtm_validation(tmp_path, reference, message):
+    folder = tmp_path / "results"
+    folder.mkdir()
+    (tmp_path / "external.vtu").touch()
+    root = folder / "root.vtm"
+    root.write_text('<R><D file="child.vtm"/></R>')
+    (folder / "child.vtm").write_text(f'<R><D file="{reference}"/></R>')
+    with pytest.raises(ValueError, match=message):
+        read_paths([root])

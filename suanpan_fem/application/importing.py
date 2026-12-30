@@ -67,8 +67,16 @@ def import_completed_run(
         empty = OutputInventory(root=directory, artifacts=())
         return ImportOutcome({}, empty, None, None, bag.items)
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    inventory = _inventory(manifest, directory)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError("expected a JSON object")
+        inventory = _inventory(manifest, directory)
+    except (OSError, ValueError, RecursionError) as error:
+        bag.error("import.manifest", f"invalid run manifest at {manifest_path}: {error}")
+        return ImportOutcome(
+            {}, OutputInventory(root=directory, artifacts=()), None, None, bag.items
+        )
     if not _is_completed(manifest):
         bag.error(
             "import.incomplete",
@@ -92,8 +100,14 @@ def import_completed_run(
         bag.error("import.reader", f"could not read result datasets: {error}")
         return ImportOutcome(manifest, inventory, None, None, bag.items)
 
-    mapped, _ = map_datasets(datasets, manifest, catalog)
-    recovered = recover(mapped, manifest, catalog)
+    try:
+        if not _sequence(manifest.get("outputs")):
+            raise ValueError("no outputs declared")
+        mapped, _ = map_datasets(datasets, manifest, catalog)
+        recovered = recover(mapped, manifest, catalog)
+    except (LookupError, TypeError, ValueError, ArithmeticError) as error:
+        bag.error("import.mapping", f"invalid result or manifest data: {error}")
+        return ImportOutcome(manifest, inventory, None, None, bag.items)
     bag.extend(recovered.diagnostics)
     if bag.has_errors():
         return ImportOutcome(manifest, inventory, mapped, recovered, bag.items)
@@ -174,6 +188,10 @@ def _inventory(manifest: Mapping[str, object], directory: Path) -> OutputInvento
     declared = artifacts if isinstance(artifacts, Mapping) else {}
     expected = [str(item) for item in _sequence(declared.get("expected"))]
     recorded = [str(item) for item in _sequence(declared.get("inventory"))]
+    for relative in (*expected, *recorded):
+        path = Path(relative)
+        if path.is_absolute() or not (directory / path).resolve().is_relative_to(directory):
+            raise ValueError(f"artifact outside run directory: {relative!r}")
     top_level = tuple(directory / relative for relative in expected)
     missing = [path for path in top_level if not path.is_file()]
     missing.extend(

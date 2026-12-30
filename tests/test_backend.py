@@ -302,3 +302,22 @@ def test_write_prepared_run_writes_amplitude_files(tmp_path: Path) -> None:
         "amplitude Tabular 1 amplitudes/A.txt"
         in workspace.input_path.read_text(encoding="utf-8").splitlines()
     )
+
+
+def test_nested_references_terminate_on_cycles_and_deduplicate(tmp_path):
+    root = tmp_path / "root.vtm"
+    nested = tmp_path / "nested.vtm"
+    root.write_text('<R><D file="nested.vtm"/><D file="x.vtu"/></R>')
+    nested.write_text('<R><D file="root.vtm"/><D file="x.vtu"/></R>')
+    assert referenced_datasets(root) == (nested, tmp_path / "x.vtu")
+
+
+def test_external_top_level_artifact_is_not_read(tmp_path):
+    workspace = RunWorkspace.create(tmp_path, "external")
+    outside = tmp_path / "external.vtm"
+    outside.write_text('<D file="other.vtu"/>')
+    (workspace.results_directory / "U.vtm").symlink_to(outside)
+    inventory = collect_outputs(workspace, _compilation("results/U.vtm"), 0)
+    assert inventory.missing == (outside,)
+    assert not inventory.artifacts
+    assert not inventory.blocks

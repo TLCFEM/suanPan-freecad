@@ -69,6 +69,7 @@ def compile_snapshot(
         deck,
         catalog,
         modal=lowered.modal,
+        integrator=lowered.integrator,
     )
     compiled = CompiledModel(
         resolved=model,
@@ -79,6 +80,7 @@ def compile_snapshot(
         controls=lowered.controls,
         modal=lowered.modal,
         auxiliary_files=lowered.auxiliary_files,
+        integrator=lowered.integrator,
     )
     return CompilationResult(
         deck=deck,

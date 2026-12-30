@@ -13,6 +13,7 @@ from .analysis import ANALYSES, AnalysisDefinition, AnalysisKind
 from .commands import AMPLITUDE_TABULAR, NODE_COMMAND, PLOT_SAVE_COMMAND
 from .conditions import CONDITIONS, ConditionDefinition, dof_token
 from .formulations import FORMULATIONS, FormulationDefinition, default_formulation
+from .integrators import INTEGRATORS, IntegratorDefinition
 from .materials import MATERIALS, MaterialLawDefinition
 from .orientations import ORIENTATIONS, OrientationDefinition
 from .outputs import OUTPUT_DEFINITIONS, OutputDefinition
@@ -47,6 +48,7 @@ class CapabilityCatalog:
     sections: Mapping[str, SectionDefinition]
     orientations: Mapping[str, OrientationDefinition]
     conditions: Mapping[str, ConditionDefinition]
+    integrators: Mapping[str, IntegratorDefinition]
     analyses: Mapping[str, AnalysisDefinition]
     outputs: Mapping[str, OutputDefinition]
     commands: Mapping[str, CommandDefinition]
@@ -77,6 +79,10 @@ class CapabilityCatalog:
     def condition(self, key: str) -> ConditionDefinition:
         """Return a condition declaration."""
         return self.conditions[key]
+
+    def integrator(self, key: str) -> IntegratorDefinition:
+        """Return an integrator declaration."""
+        return self.integrators[key]
 
     def analysis(self, key: str) -> AnalysisDefinition:
         """Return an analysis declaration."""
@@ -120,6 +126,7 @@ class CapabilityCatalog:
         self._validate_sections(bag)
         self._validate_orientations(bag)
         self._validate_conditions(bag)
+        self._validate_integrators(bag)
         self._validate_analyses(bag)
         self._validate_outputs(bag)
         self._validate_commands(bag)
@@ -336,6 +343,39 @@ class CapabilityCatalog:
                     f"condition registered as {key!r} declares {condition.key!r}",
                 )
 
+    def _validate_integrators(self, bag: DiagnosticBag) -> None:
+        for key, integrator in self.integrators.items():
+            if key != integrator.key:
+                bag.error(
+                    "catalog.integrator.key",
+                    f"integrator registered as {key!r} declares {integrator.key!r}",
+                )
+            if integrator.command.tag_namespace != "integrator":
+                bag.error(
+                    "catalog.integrator.namespace",
+                    f"integrator {key!r} command {integrator.command.key!r} does not use the "
+                    "integrator tag namespace",
+                )
+            if "tag" not in integrator.command.field_names:
+                bag.error(
+                    "catalog.integrator.tag",
+                    f"integrator {key!r} command {integrator.command.key!r} has no tag field",
+                )
+            if len(integrator.command.tokens) < 2 or integrator.command.tokens[0] != "integrator":
+                bag.error(
+                    "catalog.integrator.command",
+                    f"integrator {key!r} command {integrator.command.key!r} must start with "
+                    "'integrator' and a solver type token",
+                )
+            seen: set[str] = set()
+            for parameter in integrator.parameters:
+                if parameter.key in seen:
+                    bag.error(
+                        "catalog.integrator.parameter",
+                        f"integrator {key!r} repeats parameter {parameter.key!r}",
+                    )
+                seen.add(parameter.key)
+
     def _validate_analyses(self, bag: DiagnosticBag) -> None:
         for key, analysis in self.analyses.items():
             if key != analysis.key:
@@ -350,6 +390,15 @@ class CapabilityCatalog:
                 )
             if not analysis.controls:
                 bag.error("catalog.analysis.controls", f"analysis {key!r} declares no controls")
+            if (
+                analysis.default_integrator is not None
+                and analysis.default_integrator not in self.integrators
+            ):
+                bag.error(
+                    "catalog.analysis.integrator",
+                    f"analysis {key!r} references unknown default integrator "
+                    f"{analysis.default_integrator!r}",
+                )
             self._validate_analysis_step(key, analysis, bag)
             self._validate_analysis_recorder(key, analysis, bag)
             seen_controls: set[str] = set()
@@ -531,6 +580,19 @@ class CapabilityCatalog:
                     f"{orientation.nonlinear_command.key}|{orientation.vector_field}\n"
                 ).encode()
             )
+        for key in sorted(self.integrators):
+            integrator = self.integrators[key]
+            parameters = ",".join(
+                f"{parameter.key}={parameter.value_type}:{parameter.required}:"
+                f"{parameter.default}:{parameter.dimension}"
+                for parameter in integrator.parameters
+            )
+            digest.update(
+                (
+                    f"I|{key}|{integrator.solver_token}|{integrator.implicit}|"
+                    f"{integrator.command.key}|{parameters}\n"
+                ).encode()
+            )
         for key in sorted(self.outputs):
             output = self.outputs[key]
             digest.update(
@@ -550,7 +612,7 @@ class CapabilityCatalog:
                 (
                     f"A|{key}|{analysis.kind}|{analysis.procedure}|"
                     f"{analysis.step_command.key}|{analysis.step_time_field}|"
-                    f"{control_keys}\n"
+                    f"{analysis.default_integrator}|{control_keys}\n"
                 ).encode()
             )
         return digest.hexdigest()
@@ -563,6 +625,7 @@ CATALOG = CapabilityCatalog(
     sections=SECTIONS,
     orientations=ORIENTATIONS,
     conditions=CONDITIONS,
+    integrators=INTEGRATORS,
     analyses=ANALYSES,
     outputs=OUTPUT_DEFINITIONS,
     commands={

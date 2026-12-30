@@ -37,6 +37,7 @@ __all__ = [
     "SECTION_CIRCLE3D",
     "SECTION_RECTANGLE2D",
     "SECTION_RECTANGLE3D",
+    "STEP_DYNAMIC_COMMAND",
     "STEP_FREQUENCY_COMMAND",
     "STEP_STATIC_COMMAND",
 ]
@@ -353,6 +354,23 @@ STEP_FREQUENCY_COMMAND = CommandDefinition(
             required=False,
             default="S",
             doc="Eigenvalue target: S for smallest magnitude, L for largest magnitude",
+        ),
+    ),
+)
+
+STEP_DYNAMIC_COMMAND = CommandDefinition(
+    key="analysis.step.dynamic",
+    tokens=("step", "dynamic"),
+    tag_namespace="analysis",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition(
+            "time",
+            ValueType.QUANTITY,
+            TIME,
+            required=False,
+            default=Quantity(1.0, TIME),
+            doc="Time period of the dynamic step",
         ),
     ),
 )

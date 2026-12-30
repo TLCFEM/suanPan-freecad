@@ -100,6 +100,7 @@ def test_analysis_configuration_defaults() -> None:
     assert analysis["step"] == "static"
     assert analysis["step_time"] == {"value": 1.0, "dimension": "s", "si": True}
     assert analysis["controls"]["min_step_size"]["value"]["dimension"] == "s"
+    assert analysis["integrator"] is None
 
 
 def test_analysis_configuration_controls_are_lowered() -> None:
@@ -263,6 +264,127 @@ def test_eigen_requires_a_positive_density() -> None:
             compile_snapshot(_eigen_snapshot(density=density), CATALOG)
         codes = {item.code for item in info.value.diagnostics}
         assert "validate.eigen.density" in codes
+
+
+def _dynamic_snapshot(
+    *,
+    integrator: str | None = None,
+    integrator_parameters: dict[str, object] | None = None,
+    density: float | None = 7850.0,
+) -> DocumentSnapshot:
+    base = hexa8_snapshot(outputs=("U", "S"))
+    parameters = dict(base.materials[0].parameters)
+    if density is not None:
+        parameters["density"] = Quantity(density, DENSITY)
+    analysis = AnalysisSettings(
+        "dynamic",
+        base.analysis.outputs,
+        3,
+        step_time=Quantity(2.0, TIME),
+        integrator=integrator,
+        integrator_parameters=integrator_parameters or {},
+    )
+    return replace(
+        base,
+        materials=(replace(base.materials[0], parameters=parameters),),
+        analysis=analysis,
+    )
+
+
+def test_dynamic_compilation_emits_step_and_default_newmark_integrator() -> None:
+    result = compile_snapshot(_dynamic_snapshot(), CATALOG)
+    lines = result.deck.splitlines()
+    assert "step dynamic 1 2" in lines
+    assert "integrator Newmark 1" in lines
+    assert lines.index("step dynamic 1 2") < lines.index("integrator Newmark 1")
+    assert lines.index("integrator Newmark 1") < lines.index("analyze")
+    assert lines.index("analyze") < lines.index("exit")
+    integrator = result.manifest["analysis"]["integrator"]
+    assert integrator["key"] == "newmark"
+    assert integrator["type"] == "Newmark"
+    assert integrator["tag"] == 1
+    assert integrator["parameters"] == {"alpha": 0.25, "beta": 0.5}
+    assert result.compiled.integrator is not None
+    assert result.compiled.integrator.solver_token == "Newmark"
+
+
+def test_dynamic_newmark_parameters_are_emitted_together_when_nondefault() -> None:
+    result = compile_snapshot(
+        _dynamic_snapshot(integrator="newmark", integrator_parameters={"alpha": 0.3}),
+        CATALOG,
+    )
+    assert "integrator Newmark 1 0.3 0.5" in result.deck.splitlines()
+    assert result.manifest["analysis"]["integrator"]["parameters"] == {
+        "alpha": 0.3,
+        "beta": 0.5,
+    }
+
+
+@pytest.mark.parametrize(
+    ("key", "line"),
+    [
+        ("gssss_u0", "integrator GSSSSU0 1 0.5 0.6 0.9"),
+        ("gssss_v0", "integrator GSSSSV0 1 0.5 0.6 0.9"),
+    ],
+)
+def test_gssss_compilation_emits_three_parameters(key: str, line: str) -> None:
+    result = compile_snapshot(
+        _dynamic_snapshot(
+            integrator=key,
+            integrator_parameters={"r1": 0.5, "r2": 0.6, "r3": 0.9},
+        ),
+        CATALOG,
+    )
+    assert line in result.deck.splitlines()
+    assert result.manifest["analysis"]["integrator"]["parameters"] == {
+        "r1": 0.5,
+        "r2": 0.6,
+        "r3": 0.9,
+    }
+
+
+def test_gssss_optimal_uses_default_radius() -> None:
+    result = compile_snapshot(_dynamic_snapshot(integrator="gssss_optimal"), CATALOG)
+    assert "integrator GSSSSOptimal 1" in result.deck.splitlines()
+    assert result.manifest["analysis"]["integrator"]["parameters"] == {"radius": 0.5}
+
+
+def test_dynamic_integrator_requires_parameters_and_valid_ranges() -> None:
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(_dynamic_snapshot(integrator="gssss_u0"), CATALOG)
+    assert "lower.integrator.parameter" in {item.code for item in info.value.diagnostics}
+
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(
+            _dynamic_snapshot(
+                integrator="gssss_u0",
+                integrator_parameters={"r1": -0.1, "r2": 0.5, "r3": 0.9},
+            ),
+            CATALOG,
+        )
+    assert "lower.integrator.value" in {item.code for item in info.value.diagnostics}
+
+
+def test_dynamic_rejects_unknown_integrator_and_static_rejects_integrator() -> None:
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(_dynamic_snapshot(integrator="invented"), CATALOG)
+    assert "lower.integrator.unknown" in {item.code for item in info.value.diagnostics}
+
+    static = hexa8_snapshot()
+    snapshot = replace(
+        static,
+        analysis=replace(static.analysis, integrator="newmark"),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "lower.integrator.unsupported" in {item.code for item in info.value.diagnostics}
+
+
+def test_dynamic_requires_positive_mass_density() -> None:
+    for density in (None, 0.0, -1.0):
+        with pytest.raises(DiagnosticError) as info:
+            compile_snapshot(_dynamic_snapshot(density=density), CATALOG)
+        assert "validate.dynamic.density" in {item.code for item in info.value.diagnostics}
 
 
 def test_manifest_records_mapping_and_identity() -> None:

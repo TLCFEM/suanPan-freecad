@@ -13,6 +13,7 @@ from ..fields import REQUIRED, CommandDefinition, CommandEntity, TagRef
 from ..identity import OriginRef
 from ..model import (
     AuxiliaryFile,
+    CompiledIntegrator,
     CompiledModal,
     CompiledOutput,
     LoadCondition,
@@ -45,6 +46,7 @@ class LoweredModel:
     modal: CompiledModal | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
     auxiliary_files: tuple[AuxiliaryFile, ...] = ()
+    integrator: CompiledIntegrator | None = None
 
 
 def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
@@ -76,7 +78,7 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
     _emit_support_commands(model, catalog, emit, bag)
     _emit_load_commands(model, catalog, emit, bag)
     declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
-    controls = _emit_analysis_commands(model, catalog, emit, bag)
+    controls, integrator = _emit_analysis_commands(model, catalog, emit, bag)
     outputs, modal = _emit_output_commands(model, catalog, emit, declaration)
     if declaration is not None:
         emit(declaration.exit_command, {})
@@ -89,6 +91,7 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
         modal=modal,
         diagnostics=bag.items,
         auxiliary_files=auxiliary_files,
+        integrator=integrator,
     )
 
 
@@ -719,14 +722,14 @@ def _emit_analysis_commands(
     catalog: CapabilityCatalog,
     emit: Emit,
     bag: DiagnosticBag,
-) -> Mapping[str, object]:
+) -> tuple[Mapping[str, object], CompiledIntegrator | None]:
     declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
     if declaration is None:
         bag.error(
             "lower.analysis.unknown",
             f"unknown analysis procedure {model.snapshot.analysis.procedure!r}",
         )
-        return {}
+        return {}, None
 
     step_time = model.snapshot.analysis.step_time
     step_values: dict[str, object] = {"tag": TagRef("analysis", declaration.key)}
@@ -740,6 +743,7 @@ def _emit_analysis_commands(
         _step_parameter_values(declaration, model.snapshot.analysis.step_parameters, bag)
     )
     emit(declaration.step_command, step_values)
+    integrator = _emit_integrator_command(model, catalog, declaration, emit, bag)
 
     if declaration.recorder_command is not None:
         emit(declaration.recorder_command, dict(declaration.recorder_values))
@@ -775,7 +779,99 @@ def _emit_analysis_commands(
     emit(declaration.analyze_command, {})
     if declaration.save_command is not None:
         emit(declaration.save_command, dict(declaration.save_values))
-    return controls
+    return controls, integrator
+
+
+def _emit_integrator_command(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    declaration: AnalysisDefinition,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> CompiledIntegrator | None:
+    """Emit the selected integrator after the step and return its resolved metadata."""
+    selection = model.snapshot.analysis.integrator
+    supplied = model.snapshot.analysis.integrator_parameters
+    if declaration.default_integrator is None:
+        if selection is not None:
+            bag.error(
+                "lower.integrator.unsupported",
+                f"analysis procedure {declaration.key!r} does not accept an integrator",
+            )
+        if supplied:
+            bag.error(
+                "lower.integrator.unsupported",
+                f"analysis procedure {declaration.key!r} does not accept integrator parameters",
+            )
+        return None
+
+    key = selection if selection is not None else declaration.default_integrator
+    definition = catalog.integrators.get(key)
+    if definition is None:
+        bag.error("lower.integrator.unknown", f"unknown integrator {key!r}")
+        return None
+    if (
+        declaration.kind is not None
+        and str(declaration.kind) == "dynamic"
+        and not definition.implicit
+    ):
+        bag.error(
+            "lower.integrator.compatibility",
+            f"integrator {definition.key!r} cannot be used with dynamic analysis "
+            f"{declaration.key!r}",
+        )
+        return None
+
+    resolved: dict[str, object] = {}
+    known = set(definition.parameter_names)
+    for name in sorted(set(supplied) - known):
+        bag.error(
+            "lower.integrator.parameter",
+            f"unknown parameter {name!r} for integrator {definition.key!r}",
+        )
+    for parameter in definition.parameters:
+        if parameter.key in supplied:
+            value = supplied[parameter.key]
+        elif not parameter.required and parameter.default is not REQUIRED:
+            value = parameter.default
+        else:
+            bag.error(
+                "lower.integrator.parameter",
+                f"integrator {definition.key!r} requires parameter {parameter.key!r}",
+            )
+            continue
+        for problem in parameter.validate(value):
+            bag.error("lower.integrator.value", problem)
+        resolved[parameter.key] = value
+
+    for validator in definition.validators:
+        for problem in validator(resolved):
+            bag.error("lower.integrator.value", problem)
+
+    command_values: dict[str, object] = {"tag": TagRef("integrator", definition.key)}
+    changed = any(
+        parameter.key in resolved
+        and (
+            not parameter.required
+            and (parameter.default is REQUIRED or resolved[parameter.key] != parameter.default)
+        )
+        for parameter in definition.parameters
+    )
+    for parameter in definition.parameters:
+        value = resolved.get(parameter.key, REQUIRED)
+        if value is REQUIRED:
+            continue
+        if changed or parameter.required:
+            # Newmark and the GSSSS schemes consume all positional parameters once any
+            # parameter is supplied, so emit the complete resolved parameter set together.
+            command_values[parameter.key] = value
+    _materialize_optional_defaults(definition.command, command_values)
+    emit(definition.command, command_values)
+    return CompiledIntegrator(
+        key=definition.key,
+        solver_token=definition.solver_token,
+        parameters=resolved,
+    )
 
 
 def _step_parameter_values(

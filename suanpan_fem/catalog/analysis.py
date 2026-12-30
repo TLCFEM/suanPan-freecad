@@ -18,9 +18,11 @@ from ..framework.units import TIME, Quantity
 from .commands import (
     RECORDER_MODAL_COMMAND,
     SAVE_RECORDER_COMMAND,
+    STEP_DYNAMIC_COMMAND,
     STEP_FREQUENCY_COMMAND,
     STEP_STATIC_COMMAND,
 )
+from .integrators import DEFAULT_INTEGRATOR
 
 __all__ = [
     "ANALYSES",
@@ -28,6 +30,7 @@ __all__ = [
     "ANALYSIS_TYPES",
     "BANDED_STORAGE",
     "CONVERGER",
+    "DYNAMIC",
     "EIGEN",
     "FIXED_STEP_SIZE",
     "INI_STEP_SIZE",
@@ -114,6 +117,7 @@ class AnalysisDefinition:
     save_command: CommandDefinition | None = None
     save_values: Mapping[str, object] = field(default_factory=dict)
     validators: tuple[AnalysisValidator, ...] = ()
+    default_integrator: str | None = None
     description: str = ""
 
     def control(self, key: str) -> ControlDefinition | None:
@@ -377,6 +381,30 @@ LINEAR_STATIC = AnalysisDefinition(
     description="Linear static analysis using the default linear integrator",
 )
 
+DYNAMIC = AnalysisDefinition(
+    key="dynamic",
+    kind=AnalysisKind.DYNAMIC,
+    procedure="dynamic",
+    step_command=STEP_DYNAMIC_COMMAND,
+    step_time_field="time",
+    controls=(
+        FIXED_STEP_SIZE,
+        INI_STEP_SIZE,
+        MIN_STEP_SIZE,
+        MAX_STEP_SIZE,
+        MAX_SUBSTEP,
+        SPARSE_STORAGE,
+        BANDED_STORAGE,
+        SYMMETRIC_STORAGE,
+        CONVERGER,
+    ),
+    validators=(_validate_step_ranges, _validate_storage),
+    analyze_command=ANALYZE_COMMAND,
+    exit_command=EXIT_COMMAND,
+    default_integrator=DEFAULT_INTEGRATOR,
+    description="Implicit dynamic time integration",
+)
+
 MODAL_RECORDER_TAG = 1
 """Solver tag of the modal recorder, which also names its ``R<tag>-Modal.h5`` file."""
 
@@ -407,6 +435,7 @@ EIGEN = AnalysisDefinition(
 ANALYSES: dict[str, AnalysisDefinition] = {
     LINEAR_STATIC.key: LINEAR_STATIC,
     EIGEN.key: EIGEN,
+    DYNAMIC.key: DYNAMIC,
 }
 
 ANALYSIS_PROCEDURES: dict[str, str] = {

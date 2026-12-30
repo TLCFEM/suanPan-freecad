@@ -219,8 +219,12 @@ def test_analysis_configuration_catalog() -> None:
     assert controls["sparse_mat"].default["value"] is False
     assert controls["band_mat"].default["value"] is True
     assert controls["symm_mat"].default["value"] is False
-    assert ANALYSIS_PROCEDURES == {"static": "linear_static", "frequency": "eigen"}
-    assert ANALYSIS_TYPES == ("static", "frequency")
+    assert ANALYSIS_PROCEDURES == {
+        "static": "linear_static",
+        "frequency": "eigen",
+        "dynamic": "dynamic",
+    }
+    assert ANALYSIS_TYPES == ("static", "frequency", "dynamic")
 
     eigen = CATALOG.analysis("eigen")
     assert eigen.kind is AnalysisKind.EIGEN
@@ -237,6 +241,35 @@ def test_analysis_configuration_catalog() -> None:
         "band_mat",
         "symm_mat",
     }
+
+    dynamic = CATALOG.analysis("dynamic")
+    assert dynamic.kind is AnalysisKind.DYNAMIC
+    assert dynamic.procedure == "dynamic"
+    assert dynamic.step_command.tokens == ("step", "dynamic")
+    assert dynamic.step_time_field == "time"
+    assert dynamic.default_integrator == "newmark"
+    assert {control.key for control in dynamic.controls} == set(controls)
+
+
+def test_integrator_catalog_declarations() -> None:
+    newmark = CATALOG.integrator("newmark")
+    assert newmark.solver_token == "Newmark"
+    assert newmark.command.tokens == ("integrator", "Newmark")
+    assert newmark.command.tag_namespace == "integrator"
+    assert newmark.parameter_names == ("alpha", "beta")
+    assert newmark.parameter("alpha").default == 0.25
+    assert newmark.parameter("beta").default == 0.5
+
+    for key, token in (("gssss_u0", "GSSSSU0"), ("gssss_v0", "GSSSSV0")):
+        integrator = CATALOG.integrator(key)
+        assert integrator.solver_token == token
+        assert integrator.command.tokens == ("integrator", token)
+        assert integrator.parameter_names == ("r1", "r2", "r3")
+        assert all(integrator.parameter(name).required for name in ("r1", "r2", "r3"))
+
+    optimal = CATALOG.integrator("gssss_optimal")
+    assert optimal.solver_token == "GSSSSOptimal"
+    assert optimal.parameter("radius").default == 0.5
 
 
 def test_matrix_storage_switches() -> None:

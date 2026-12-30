@@ -9,7 +9,13 @@ from typing import TYPE_CHECKING
 from ..amplitude import amplitude_relative_path
 from ..fields import CommandEntity
 from ..identity import OriginRef
-from ..model import CompiledModal, CompiledOutput, ResolvedModel, source_mesh_fingerprint
+from ..model import (
+    CompiledIntegrator,
+    CompiledModal,
+    CompiledOutput,
+    ResolvedModel,
+    source_mesh_fingerprint,
+)
 from ..units import AREA, DENSITY, DIMENSIONLESS, LENGTH, PRESSURE, TIME, Quantity
 
 __all__ = ["MANIFEST_SCHEMA_VERSION", "build_manifest"]
@@ -31,6 +37,7 @@ def build_manifest(
     catalog: CapabilityCatalog,
     *,
     modal: CompiledModal | None = None,
+    integrator: CompiledIntegrator | None = None,
     input_filename: str = "model.supan",
 ) -> dict[str, object]:
     """Build the complete, JSON-serializable run manifest."""
@@ -189,6 +196,16 @@ def build_manifest(
             "dimension": model.dimension,
             "nlgeom": bool(snapshot.analysis.nlgeom),
             "controls": {key: _serialize_value(value) for key, value in controls.items()},
+            "integrator": None
+            if integrator is None
+            else {
+                "key": integrator.key,
+                "type": integrator.solver_token,
+                "tag": tag_of("integrator", integrator.key),
+                "parameters": {
+                    key: _serialize_value(value) for key, value in integrator.parameters.items()
+                },
+            },
             "modal": None
             if modal is None
             else {

@@ -107,7 +107,9 @@ def validate(
             )
 
     declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
-    is_eigen = declaration is not None and str(declaration.kind) == "eigen"
+    analysis_kind = str(declaration.kind) if declaration is not None else None
+    is_eigen = analysis_kind == "eigen"
+    is_dynamic = analysis_kind == "dynamic"
 
     if not model.outputs and not is_eigen:
         bag.warning(
@@ -115,7 +117,9 @@ def validate(
             "no result outputs were requested; the run will not produce a dataset",
         )
     if is_eigen:
-        _check_eigen_mass(model, bag)
+        _check_mass_density(model, bag, code="validate.eigen.density", analysis="frequency")
+    if is_dynamic:
+        _check_mass_density(model, bag, code="validate.dynamic.density", analysis="dynamic")
 
     _check_amplitudes(model, bag)
     _check_fully_constrained(model, catalog, mesh_cells, bag)
@@ -173,14 +177,20 @@ def _check_amplitudes(model: ResolvedModel, bag: DiagnosticBag) -> None:
             )
 
 
-def _check_eigen_mass(model: ResolvedModel, bag: DiagnosticBag) -> None:
-    """Require a positive mass density for every material in an eigen analysis."""
+def _check_mass_density(
+    model: ResolvedModel,
+    bag: DiagnosticBag,
+    *,
+    code: str,
+    analysis: str,
+) -> None:
+    """Require a positive mass density for every material in a mass-bearing analysis."""
     for material in model.materials:
         raw = material.parameters.get("density")
         if raw is None:
             bag.error(
-                "validate.eigen.density",
-                f"material {material.id!r} has no density; a frequency analysis needs a "
+                code,
+                f"material {material.id!r} has no density; a {analysis} analysis needs a "
                 "positive mass density",
                 hint="set the material Density property",
             )
@@ -190,14 +200,14 @@ def _check_eigen_mass(model: ResolvedModel, bag: DiagnosticBag) -> None:
             mass = float(value)
         except (TypeError, ValueError):
             bag.error(
-                "validate.eigen.density",
+                code,
                 f"material {material.id!r} has a non-numeric density {raw!r}",
             )
             continue
         if mass <= 0.0:
             bag.error(
-                "validate.eigen.density",
-                f"material {material.id!r} has non-positive density {mass!r}; a frequency "
+                code,
+                f"material {material.id!r} has non-positive density {mass!r}; a {analysis} "
                 "analysis needs a positive mass density",
             )
 

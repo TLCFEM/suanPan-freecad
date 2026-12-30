@@ -20,6 +20,7 @@ __all__ = [
     "AuxiliaryFile",
     "CellRecord",
     "CompilationResult",
+    "CompiledIntegrator",
     "CompiledModal",
     "CompiledModel",
     "CompiledOutput",
@@ -255,6 +256,8 @@ class AnalysisSettings:
     values keyed by catalog control names, so procedures can add controls without changing the
     snapshot shape. ``nlgeom`` requests geometrically nonlinear kinematics; it defaults to off so
     every formulation runs in the linear small-strain regime unless explicitly opted in.
+    ``integrator`` selects a dynamic integrator key and ``integrator_parameters`` carries its
+    declared parameter values; procedures with no declared integrator reject both.
     """
 
     procedure: str
@@ -264,6 +267,8 @@ class AnalysisSettings:
     nlgeom: bool = False
     step_time: Quantity = field(default_factory=lambda: Quantity(1.0, TIME))
     step_parameters: Mapping[str, object] = field(default_factory=dict)
+    integrator: str | None = None
+    integrator_parameters: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -411,6 +416,15 @@ class CompiledModal:
 
 
 @dataclass(frozen=True, slots=True)
+class CompiledIntegrator:
+    """The selected time integrator and its fully resolved parameters."""
+
+    key: str
+    solver_token: str
+    parameters: Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True)
 class CompiledModel:
     """The resolved model after tag allocation and command construction."""
 
@@ -422,6 +436,7 @@ class CompiledModel:
     controls: Mapping[str, object] = field(default_factory=dict)
     modal: CompiledModal | None = None
     auxiliary_files: tuple[AuxiliaryFile, ...] = ()
+    integrator: CompiledIntegrator | None = None
 
     def tag_of(self, namespace: str, key: str) -> int:
         """Return an allocated tag by namespace and stable key."""

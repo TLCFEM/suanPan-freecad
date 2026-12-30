@@ -87,7 +87,9 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   solids, and line elements advertise `U`, `S`, and `E`. Only fields verified in the solver
   regression suite are advertised by the catalog.
 - **Alternative membranes.** `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, and `QE2` are available as
-  non-default formulations for planar face meshes; the default remains `CP3`/`CP4`. `GCMQ`
+  non-default formulations for planar face meshes; the default remains `CP3`/`CP4`. Select one with
+  the solver's `MembraneFormulation` property, which defaults to `default`; the drilling
+  formulations (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`) add the `ROTZ` degree of freedom. `GCMQ`
   accepts an optional integration scheme (`I` for Irons, `G` for Gauss, or `L` for Lobatto,
   default `I`). The solver exposes `SGCMQ` through its Irons-integration token `SGCMQI`. These
   elements do not support pressure loads.
@@ -356,8 +358,9 @@ only emits linear `*ELASTIC` material cards and does not support hyperelastic in
    spatial beam orientation.
 2. Add the solver with **suanPan → Create suanPan solver**.
 3. Choose `AnalysisType`, `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `LineBehavior`
-   (`beam` or `truss`), `nlgeom` (off by default), the step and solver controls, and the exported
-   fields in the solver's `Output` property.
+   (`beam` or `truss`), `MembraneFormulation` (default or an alternative catalog membrane),
+   `nlgeom` (off by default), the step and solver controls, and the exported fields in the
+   solver's `Output` property.
 4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
    directory, live solver output, elapsed time, and diagnostics. To inspect or share the generated
    model without solving, use **suanPan → Export suanPan model input**. FreeCAD's standard

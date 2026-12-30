@@ -7,6 +7,7 @@ from pathlib import Path
 from femsolver import run, solverbase
 
 from ...catalog.analysis import ANALYSIS_TYPES
+from ...catalog.formulations import FORMULATIONS
 from ...catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES
 from . import tasks
 
@@ -15,6 +16,7 @@ __all__ = [
     "EIGEN_MODE_TYPES",
     "INTEGRATOR_TYPES",
     "LINE_BEHAVIORS",
+    "MEMBRANE_FORMULATIONS",
     "MODEL_SPACES",
     "OUTPUT_REQUESTS",
     "Proxy",
@@ -24,6 +26,10 @@ __all__ = [
 
 MODEL_SPACES = ("3D", "plane stress", "plane strain")
 LINE_BEHAVIORS = ("beam", "truss")
+MEMBRANE_FORMULATIONS = (
+    "default",
+    *sorted(key for key in FORMULATIONS if key.startswith("membrane.")),
+)
 OUTPUT_REQUESTS = ("U", "S", "U,S", "U,S,E")
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
 
@@ -140,6 +146,14 @@ class Proxy(solverbase.Proxy):
             "two-node trusses",
             LINE_BEHAVIORS,
             LINE_BEHAVIORS[0],
+        )
+        _ensure_enum(
+            obj,
+            "MembraneFormulation",
+            "Element formulation for planar face meshes in plane stress or plane strain; "
+            "default selects CP3 or CP4 by topology",
+            MEMBRANE_FORMULATIONS,
+            MEMBRANE_FORMULATIONS[0],
         )
         _ensure_bool(
             obj,

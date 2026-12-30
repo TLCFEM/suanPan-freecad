@@ -9,6 +9,7 @@ from femmesh import meshsetsgetter
 from femtools import femutils, membertools
 
 from ...catalog.analysis import ANALYSIS_PROCEDURES, storage_controls
+from ...catalog.formulations import FORMULATIONS, FormulationDefinition
 from ...catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATORS
 from ...framework.diagnostics import DiagnosticBag
 from ...framework.fields import ValueType
@@ -18,6 +19,7 @@ from ...framework.model import (
     AnalysisSettings,
     DocumentIdentity,
     DocumentSnapshot,
+    FormulationAssignment,
     OutputRequest,
     OutputStrategy,
     SolverPreferences,
@@ -132,7 +134,14 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
     model_space, analysis_dimension = _analysis_space(
         solver, extraction, bag, document_id, mesh_obj
     )
-    active_dofs = _active_dofs(extraction, analysis_dimension, line_behavior)
+    membrane_formulation = _membrane_formulation(
+        solver, extraction, analysis_dimension, line_behavior, document_id, bag
+    )
+    active_dofs = (
+        membrane_formulation.traits.nodal_dofs
+        if membrane_formulation is not None
+        else _active_dofs(extraction, analysis_dimension, line_behavior)
+    )
     plane_type = None
     if analysis_dimension == 2:
         plane_type = 1 if model_space == "plane strain" else 0
@@ -192,10 +201,21 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
     )
     members = _member_records(analysis, document_id, solver, bag)
 
+    formulation_assignments: tuple[FormulationAssignment, ...] = ()
+    if membrane_formulation is not None and solver is not None:
+        origin = _origin(document_id, solver)
+        formulation_assignments = (
+            FormulationAssignment(
+                EntityRef("formulation", str(getattr(solver, "Name", "solver")), origin),
+                membrane_formulation.key,
+                cell_ids,
+                origin,
+            ),
+        )
     snapshot = DocumentSnapshot(
         DocumentIdentity(document_id, str(getattr(document, "Label", "")), _host_version()),
         snapshot_mesh,
-        (),
+        formulation_assignments,
         material_assignments,
         section_assignments,
         supports,
@@ -241,6 +261,69 @@ def _analysis_space(
 def _line_behavior(solver: object | None) -> str:
     raw = getattr(solver, "LineBehavior", None) if solver is not None else None
     return str(raw) if raw in _LINE_BEHAVIORS else "beam"
+
+
+def _membrane_formulation(
+    solver: object | None,
+    extraction: mesh.MeshExtraction,
+    analysis_dimension: int,
+    line_behavior: str,
+    document: str,
+    bag: DiagnosticBag,
+) -> FormulationDefinition | None:
+    raw = getattr(solver, "MembraneFormulation", None) if solver is not None else None
+    if raw in (None, "", "default"):
+        return None
+    origin = _origin(document, solver)
+    if _is_line(extraction) or extraction.dimension != 2 or analysis_dimension != 2:
+        bag.error(
+            "freecad.formulation.membrane",
+            f"MembraneFormulation {raw!r} requires a planar face mesh in plane stress or "
+            "plane strain",
+            origin,
+        )
+        return None
+    requested = str(raw)
+    definition = FORMULATIONS.get(requested)
+    if definition is None or not definition.key.startswith("membrane."):
+        lowered = requested.lower()
+        definition = next(
+            (
+                candidate
+                for candidate in FORMULATIONS.values()
+                if candidate.key.startswith("membrane.")
+                and lowered
+                in {
+                    candidate.key.lower(),
+                    candidate.key.split(".", 1)[1].lower(),
+                    candidate.command.tokens[-1].lower(),
+                }
+            ),
+            None,
+        )
+    if definition is None:
+        bag.error(
+            "freecad.formulation.unknown",
+            f"MembraneFormulation {raw!r} is not a membrane formulation",
+            origin,
+        )
+        return None
+    mismatched = sorted(
+        {
+            cell.topology_key
+            for cell in extraction.snapshot.cells
+            if cell.topology_key != definition.traits.topology_key
+        }
+    )
+    if mismatched:
+        bag.error(
+            "freecad.formulation.topology",
+            f"MembraneFormulation {definition.key!r} requires {definition.traits.topology_key!r} "
+            f"cells, but the mesh contains {', '.join(mismatched)}",
+            origin,
+        )
+        return None
+    return definition
 
 
 def _is_line(extraction: mesh.MeshExtraction) -> bool:

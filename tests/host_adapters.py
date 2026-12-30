@@ -236,6 +236,10 @@ def _check_solver_properties() -> None:
         _check(solver.AnalysisType == "static", "unexpected default AnalysisType")
         _check(solver.ModelSpace == "3D", "ModelSpace must default to 3D")
         _check(solver.LineBehavior == "beam", "LineBehavior must default to beam")
+        _check(
+            solver.MembraneFormulation == "default",
+            "MembraneFormulation must default to the catalog default",
+        )
         _check(solver.nlgeom is False, "nlgeom must default to False")
         _check(solver.StepTime == 1.0, "StepTime must default to one second")
         _check(solver.FixedStepSize is False, "FixedStepSize must default to False")
@@ -743,6 +747,43 @@ def _check_shell_and_quadratic_extraction() -> None:
         codes = {item.code for item in diagnostics}
         _check("freecad.model_space.mesh" in codes, "inconsistent model space was not reported")
         _check(snapshot.analysis.dimension == 3, "inconsistent model space must keep solid 3D")
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
+def _check_membrane_formulation_selection() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
+
+    document, analysis = _face_document("quad4", model_space="plane stress")
+    try:
+        solver = next(obj for obj in analysis.Group if obj.TypeId == "Fem::FemSolverObjectPython")
+        solver.MembraneFormulation = "membrane.sgcmq"
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "SGCMQ extraction diagnostics")
+        _check(len(snapshot.formulations) == 1, "SGCMQ selection was not extracted")
+        assignment = snapshot.formulations[0]
+        _check(
+            assignment.formulation_key == "membrane.sgcmq",
+            "SGCMQ selection has the wrong formulation key",
+        )
+        _check(
+            snapshot.supports[0].active_dofs == ("UX", "UY", "ROTZ"),
+            "SGCMQ must add the drilling DOF",
+        )
+        compilation = compile_snapshot(snapshot, CATALOG)
+        lines = compilation.deck.splitlines()
+        _check(
+            any(line.startswith("element SGCMQI ") for line in lines),
+            "SGCMQ selection did not emit SGCMQI",
+        )
+        _check(
+            any(line.startswith("fix ") and line.split()[2] == "E" for line in lines),
+            "SGCMQ fixed support lost its complete-fix marker",
+        )
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -2238,6 +2279,7 @@ def main() -> int:
         _check_eigen_configuration()
         _check_dynamic_configuration()
         _check_shell_and_quadratic_extraction()
+        _check_membrane_formulation_selection()
         _check_nonlinear_material_extraction()
         _check_line_extraction()
         _check_mooney_example()

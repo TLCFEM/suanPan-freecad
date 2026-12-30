@@ -19,6 +19,7 @@ from suanpan_fem.framework.model import (
     ConstraintTerm,
     DocumentSnapshot,
     DofValue,
+    FormulationAssignment,
     LoadCondition,
     MaterialAssignment,
     MeshSnapshot,
@@ -1564,3 +1565,30 @@ def test_mesh_identity_must_be_unambiguous(kind, duplicate):
     with pytest.raises(DiagnosticError) as info:
         compile_snapshot(replace(snapshot, mesh=mesh), CATALOG)
     assert f"validate.{kind}.{duplicate}" in {item.code for item in info.value.diagnostics}
+
+
+@pytest.mark.parametrize(("dof", "token"), [("UX", "1"), ("UY", "2"), ("ROTZ", "6")])
+def test_penalty_support_is_a_constraint_not_a_displacement_load(dof, token):
+    assignment = FormulationAssignment(ref("formulation", "1"), "membrane.sgcmq", ("1",), ORIGIN)
+    base = replace(quad4_snapshot(), formulations=(assignment,))
+    support = replace(
+        base.supports[0],
+        kind="penalty",
+        dofs=(DofValue(dof, 0.0),),
+        active_dofs=("UX", "UY", "ROTZ"),
+    )
+    result = compile_snapshot(replace(base, supports=(support,)), CATALOG)
+    assert f"penaltybc 1 {token} 1 2" in result.deck.splitlines()
+    assert "displacement " not in result.deck
+    assert "cload 1 " in result.deck
+
+
+@pytest.mark.parametrize(("value", "amplitude"), [(0.001, None), (0.0, "ramp")])
+def test_penalty_support_rejects_prescribed_motion(value, amplitude):
+    base = hexa8_snapshot()
+    support = replace(
+        base.supports[0], kind="penalty", dofs=(DofValue("UX", value),), amplitude=amplitude
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(replace(base, supports=(support,)), CATALOG)
+    assert "lower.support.penalty" in {item.code for item in info.value.diagnostics}

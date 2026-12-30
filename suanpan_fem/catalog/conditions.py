@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..framework.fields import CommandDefinition
 from .commands import CLOAD_COMMAND, DISPLACEMENT_COMMAND, FIX_COMMAND
@@ -13,6 +13,7 @@ __all__ = [
     "DOF_TOKEN",
     "FIXED",
     "NODAL_FORCE",
+    "PENALTY",
     "PRESCRIBED_DISPLACEMENT",
     "SURFACE_PRESSURE",
     "ConditionDefinition",
@@ -59,6 +60,12 @@ FIXED = ConditionDefinition(
     description="Fixed support",
 )
 
+PENALTY = ConditionDefinition(
+    key="penalty",
+    command=replace(FIX_COMMAND, key="constraint.penalty", tokens=("penaltybc",)),
+    description="Zero restraint enforced with the solver penalty method",
+)
+
 PRESCRIBED_DISPLACEMENT = ConditionDefinition(
     key="prescribed_displacement",
     command=DISPLACEMENT_COMMAND,
@@ -79,7 +86,7 @@ SURFACE_PRESSURE = ConditionDefinition(
 
 CONDITIONS: dict[str, ConditionDefinition] = {
     condition.key: condition
-    for condition in (FIXED, PRESCRIBED_DISPLACEMENT, NODAL_FORCE, SURFACE_PRESSURE)
+    for condition in (FIXED, PENALTY, PRESCRIBED_DISPLACEMENT, NODAL_FORCE, SURFACE_PRESSURE)
 }
 
 

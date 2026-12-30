@@ -209,6 +209,12 @@ class Proxy(solverbase.Proxy):
             "Store only the symmetric part of the system matrix",
             False,
         )
+        _ensure_bool(
+            obj,
+            "PenaltyZeroDisplacements",
+            "Enforce constant zero displacement and rotation supports with penalty constraints",
+            False,
+        )
         _ensure_float(
             obj,
             "ConvergenceTolerance",

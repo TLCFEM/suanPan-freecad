@@ -182,11 +182,10 @@ class DofValue:
 
 @dataclass(frozen=True, slots=True)
 class SupportCondition:
-    """A fixed or prescribed-displacement condition on mesh nodes.
+    """A fixed, penalty or prescribed-displacement condition on mesh nodes.
 
-    ``dofs`` lists the constrained degrees of freedom. A fixed condition carries a zero value for
-    every constrained degree of freedom; a prescribed-displacement condition carries the imposed
-    value. ``active_dofs`` records which structural degrees of freedom exist at the selected nodes
+    Fixed and penalty supports constrain each listed degree of freedom to zero. A prescribed
+    displacement carries the imposed value. ``active_dofs`` records the DOFs at the selected nodes
     so partial supports can be lowered without inventing rotational constraints on solid nodes.
     """
 

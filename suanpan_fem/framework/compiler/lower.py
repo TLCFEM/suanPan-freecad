@@ -409,12 +409,22 @@ def _emit_support_commands(
     bag: DiagnosticBag,
 ) -> None:
     ledger = _ConstraintLedger()
-    fixed_definition = catalog.condition("fixed").command
     displacement_definition = catalog.condition("prescribed_displacement").command
 
     for support in model.snapshot.supports:
-        if support.kind == "fixed":
-            _emit_fixed(model, catalog, support, fixed_definition, ledger, emit, bag)
+        if support.kind in {"fixed", "penalty"}:
+            if support.kind == "penalty" and (
+                support.amplitude is not None or any(dof.value != 0 for dof in support.dofs)
+            ):
+                bag.error(
+                    "lower.support.penalty",
+                    "penalty supports require constant zero values",
+                    support.origin,
+                )
+                continue
+            _emit_fixed(
+                model, catalog, support, catalog.condition(support.kind).command, ledger, emit, bag
+            )
         elif support.kind == "prescribed_displacement":
             _emit_prescribed(model, catalog, support, displacement_definition, ledger, emit, bag)
         else:

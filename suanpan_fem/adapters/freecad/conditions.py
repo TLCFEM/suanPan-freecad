@@ -101,6 +101,8 @@ def extract_supports(
     mesh: MeshSnapshot,
     active_dofs: Sequence[str],
     document: str,
+    *,
+    penalty_zero: bool = False,
 ) -> tuple[tuple[SupportCondition, ...], tuple[AmplitudeDefinition, ...], tuple]:
     """Convert FreeCAD fixed and displacement constraints into framework supports."""
     bag = DiagnosticBag()
@@ -149,10 +151,11 @@ def extract_supports(
         if not values:
             continue
         amplitude = _extract_amplitude(obj, document, bag, amplitudes)
+        penalty = penalty_zero and amplitude is None and all(item.value == 0 for item in values)
         supports.append(
             SupportCondition(
                 EntityRef("support", str(getattr(obj, "Name", index)), _origin(document, obj)),
-                "prescribed_displacement",
+                "penalty" if penalty else "prescribed_displacement",
                 nodes,
                 tuple(values),
                 _origin(document, obj),

@@ -241,6 +241,7 @@ def _check_solver_properties() -> None:
             "MembraneFormulation must default to the catalog default",
         )
         _check(solver.nlgeom is False, "nlgeom must default to False")
+        _check(not solver.PenaltyZeroDisplacements, "penalty restraints must be opt-in")
         _check(solver.StepTime == 1.0, "StepTime must default to one second")
         _check(solver.FixedStepSize is False, "FixedStepSize must default to False")
         _check(solver.InitialStepSize == 0.0, "InitialStepSize must default to the step time")
@@ -1193,7 +1194,9 @@ def _check_cdp_example() -> None:
         _check(solver.MaxIterations == 20, "CDP example maximum iterations must be 20")
         mesh = document.getObject("Mesh")
         _check(mesh is not None, "CDP example has no mesh")
-        _check(mesh.FemMesh.FaceCount > 0, "CDP example mesh has no face elements")
+        _check(solver.PenaltyZeroDisplacements, "CDP example requires penalty supports")
+        _check(mesh.FemMesh.NodeCount == 1097, "CDP reference mesh node count")
+        _check(mesh.FemMesh.FaceCount == 1024, "CDP reference mesh face count")
         _check(mesh.FemMesh.VolumeCount == 0, "CDP example mesh must be planar")
         _check(
             all(len(mesh.FemMesh.getElementNodes(fid)) == 4 for fid in mesh.FemMesh.Faces),
@@ -1273,8 +1276,8 @@ def _check_cdp_example() -> None:
         supports = {}
         for support in snapshot.supports:
             _check(
-                support.kind == "prescribed_displacement",
-                "CDP example supports must be prescribed displacements",
+                support.kind == ("prescribed_displacement" if support.amplitude else "penalty"),
+                "CDP supports must separate restraints from displacement control",
             )
             _check(len(support.dofs) == 1, "CDP example support must prescribe one DOF")
             dof = support.dofs[0]
@@ -1390,6 +1393,43 @@ def _check_cdp_example() -> None:
             not any(line.startswith("element CP4 ") for line in lines),
             "CDP example deck unexpectedly emitted CP4 elements",
         )
+        # Digests of the manual's node_f.supan (mm, six decimals) and element_f.supan
+        # (element id and four node ids), in ascending tag order.
+        nodes = sorted(compilation.manifest["nodes"], key=lambda item: item["tag"])
+        cells = sorted(compilation.manifest["cells"], key=lambda item: item["tag"])
+        geometry = "".join(
+            f"{item['tag']} {item['coordinates'][0] * 1000:.6f} "
+            f"{item['coordinates'][1] * 1000:.6f}\n"
+            for item in nodes
+        )
+        topology = "".join(
+            " ".join(map(str, [item["tag"], *item["connectivity"]])) + "\n" for item in cells
+        )
+        _check(
+            hashlib.sha256(geometry.encode()).hexdigest()
+            == "8108b17fbda349f4479517e545f97f8d069e9ef269bbbda64de6465e4db27ad6",
+            "CDP node coordinates differ from the reference",
+        )
+        _check(
+            hashlib.sha256(topology.encode()).hexdigest()
+            == "70ce6da356698947c99238a4334171a3f1b46f3470aa748c6e1d5ffce2a12ad1",
+            "CDP connectivity differs from the reference",
+        )
+        restraints = [line.split() for line in lines if line.startswith("penaltybc ")]
+        _check(
+            {row[2]: len(row) - 3 for row in restraints} == {"6": 98, "2": 33, "1": 17}
+            and len(restraints) == 3,
+            "CDP penalty edge coverage",
+        )
+        _check(len(supports["UX", "LeftUpperHorizontal"][1]) == 17, "CDP left edge coverage")
+        _check(len(supports["UY", "TopVertical"][1]) == 33, "CDP top edge coverage")
+        _check(
+            sum(line.startswith("displacement ") for line in lines) == 2,
+            "only two imposed movements",
+        )
+        _check(
+            not any(line.startswith("criterion ") for line in lines), "unexpected element removal"
+        )
         for expected_line in (
             "step static 1 2",
             "set fixed_step_size true",
@@ -1439,6 +1479,24 @@ def _check_cdp_example() -> None:
         _check(
             auxiliary.get("amplitudes/TopVertical.txt") == "0 0\n1 0\n2 1\n",
             "CDP example top amplitude file changed",
+        )
+
+        # A zero-valued motion with an explicit amplitude remains displacement-controlled.
+        document.TopVertical.yDisplacement = 0.0
+        changed, diagnostics = extract_snapshot(document, document.Analysis)
+        _check(not diagnostics, "zero-amplitude motion extraction failed")
+        top = next(item for item in changed.supports if item.amplitude == "TopVertical")
+        _check(
+            top.kind == "prescribed_displacement" and top.dofs[0].value == 0.0,
+            "the penalty option changed a tabular motion",
+        )
+        solver.PenaltyZeroDisplacements = False
+        legacy, diagnostics = extract_snapshot(document, document.Analysis)
+        _check(
+            not diagnostics
+            and len(legacy.supports) == 5
+            and all(item.kind == "prescribed_displacement" for item in legacy.supports),
+            "disabling penalty enforcement changed the default displacement behavior",
         )
     finally:
         FreeCAD.closeDocument(document.Name)

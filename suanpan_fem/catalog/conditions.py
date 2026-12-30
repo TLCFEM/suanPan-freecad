@@ -16,6 +16,7 @@ __all__ = [
     "PRESCRIBED_DISPLACEMENT",
     "SURFACE_PRESSURE",
     "ConditionDefinition",
+    "dof_name",
     "dof_token",
 ]
 
@@ -26,6 +27,20 @@ DOF_TOKEN: Mapping[str, str] = {
     "ROTX": "4",
     "ROTY": "5",
     "ROTZ": "6",
+}
+
+_DOF_ALIASES: Mapping[str, str] = {
+    **{name.upper(): name for name in DOF_TOKEN},
+    **{token: name for name, token in DOF_TOKEN.items()},
+    "U1": "UX",
+    "U2": "UY",
+    "U3": "UZ",
+    "U4": "ROTX",
+    "U5": "ROTY",
+    "U6": "ROTZ",
+    "UR1": "ROTX",
+    "UR2": "ROTY",
+    "UR3": "ROTZ",
 }
 
 
@@ -74,3 +89,12 @@ def dof_token(dof: str) -> str:
         return DOF_TOKEN[dof]
     except KeyError as error:
         raise KeyError(f"unsupported degree of freedom {dof!r}") from error
+
+
+def dof_name(token: str) -> str:
+    """Return the canonical framework degree-of-freedom name for a solver or host token."""
+    text = str(token).strip().upper()
+    try:
+        return _DOF_ALIASES[text]
+    except KeyError as error:
+        raise KeyError(f"unsupported degree of freedom {token!r}") from error

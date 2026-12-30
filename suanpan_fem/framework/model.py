@@ -20,10 +20,13 @@ __all__ = [
     "AuxiliaryFile",
     "CellRecord",
     "CompilationResult",
+    "CompiledConstraint",
     "CompiledIntegrator",
     "CompiledModal",
     "CompiledModel",
     "CompiledOutput",
+    "ConstraintCondition",
+    "ConstraintTerm",
     "DocumentIdentity",
     "DocumentSnapshot",
     "DofValue",
@@ -221,6 +224,30 @@ class SurfaceLoad:
 
 
 @dataclass(frozen=True, slots=True)
+class ConstraintTerm:
+    """One weighted degree-of-freedom term of a generic constraint."""
+
+    node_id: str
+    dof: str
+    weight: float
+
+
+@dataclass(frozen=True, slots=True)
+class ConstraintCondition:
+    """A generic host-independent constraint definition.
+
+    ``kind`` selects a catalog constraint declaration and ``parameters`` carries its declared
+    generic parameter values. An optional ``amplitude`` names a tabular amplitude definition.
+    """
+
+    id: EntityRef
+    kind: str
+    parameters: Mapping[str, object]
+    origin: OriginRef
+    amplitude: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class LoadCondition:
     """A group of loads sharing one source object and provenance kind."""
 
@@ -307,6 +334,7 @@ class DocumentSnapshot:
     members: tuple[AnalysisMemberRecord, ...] = ()
     orientations: tuple[OrientationAssignment, ...] = ()
     amplitudes: tuple[AmplitudeDefinition, ...] = ()
+    constraints: tuple[ConstraintCondition, ...] = ()
 
 
 # --------------------------------------------------------------------------------------------------
@@ -425,6 +453,23 @@ class CompiledIntegrator:
 
 
 @dataclass(frozen=True, slots=True)
+class CompiledConstraint:
+    """A generic constraint lowered with fully resolved parameters."""
+
+    id: str
+    kind: str
+    solver_token: str
+    parameters: Mapping[str, object]
+    origin: OriginRef
+    amplitude: str | None = None
+
+    @property
+    def key(self) -> str:
+        """Return the declared constraint kind."""
+        return self.kind
+
+
+@dataclass(frozen=True, slots=True)
 class CompiledModel:
     """The resolved model after tag allocation and command construction."""
 
@@ -437,6 +482,7 @@ class CompiledModel:
     modal: CompiledModal | None = None
     auxiliary_files: tuple[AuxiliaryFile, ...] = ()
     integrator: CompiledIntegrator | None = None
+    constraints: tuple[CompiledConstraint, ...] = ()
 
     def tag_of(self, namespace: str, key: str) -> int:
         """Return an allocated tag by namespace and stable key."""

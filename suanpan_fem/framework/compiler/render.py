@@ -196,9 +196,57 @@ def _render_value(
         return " ".join(format_number(item) for item in components)
     if kind is ValueType.DOF_SELECTION:
         return " ".join(str(item) for item in value)
+    if kind is ValueType.MATRIX:
+        if not isinstance(value, tuple | list):
+            bag.error(
+                "render.value.matrix",
+                f"field {declaration.key!r} is not a matrix of rows",
+                entity.origin,
+            )
+            return None
+        rendered: list[str] = []
+        for row in value:
+            if not isinstance(row, tuple | list):
+                bag.error(
+                    "render.value.matrix",
+                    f"field {declaration.key!r} matrix rows must be sequences",
+                    entity.origin,
+                )
+                return None
+            for item in row:
+                text = _render_matrix_item(item, declaration, tag_lookup, bag, entity)
+                if text is None:
+                    return None
+                rendered.append(text)
+        return " ".join(rendered)
     bag.error(
         "render.value.unsupported",
         f"field {declaration.key!r} uses unsupported value type {kind.value!r}",
+        entity.origin,
+    )
+    return None
+
+
+def _render_matrix_item(
+    item: object,
+    declaration: FieldDefinition,
+    tag_lookup: TagLookup,
+    bag: DiagnosticBag,
+    entity: CommandEntity,
+) -> str | None:
+    if isinstance(item, TagRef):
+        return str(tag_lookup(item.namespace, item.key))
+    if isinstance(item, Quantity):
+        return format_number(item.value)
+    if isinstance(item, bool):
+        return "1" if item else "0"
+    if isinstance(item, int | float):
+        return format_number(item)
+    if isinstance(item, str):
+        return item
+    bag.error(
+        "render.value.matrix",
+        f"field {declaration.key!r} contains an unsupported matrix item",
         entity.origin,
     )
     return None

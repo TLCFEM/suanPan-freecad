@@ -10,9 +10,11 @@ from ..amplitude import amplitude_relative_path
 from ..fields import CommandEntity
 from ..identity import OriginRef
 from ..model import (
+    CompiledConstraint,
     CompiledIntegrator,
     CompiledModal,
     CompiledOutput,
+    ConstraintTerm,
     ResolvedModel,
     source_mesh_fingerprint,
 )
@@ -38,6 +40,7 @@ def build_manifest(
     *,
     modal: CompiledModal | None = None,
     integrator: CompiledIntegrator | None = None,
+    constraints: tuple[CompiledConstraint, ...] = (),
     input_filename: str = "model.supan",
 ) -> dict[str, object]:
     """Build the complete, JSON-serializable run manifest."""
@@ -138,6 +141,22 @@ def build_manifest(
         for amplitude in snapshot.amplitudes
     ]
 
+    constraint_entries = [
+        {
+            "tag": tag_of("constraint", constraint.id),
+            "id": constraint.id,
+            "framework_id": constraint.id,
+            "kind": constraint.kind,
+            "solver_token": constraint.solver_token,
+            "amplitude": constraint.amplitude,
+            "parameters": {
+                key: _serialize_value(value) for key, value in constraint.parameters.items()
+            },
+            "origin": _origin(constraint.origin),
+        }
+        for constraint in constraints
+    ]
+
     output_entries = []
     for output in outputs:
         declaration = catalog.output(output.key)
@@ -236,6 +255,7 @@ def build_manifest(
         "sections": section_entries,
         "orientations": orientation_entries,
         "amplitudes": amplitude_entries,
+        "constraints": constraint_entries,
         "outputs": output_entries,
         "vtk": {
             "cell_types": vtk_cell_types,
@@ -279,6 +299,12 @@ def _origin(origin: OriginRef) -> dict[str, object]:
 
 
 def _serialize_value(value: object) -> object:
+    if isinstance(value, ConstraintTerm):
+        return {
+            "node": value.node_id,
+            "dof": value.dof,
+            "weight": value.weight,
+        }
     if isinstance(value, Quantity):
         return {
             "value": value.value,

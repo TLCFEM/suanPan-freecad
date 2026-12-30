@@ -27,6 +27,7 @@ __all__ = [
     "MATERIAL_PLANE_STRAIN",
     "MATERIAL_PLANE_STRESS",
     "MATERIAL_YEOH",
+    "MPC_COMMAND",
     "NODE_COMMAND",
     "ORIENTATION_B3DC",
     "ORIENTATION_B3DL",
@@ -315,6 +316,29 @@ CLOAD_COMMAND = CommandDefinition(
             choices=("1", "2", "3", "4", "5", "6"),
         ),
         FieldDefinition("nodes", ValueType.NODE_SELECTION),
+    ),
+)
+
+MPC_COMMAND = CommandDefinition(
+    key="constraint.mpc",
+    tokens=("mpc",),
+    tag_namespace="constraint",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("amplitude", ValueType.INTEGER),
+        FieldDefinition(
+            "magnitude",
+            ValueType.REAL,
+            required=False,
+            default=0.0,
+            doc="Right-hand-side magnitude of the multipoint constraint",
+        ),
+        FieldDefinition(
+            "terms",
+            ValueType.MATRIX,
+            validators=(non_empty,),
+            doc="Node, degree-of-freedom, and weight triples",
+        ),
     ),
 )
 

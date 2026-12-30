@@ -11,7 +11,8 @@ from ..framework.fields import CommandDefinition, ValueType
 from ..framework.units import TIME
 from .analysis import ANALYSES, AnalysisDefinition, AnalysisKind
 from .commands import AMPLITUDE_TABULAR, NODE_COMMAND, PLOT_SAVE_COMMAND
-from .conditions import CONDITIONS, ConditionDefinition, dof_token
+from .conditions import CONDITIONS, ConditionDefinition, dof_name, dof_token
+from .constraints import CONSTRAINTS, ConstraintDefinition
 from .formulations import FORMULATIONS, FormulationDefinition, default_formulation
 from .integrators import INTEGRATORS, IntegratorDefinition
 from .materials import MATERIALS, MaterialLawDefinition
@@ -48,6 +49,7 @@ class CapabilityCatalog:
     sections: Mapping[str, SectionDefinition]
     orientations: Mapping[str, OrientationDefinition]
     conditions: Mapping[str, ConditionDefinition]
+    constraints: Mapping[str, ConstraintDefinition]
     integrators: Mapping[str, IntegratorDefinition]
     analyses: Mapping[str, AnalysisDefinition]
     outputs: Mapping[str, OutputDefinition]
@@ -80,6 +82,10 @@ class CapabilityCatalog:
         """Return a condition declaration."""
         return self.conditions[key]
 
+    def constraint(self, key: str) -> ConstraintDefinition:
+        """Return a generic constraint declaration."""
+        return self.constraints[key]
+
     def integrator(self, key: str) -> IntegratorDefinition:
         """Return an integrator declaration."""
         return self.integrators[key]
@@ -99,6 +105,10 @@ class CapabilityCatalog:
     def dof_token(self, dof: str) -> str:
         """Return the solver degree-of-freedom token for a framework name."""
         return dof_token(dof)
+
+    def dof_name(self, token: str) -> str:
+        """Return the framework degree-of-freedom name for a solver or host token."""
+        return dof_name(token)
 
     def default_formulation(
         self, topology_key: str, section_key: str | None, analysis_dimension: int
@@ -126,6 +136,7 @@ class CapabilityCatalog:
         self._validate_sections(bag)
         self._validate_orientations(bag)
         self._validate_conditions(bag)
+        self._validate_constraints(bag)
         self._validate_integrators(bag)
         self._validate_analyses(bag)
         self._validate_outputs(bag)
@@ -342,6 +353,56 @@ class CapabilityCatalog:
                     "catalog.condition.key",
                     f"condition registered as {key!r} declares {condition.key!r}",
                 )
+
+    def _validate_constraints(self, bag: DiagnosticBag) -> None:
+        for key, constraint in self.constraints.items():
+            if key != constraint.key:
+                bag.error(
+                    "catalog.constraint.key",
+                    f"constraint registered as {key!r} declares {constraint.key!r}",
+                )
+            if constraint.command.tag_namespace != "constraint":
+                bag.error(
+                    "catalog.constraint.namespace",
+                    f"constraint {key!r} command {constraint.command.key!r} does not use the "
+                    "constraint tag namespace",
+                )
+            if "tag" not in constraint.command.field_names:
+                bag.error(
+                    "catalog.constraint.tag",
+                    f"constraint {key!r} command {constraint.command.key!r} has no tag field",
+                )
+            if constraint.amplitude_field is not None:
+                if constraint.amplitude_field not in constraint.command.field_names:
+                    bag.error(
+                        "catalog.constraint.amplitude",
+                        f"constraint {key!r} amplitude field "
+                        f"{constraint.amplitude_field!r} is not a command field",
+                    )
+                elif constraint.amplitude_field == "tag":
+                    bag.error(
+                        "catalog.constraint.amplitude",
+                        f"constraint {key!r} amplitude field cannot be the tag field",
+                    )
+            seen: set[str] = set()
+            for parameter in constraint.parameters:
+                if parameter.key in seen:
+                    bag.error(
+                        "catalog.constraint.parameter",
+                        f"constraint {key!r} repeats parameter {parameter.key!r}",
+                    )
+                seen.add(parameter.key)
+                if parameter.key not in constraint.command.field_names:
+                    bag.error(
+                        "catalog.constraint.parameter",
+                        f"constraint {key!r} parameter {parameter.key!r} is not a command field",
+                    )
+            for field_key in constraint.term_fields:
+                if field_key not in constraint.command.field_names:
+                    bag.error(
+                        "catalog.constraint.term",
+                        f"constraint {key!r} term field {field_key!r} is not a command field",
+                    )
 
     def _validate_integrators(self, bag: DiagnosticBag) -> None:
         for key, integrator in self.integrators.items():
@@ -580,6 +641,20 @@ class CapabilityCatalog:
                     f"{orientation.nonlinear_command.key}|{orientation.vector_field}\n"
                 ).encode()
             )
+        for key in sorted(self.constraints):
+            constraint = self.constraints[key]
+            parameters = ",".join(
+                f"{parameter.key}={parameter.value_type}:{parameter.required}:"
+                f"{parameter.default}:{parameter.dimension}"
+                for parameter in constraint.parameters
+            )
+            digest.update(
+                (
+                    f"C|{key}|{constraint.solver_token}|{constraint.command.key}|"
+                    f"{constraint.amplitude_field}|{constraint.term_fields}|"
+                    f"{parameters}\n"
+                ).encode()
+            )
         for key in sorted(self.integrators):
             integrator = self.integrators[key]
             parameters = ",".join(
@@ -625,6 +700,7 @@ CATALOG = CapabilityCatalog(
     sections=SECTIONS,
     orientations=ORIENTATIONS,
     conditions=CONDITIONS,
+    constraints=CONSTRAINTS,
     integrators=INTEGRATORS,
     analyses=ANALYSES,
     outputs=OUTPUT_DEFINITIONS,

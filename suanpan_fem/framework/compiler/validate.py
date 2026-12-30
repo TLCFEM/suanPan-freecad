@@ -122,6 +122,7 @@ def validate(
         _check_mass_density(model, bag, code="validate.dynamic.density", analysis="dynamic")
 
     _check_amplitudes(model, bag)
+    _check_constraints(model, bag)
     _check_fully_constrained(model, catalog, mesh_cells, bag)
 
     seen_nodes: set[str] = set()
@@ -175,6 +176,34 @@ def _check_amplitudes(model: ResolvedModel, bag: DiagnosticBag) -> None:
                 f"load {condition.id.key!r} references unknown amplitude {condition.amplitude!r}",
                 condition.origin,
             )
+    for constraint in model.snapshot.constraints:
+        if constraint.amplitude is not None and constraint.amplitude not in amplitudes:
+            bag.error(
+                "validate.amplitude.reference",
+                f"constraint {constraint.id.key!r} references unknown amplitude "
+                f"{constraint.amplitude!r}",
+                constraint.origin,
+            )
+
+
+def _check_constraints(model: ResolvedModel, bag: DiagnosticBag) -> None:
+    """Validate generic constraint identifiers and required host fields."""
+    seen: set[str] = set()
+    for constraint in model.snapshot.constraints:
+        key = constraint.id.key
+        if not key:
+            bag.error(
+                "validate.constraint.id",
+                "generic constraint has an empty identifier",
+                constraint.origin,
+            )
+        elif key in seen:
+            bag.error(
+                "validate.constraint.duplicate",
+                f"duplicate constraint identifier {key!r}",
+                constraint.origin,
+            )
+        seen.add(key)
 
 
 def _check_mass_density(

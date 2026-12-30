@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -13,9 +14,11 @@ from ..fields import REQUIRED, CommandDefinition, CommandEntity, TagRef
 from ..identity import OriginRef
 from ..model import (
     AuxiliaryFile,
+    CompiledConstraint,
     CompiledIntegrator,
     CompiledModal,
     CompiledOutput,
+    ConstraintTerm,
     LoadCondition,
     ResolvedModel,
     SupportCondition,
@@ -47,6 +50,7 @@ class LoweredModel:
     diagnostics: tuple[Diagnostic, ...] = ()
     auxiliary_files: tuple[AuxiliaryFile, ...] = ()
     integrator: CompiledIntegrator | None = None
+    constraints: tuple[CompiledConstraint, ...] = ()
 
 
 def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
@@ -76,6 +80,7 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
     _emit_element_commands(model, catalog, emit, bag)
     auxiliary_files = _emit_amplitude_commands(model, catalog, emit)
     _emit_support_commands(model, catalog, emit, bag)
+    constraints = _emit_constraint_commands(model, catalog, emit, bag)
     _emit_load_commands(model, catalog, emit, bag)
     declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
     controls, integrator = _emit_analysis_commands(model, catalog, emit, bag)
@@ -92,6 +97,7 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
         diagnostics=bag.items,
         auxiliary_files=auxiliary_files,
         integrator=integrator,
+        constraints=constraints,
     )
 
 
@@ -543,6 +549,261 @@ def _existing_nodes(
             existing.append(node)
             seen.add(node)
     return existing
+
+
+# --------------------------------------------------------------------------------------------------
+# generic constraints
+
+
+def _emit_constraint_commands(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    bag: DiagnosticBag,
+) -> tuple[CompiledConstraint, ...]:
+    compiled: list[CompiledConstraint] = []
+    node_records = {node.key: node for node in model.snapshot.mesh.nodes}
+    active_dofs = _node_active_dofs(model, catalog)
+
+    for constraint in model.snapshot.constraints:
+        definition = catalog.constraints.get(constraint.kind)
+        if definition is None:
+            bag.error(
+                "lower.constraint.unknown",
+                f"unknown constraint kind {constraint.kind!r}",
+                constraint.origin,
+            )
+            continue
+        if not isinstance(constraint.parameters, Mapping):
+            bag.error(
+                "lower.constraint.parameter",
+                f"constraint {constraint.id.key!r} parameters must be a mapping",
+                constraint.origin,
+            )
+            continue
+
+        valid = True
+        supplied = constraint.parameters
+        known = set(definition.parameter_names)
+        for name in sorted(set(supplied) - known):
+            bag.error(
+                "lower.constraint.parameter",
+                f"unknown parameter {name!r} for constraint {definition.key!r}",
+                constraint.origin,
+            )
+            valid = False
+
+        resolved: dict[str, object] = {}
+        for declaration in definition.parameters:
+            if declaration.key in supplied:
+                raw = supplied[declaration.key]
+            elif not declaration.required and declaration.default is not REQUIRED:
+                raw = declaration.default
+            else:
+                if declaration.required:
+                    bag.error(
+                        "lower.constraint.parameter",
+                        f"constraint {definition.key!r} requires parameter {declaration.key!r}",
+                        constraint.origin,
+                    )
+                    valid = False
+                continue
+            if raw is None and not declaration.required:
+                continue
+            if declaration.key in definition.term_fields:
+                terms, problems = _normalize_constraint_terms(
+                    raw, node_records, active_dofs, catalog
+                )
+                for code, message in problems:
+                    bag.error(code, message, constraint.origin)
+                if problems:
+                    valid = False
+                if not problems:
+                    for validator in declaration.validators:
+                        problem = validator(terms)
+                        if problem is not None:
+                            bag.error(
+                                "lower.constraint.value",
+                                f"constraint {constraint.id.key!r}: field "
+                                f"{declaration.key!r}: {problem}",
+                                constraint.origin,
+                            )
+                            valid = False
+                resolved[declaration.key] = terms
+                continue
+            problems = declaration.validate(raw)
+            for problem in problems:
+                bag.error(
+                    "lower.constraint.value",
+                    f"constraint {constraint.id.key!r}: {problem}",
+                    constraint.origin,
+                )
+            if problems:
+                valid = False
+            resolved[declaration.key] = raw
+
+        for validator in definition.validators:
+            for problem in validator(resolved):
+                bag.error("lower.constraint.value", problem, constraint.origin)
+                valid = False
+
+        if definition.amplitude_field is None and constraint.amplitude is not None:
+            bag.error(
+                "lower.constraint.amplitude",
+                f"constraint {definition.key!r} does not accept an amplitude",
+                constraint.origin,
+            )
+            valid = False
+        if not valid:
+            continue
+
+        values: dict[str, object] = {"tag": TagRef("constraint", constraint.id.key)}
+        if definition.amplitude_field is not None:
+            values[definition.amplitude_field] = (
+                TagRef("amplitude", constraint.amplitude) if constraint.amplitude else 0
+            )
+        for declaration in definition.command.fields:
+            key = declaration.key
+            if key in values:
+                continue
+            if key not in resolved:
+                continue
+            value = resolved[key]
+            if key in definition.term_fields:
+                value = tuple(
+                    (
+                        TagRef("node", term.node_id),
+                        catalog.dof_token(term.dof),
+                        term.weight,
+                    )
+                    for term in value  # type: ignore[union-attr]
+                )
+            values[key] = value
+        _materialize_optional_defaults(definition.command, values)
+        emit(definition.command, values, constraint.origin)
+        compiled.append(
+            CompiledConstraint(
+                id=constraint.id.key,
+                kind=definition.key,
+                solver_token=definition.solver_token,
+                parameters=resolved,
+                origin=constraint.origin,
+                amplitude=constraint.amplitude,
+            )
+        )
+    return tuple(compiled)
+
+
+def _node_active_dofs(
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+) -> dict[str, set[str]]:
+    active: dict[str, set[str]] = {}
+    records = {cell.key: cell for cell in model.snapshot.mesh.cells}
+    for cell in model.cells:
+        record = records.get(cell.cell_id)
+        if record is None:
+            continue
+        nodal_dofs = catalog.formulation(cell.formulation_key).traits.nodal_dofs
+        for node in record.node_ids:
+            active.setdefault(node, set()).update(nodal_dofs)
+    return active
+
+
+def _normalize_constraint_terms(
+    raw: object,
+    node_records: Mapping[str, object],
+    active_dofs: Mapping[str, set[str]],
+    catalog: CapabilityCatalog,
+) -> tuple[tuple[ConstraintTerm, ...], list[tuple[str, str]]]:
+    problems: list[tuple[str, str]] = []
+    if not isinstance(raw, tuple | list):
+        return (), [("lower.constraint.term", "constraint terms must be a sequence")]
+    if not raw:
+        return (), [("lower.constraint.value", "field 'terms' must not be empty")]
+    terms: list[ConstraintTerm] = []
+    seen: set[tuple[str, str]] = set()
+    for index, item in enumerate(raw, start=1):
+        node: object
+        dof: object
+        weight: object
+        if isinstance(item, ConstraintTerm):
+            node, dof, weight = item.node_id, item.dof, item.weight
+        elif isinstance(item, Mapping):
+            node = item.get("node", item.get("node_id"))
+            dof = item.get("dof")
+            weight = item.get("weight")
+        elif isinstance(item, tuple | list) and len(item) == 3:
+            node, dof, weight = item
+        else:
+            problems.append(
+                (
+                    "lower.constraint.term",
+                    f"constraint term {index} must be a node, dof, and weight triple",
+                )
+            )
+            continue
+        if isinstance(node, bool):
+            node_key = ""
+        elif isinstance(node, int):
+            node_key = str(node)
+        else:
+            node_key = str(node).strip()
+        if node_key not in node_records:
+            problems.append(
+                (
+                    "lower.constraint.node",
+                    f"constraint term {index} references unknown node {node!r}",
+                )
+            )
+            continue
+        try:
+            dof_name = catalog.dof_name(str(dof))
+        except KeyError:
+            problems.append(
+                (
+                    "lower.constraint.dof",
+                    f"constraint term {index} references unsupported degree of freedom {dof!r}",
+                )
+            )
+            continue
+        if dof_name not in active_dofs.get(node_key, set()):
+            problems.append(
+                (
+                    "lower.constraint.dof",
+                    f"constraint term {index} references degree of freedom {dof_name!r} "
+                    f"that is not active on node {node_key!r}",
+                )
+            )
+            continue
+        if isinstance(weight, Quantity):
+            number = weight.value
+        elif isinstance(weight, bool):
+            number = float("nan")
+        else:
+            number = weight
+        if not isinstance(number, int | float) or not math.isfinite(number):
+            problems.append(
+                ("lower.constraint.value", f"constraint term {index} weight must be finite")
+            )
+            continue
+        if float(number) == 0.0:
+            problems.append(
+                ("lower.constraint.value", f"constraint term {index} weight must be non-zero")
+            )
+            continue
+        identity = (node_key, dof_name)
+        if identity in seen:
+            problems.append(
+                (
+                    "lower.constraint.term",
+                    f"constraint repeats node {node_key!r} degree of freedom {dof_name!r}",
+                )
+            )
+            continue
+        seen.add(identity)
+        terms.append(ConstraintTerm(node_key, dof_name, float(number)))
+    return tuple(terms), problems
 
 
 # --------------------------------------------------------------------------------------------------

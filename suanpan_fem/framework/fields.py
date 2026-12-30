@@ -152,6 +152,13 @@ class FieldDefinition:
             problems.append(f"field {self.key!r} must be text")
         if self.value_type is ValueType.NODE_SELECTION and not isinstance(value, tuple):
             problems.append(f"field {self.key!r} must be a tuple of node tags")
+        if self.value_type is ValueType.MATRIX:
+            if not isinstance(value, tuple | list):
+                problems.append(f"field {self.key!r} must be a matrix of rows")
+            elif any(
+                not isinstance(row, tuple | list) and not hasattr(row, "node_id") for row in value
+            ):
+                problems.append(f"field {self.key!r} matrix rows must be sequences")
         if self.choices and value not in self.choices:
             problems.append(f"field {self.key!r} must be one of {self.choices!r}")
         for validator in self.validators:

@@ -15,6 +15,8 @@ from suanpan_fem.framework.model import (
     AnalysisSettings,
     AuxiliaryFile,
     CellRecord,
+    ConstraintCondition,
+    ConstraintTerm,
     DocumentSnapshot,
     DofValue,
     LoadCondition,
@@ -1224,3 +1226,201 @@ def test_unknown_and_duplicate_amplitudes_are_rejected() -> None:
     with pytest.raises(DiagnosticError) as info:
         compile_snapshot(duplicate, CATALOG)
     assert "validate.amplitude.duplicate" in {item.code for item in info.value.diagnostics}
+
+
+def _constraint_snapshot(
+    parameters: object,
+    *,
+    kind: str = "mpc",
+    key: str = "mpc1",
+    amplitude: str | None = None,
+    amplitudes: tuple[AmplitudeDefinition, ...] = (),
+) -> DocumentSnapshot:
+    constraint = ConstraintCondition(
+        ref("constraint", key),
+        kind,
+        parameters,  # type: ignore[arg-type]
+        ORIGIN,
+        amplitude,
+    )
+    return replace(hexa8_snapshot(), constraints=(constraint,), amplitudes=amplitudes)
+
+
+def test_mpc_compilation_renders_terms_manifest_and_metadata() -> None:
+    terms = (ConstraintTerm("2", "UY", -1.0), ConstraintTerm("3", "U2", 1.0))
+    result = compile_snapshot(_constraint_snapshot({"magnitude": 0.1, "terms": terms}), CATALOG)
+    lines = result.deck.splitlines()
+    assert "mpc 2 0 0.1 2 2 -1 3 2 1" in lines
+    assert (
+        lines.index("fix 1 E 1 4 5 8")
+        < lines.index("mpc 2 0 0.1 2 2 -1 3 2 1")
+        < min(index for index, line in enumerate(lines) if line.startswith("cload "))
+    )
+
+    compiled = result.compiled.constraints[0]
+    assert compiled.id == "mpc1"
+    assert compiled.kind == compiled.key == "mpc"
+    assert compiled.solver_token == "mpc"
+    assert compiled.amplitude is None
+    assert compiled.origin is ORIGIN
+    assert compiled.parameters == {
+        "magnitude": 0.1,
+        "terms": (
+            ConstraintTerm("2", "UY", -1.0),
+            ConstraintTerm("3", "UY", 1.0),
+        ),
+    }
+
+    assert result.manifest["constraints"] == [
+        {
+            "tag": 2,
+            "id": "mpc1",
+            "framework_id": "mpc1",
+            "kind": "mpc",
+            "solver_token": "mpc",
+            "amplitude": None,
+            "parameters": {
+                "magnitude": 0.1,
+                "terms": [
+                    {"node": "2", "dof": "UY", "weight": -1.0},
+                    {"node": "3", "dof": "UY", "weight": 1.0},
+                ],
+            },
+            "origin": {
+                "document": "doc",
+                "object_id": 1,
+                "label": "Test",
+                "object_type": "Part::Feature",
+                "subelement": None,
+            },
+        }
+    ]
+    assert json.loads(json.dumps(result.manifest)) == result.manifest
+
+
+def test_mpc_defaults_magnitude_and_uses_amplitude_tags() -> None:
+    terms = (ConstraintTerm("2", "UY", -1.0), ConstraintTerm("3", "UY", 1.0))
+    defaulted = compile_snapshot(_constraint_snapshot({"terms": terms}), CATALOG)
+    assert "mpc 2 0 0 2 2 -1 3 2 1" in defaulted.deck.splitlines()
+    assert defaulted.compiled.constraints[0].parameters["magnitude"] == 0.0
+
+    result = compile_snapshot(
+        _constraint_snapshot(
+            {"magnitude": 0.1, "terms": terms},
+            amplitude="A",
+            amplitudes=(_amplitude(),),
+        ),
+        CATALOG,
+    )
+    lines = result.deck.splitlines()
+    assert "amplitude Tabular 1 amplitudes/A.txt" in lines
+    assert "mpc 2 1 0.1 2 2 -1 3 2 1" in lines
+    assert (
+        lines.index("amplitude Tabular 1 amplitudes/A.txt")
+        < lines.index("mpc 2 1 0.1 2 2 -1 3 2 1")
+        < min(index for index, line in enumerate(lines) if line.startswith("cload "))
+    )
+    assert result.manifest["constraints"][0]["amplitude"] == "A"
+    assert result.compiled.constraints[0].amplitude == "A"
+
+
+def test_mpc_normalizes_mapping_and_sequence_terms() -> None:
+    parameters = {
+        "terms": (
+            {"node": 2, "dof": "u2", "weight": -1.0},
+            [3, "UY", 2.0],
+        )
+    }
+    result = compile_snapshot(_constraint_snapshot(parameters), CATALOG)
+    assert "mpc 2 0 0 2 2 -1 3 2 2" in result.deck.splitlines()
+    assert result.compiled.constraints[0].parameters["terms"] == (
+        ConstraintTerm("2", "UY", -1.0),
+        ConstraintTerm("3", "UY", 2.0),
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "parameters", "code"),
+    [
+        ("unknown", {"terms": (ConstraintTerm("2", "UY", 1.0),)}, "lower.constraint.unknown"),
+        (
+            "mpc",
+            {"magnitude": 0.1, "terms": (ConstraintTerm("2", "UY", 1.0),), "extra": 1},
+            "lower.constraint.parameter",
+        ),
+        ("mpc", {"magnitude": 0.1}, "lower.constraint.parameter"),
+        ("mpc", "not-a-mapping", "lower.constraint.parameter"),
+        ("mpc", {"terms": ()}, "lower.constraint.value"),
+        ("mpc", {"terms": "2, UY, 1"}, "lower.constraint.term"),
+        ("mpc", {"terms": (("2", "UY"),)}, "lower.constraint.term"),
+        ("mpc", {"terms": (ConstraintTerm("99", "UY", 1.0),)}, "lower.constraint.node"),
+        ("mpc", {"terms": (ConstraintTerm("2", "UQ", 1.0),)}, "lower.constraint.dof"),
+        ("mpc", {"terms": (ConstraintTerm("2", "ROTZ", 1.0),)}, "lower.constraint.dof"),
+        ("mpc", {"terms": (ConstraintTerm("2", "UY", 0.0),)}, "lower.constraint.value"),
+        ("mpc", {"terms": (ConstraintTerm("2", "UY", float("inf")),)}, "lower.constraint.value"),
+        (
+            "mpc",
+            {
+                "terms": (
+                    ConstraintTerm("2", "UY", 1.0),
+                    ConstraintTerm("2", "U2", -1.0),
+                )
+            },
+            "lower.constraint.term",
+        ),
+        (
+            "mpc",
+            {"magnitude": "large", "terms": (ConstraintTerm("2", "UY", 1.0),)},
+            "lower.constraint.value",
+        ),
+        (
+            "mpc",
+            {"magnitude": float("nan"), "terms": (ConstraintTerm("2", "UY", 1.0),)},
+            "lower.constraint.value",
+        ),
+    ],
+)
+def test_mpc_rejects_invalid_definitions(kind: str, parameters: object, code: str) -> None:
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(_constraint_snapshot(parameters, kind=kind), CATALOG)
+    assert code in {item.code for item in info.value.diagnostics}
+
+
+def test_constraint_identifiers_and_amplitude_references_are_validated() -> None:
+    terms = (ConstraintTerm("2", "UY", 1.0),)
+    empty = ConstraintCondition(
+        ref("constraint", ""),
+        "mpc",
+        {"terms": terms},
+        ORIGIN,
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(replace(hexa8_snapshot(), constraints=(empty,)), CATALOG)
+    assert "validate.constraint.id" in {item.code for item in info.value.diagnostics}
+
+    duplicate = ConstraintCondition(
+        ref("constraint", "mpc1"),
+        "mpc",
+        {"terms": terms},
+        ORIGIN,
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(
+            replace(hexa8_snapshot(), constraints=(duplicate, duplicate)),
+            CATALOG,
+        )
+    assert "validate.constraint.duplicate" in {item.code for item in info.value.diagnostics}
+
+    missing_amplitude = ConstraintCondition(
+        ref("constraint", "mpc1"),
+        "mpc",
+        {"terms": terms},
+        ORIGIN,
+        "Missing",
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(
+            replace(hexa8_snapshot(), constraints=(missing_amplitude,)),
+            CATALOG,
+        )
+    assert "validate.amplitude.reference" in {item.code for item in info.value.diagnostics}

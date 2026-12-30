@@ -518,3 +518,50 @@ def test_amplitude_tabular_command_declaration() -> None:
     assert command.field_names == ("tag", "file")
     assert command.field("tag").value_type is ValueType.INTEGER
     assert command.field("file").value_type is ValueType.TEXT
+
+
+def test_constraint_catalog_declarations_and_dof_aliases() -> None:
+    from suanpan_fem.catalog.constraints import (
+        CONSTRAINT_KEYS,
+        CONSTRAINT_TYPES,
+        CONSTRAINTS,
+        MPC,
+        MULTIPOINT,
+    )
+
+    assert CATALOG.constraint("mpc") is MPC
+    assert CONSTRAINTS == {"mpc": MPC}
+    assert MULTIPOINT is MPC
+    assert CONSTRAINT_KEYS == CONSTRAINT_TYPES == ("mpc",)
+    assert MPC.solver_token == "mpc"
+    assert MPC.command.tokens == ("mpc",)
+    assert MPC.command.tag_namespace == "constraint"
+    assert MPC.command.field_names == ("tag", "amplitude", "magnitude", "terms")
+    assert MPC.amplitude_field == "amplitude"
+    assert MPC.term_fields == ("terms",)
+    assert MPC.parameter_names == ("magnitude", "terms")
+    assert MPC.parameter("magnitude").required is False
+    assert MPC.parameter("magnitude").default == 0.0
+    assert MPC.parameter("terms").value_type is ValueType.MATRIX
+    assert MPC.parameter("terms").required is True
+    assert MPC.default_parameters() == {"magnitude": 0.0}
+
+    assert MPC.validate_parameters({"terms": (("2", "UY", -1.0),)}) == ()
+    problems = MPC.validate_parameters(
+        {"magnitude": "large", "terms": (), "invented": 1},
+    )
+    assert any("unknown parameter 'invented'" in problem for problem in problems)
+    assert any("magnitude" in problem for problem in problems)
+    assert any("terms" in problem and "empty" in problem for problem in problems)
+    assert any(
+        "terms" in problem and "required" in problem for problem in MPC.validate_parameters({})
+    )
+
+    assert CATALOG.dof_name("u1") == "UX"
+    assert CATALOG.dof_name("U2") == "UY"
+    assert CATALOG.dof_name("u3") == "UZ"
+    assert CATALOG.dof_name("UR1") == "ROTX"
+    assert CATALOG.dof_name("5") == "ROTY"
+    assert CATALOG.dof_name("rotz") == "ROTZ"
+    with pytest.raises(KeyError):
+        CATALOG.dof_name("UQ")

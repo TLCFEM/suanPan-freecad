@@ -75,8 +75,9 @@ class NormalizedDataset:
 class MappedValue:
     """A per-node or per-cell recovered value with its source blocks."""
 
-    value: tuple[float, ...]
+    value: tuple[float, ...] | None
     blocks: tuple[str, ...] = ()
+    block_values: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +147,12 @@ class RecoveredField:
     recovery: str
     dimension: str = ""
     frame: str = "global"
+    block_values: Mapping[str, Mapping[str, tuple[float, ...]]] = field(default_factory=dict)
+
+    @property
+    def discontinuous(self) -> bool:
+        """Return whether any interface node has no single representative value."""
+        return any(node not in self.values for node in self.block_values)
 
 
 @dataclass(frozen=True, slots=True)

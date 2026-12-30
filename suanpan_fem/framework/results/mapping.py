@@ -48,12 +48,14 @@ class _CoordinateIndex:
 
     def _key(self, point: tuple[float, float, float]) -> tuple[int, int, int]:
         return (
-            round(point[0] / self._tolerance),
-            round(point[1] / self._tolerance),
-            round(point[2] / self._tolerance),
+            math.floor(point[0] / self._tolerance),
+            math.floor(point[1] / self._tolerance),
+            math.floor(point[2] / self._tolerance),
         )
 
     def match(self, point: tuple[float, float, float]) -> _NodeEntry | None:
+        if not all(math.isfinite(value) for value in point):
+            return None
         cx, cy, cz = self._key(point)
         matches: dict[str, _NodeEntry] = {}
         for dx in (-1, 0, 1):
@@ -114,6 +116,9 @@ def map_datasets(
         grouping = str(declaration["grouping"])
         recovery = str(declaration["recovery"])
         relative_path = str(declaration.get("relative_path", ""))
+        if not components or len(source_indices) != len(components) or min(source_indices) < 0:
+            bag.error("map.output.components", f"invalid component selection for {key!r}")
+            continue
         if association != "PointData":
             bag.error(
                 "map.output.association",
@@ -160,7 +165,13 @@ def map_datasets(
                 for entry, raw in zip(entries, field.values, strict=True):
                     if not entry.framework_id:
                         continue
-                    recovered = _recover(raw, source_indices, len(components))
+                    if max(source_indices) >= len(raw):
+                        bag.error("map.output.components", f"short result tuple for {key!r}")
+                        break
+                    recovered = tuple(raw[i] for i in source_indices)
+                    if not all(math.isfinite(value) for value in recovered):
+                        bag.error("map.output.nonfinite", f"non-finite result for {key!r}")
+                        break
                     values.setdefault(entry.framework_id, []).append((recovered, block.block_id))
 
         missing = sorted(expected_nodes - set(values))
@@ -171,21 +182,27 @@ def map_datasets(
             )
 
         collected: dict[str, MappedValue] = {}
-        averaged = 0
+        conflicts = 0
         for framework_id, candidates in values.items():
-            distinct = _distinct(candidates)
-            if len(distinct) > 1:
-                averaged += 1
-            merged = _average(distinct)
+            by_block = {block: value for value, block in candidates}
+            if len(by_block) != len(candidates):
+                bag.error("map.point.duplicate", f"repeated node {framework_id!r} in a block")
+                continue
+            merged = candidates[0][0]
+            if any(not _values_close(merged, value) for value, _ in candidates[1:]):
+                conflicts += 1
+                merged = None
             collected[framework_id] = MappedValue(
                 value=merged,
-                blocks=tuple(dict.fromkeys(block for _, block in candidates)),
+                blocks=tuple(by_block),
+                block_values=by_block if len(by_block) > 1 else {},
             )
-        if averaged:
-            bag.warning(
-                "map.output.averaged",
-                f"output {key!r} averaged discontinuous grouped values at {averaged} nodes; "
-                "publish a grouped result mesh to preserve the discontinuity",
+        if conflicts:
+            report = bag.error if key == "U" else bag.warning
+            report(
+                "map.output.discontinuous",
+                f"output {key!r} has distinct block values at {conflicts} nodes. "
+                "The field cannot be published on a shared mesh.",
             )
         fields[key] = MappedField(
             key=key,
@@ -257,7 +274,8 @@ def _map_dataset(
             candidates = [
                 candidate
                 for candidate in candidates
-                if cell.vtk_cell_type in catalog.topology(candidate.topology).vtk_cell_types
+                if len(tags) == len(candidate.connectivity)
+                and cell.vtk_cell_type in catalog.topology(candidate.topology).vtk_cell_types
             ]
             if len(candidates) != 1:
                 bag.error(
@@ -342,7 +360,7 @@ def _path_matches(path: str, relative: str) -> bool:
         return True
     normalized = path.replace("\\", "/")
     expected = relative.replace("\\", "/").lstrip("./")
-    return normalized.endswith(expected)
+    return normalized == expected or normalized.endswith("/" + expected)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -433,30 +451,6 @@ def _point_field(fields: Mapping[str, FieldArray], name: str) -> FieldArray | No
 
 # --------------------------------------------------------------------------------------------------
 # recovery
-
-
-def _recover(
-    raw: tuple[float, ...], source_indices: tuple[int, ...], component_count: int
-) -> tuple[float, ...]:
-    return tuple(
-        raw[source_indices[index]] if source_indices[index] < len(raw) else 0.0
-        for index in range(component_count)
-    )
-
-
-def _distinct(candidates: list[tuple[tuple[float, ...], str]]) -> list[tuple[float, ...]]:
-    distinct: list[tuple[float, ...]] = []
-    for value, _ in candidates:
-        if not any(_values_close(value, existing) for existing in distinct):
-            distinct.append(value)
-    return distinct
-
-
-def _average(values: list[tuple[float, ...]]) -> tuple[float, ...]:
-    if not values:
-        return ()
-    count = len(values)
-    return tuple(sum(value[index] for value in values) / count for index in range(len(values[0])))
 
 
 def _values_close(a: tuple[float, ...], b: tuple[float, ...]) -> bool:

@@ -257,7 +257,7 @@ def _result_set(
     node_index: Sequence[tuple[str, int]],
 ) -> dict[str, object]:
     displacement = recovered.fields.get("U")
-    if displacement is None:
+    if displacement is None or displacement.discontinuous:
         raise PublicationError("a displacement field is required to publish a result")
     order = [framework_id for framework_id, _ in node_index]
     host_of = dict(node_index)
@@ -277,14 +277,14 @@ def _result_set(
     result: dict[str, object] = {"disp": disp}
 
     stress = recovered.fields.get("S")
-    if stress is not None:
+    if stress is not None and not stress.discontinuous:
         result["stress"] = {
             host: tuple(component * _MPA_PER_PA for component in _components(stress, framework_id))
             for framework_id, host in node_index
             if framework_id in stress.values
         }
     strain = recovered.fields.get("E")
-    if strain is not None:
+    if strain is not None and not strain.discontinuous:
         result["strain"] = {
             host: _components(strain, framework_id)
             for framework_id, host in node_index

@@ -944,11 +944,14 @@ def test_two_material_region_stress_is_exported_in_grouped_blocks(tmp_path: Path
     assert outcome.recovered is not None
     stress = outcome.recovered.fields["S"].values
     # Nodes only present in the first region retain its stress; the second region's own nodes
-    # retain the stiffer/softer value. Shared interface nodes are averaged across blocks.
+    # retain the stiffer/softer value. Interface nodes preserve both values.
     assert stress["1"][0] == pytest.approx(210.0e6, rel=1.0e-6)
     assert stress["9"][0] == pytest.approx(100.0e6, rel=1.0e-6)
-    assert stress["2"][0] == pytest.approx(155.0e6, rel=1.0e-6)
-    assert any(item.code == "map.output.averaged" for item in outcome.diagnostics)
+    interface = outcome.recovered.fields["S"].block_values["2"]
+    assert sorted(value[0] for value in interface.values()) == pytest.approx([100e6, 210e6])
+    assert "2" not in stress
+    assert outcome.recovered.fields["S"].discontinuous
+    assert any(item.code == "map.output.discontinuous" for item in outcome.diagnostics)
     blocks = [item for item in outcome.inventory.blocks if item.artifact.name == "S.vtm"]
     assert {item.name for item in blocks} == {"Material 1", "Material 2"}
 

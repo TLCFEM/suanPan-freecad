@@ -86,7 +86,7 @@ def _run_directory(tmp_path: Path, manifest: dict[str, object]) -> Path:
     return directory
 
 
-def _dataset(directory: Path) -> NormalizedDataset:
+def _dataset(directory: Path, scale: float = 1.0) -> NormalizedDataset:
     coordinates = {
         1: (0.0, 0.0, 0.0),
         2: (1.0, 0.0, 0.0),
@@ -114,7 +114,7 @@ def _dataset(directory: Path) -> NormalizedDataset:
         path=str(directory / "results" / "U.vtm"),
         blocks=(
             block("Material 1", (1, 2, 3), 1.0),
-            block("Material 2", (1, 3, 4), 10.0),
+            block("Material 2", (1, 3, 4), scale),
         ),
     )
 
@@ -151,8 +151,8 @@ def test_completed_run_is_mapped_and_published(tmp_path: Path) -> None:
     assert Path(publisher.workspace.directory) == directory
     assert outcome.recovered is not None
     displacement = outcome.recovered.fields["U"].values
-    assert displacement["1"] == pytest.approx((5.5, 0.0, 0.0))
-    assert displacement["4"] == pytest.approx((40.0, 0.0, 0.0))
+    assert displacement["1"] == pytest.approx((1.0, 0.0, 0.0))
+    assert displacement["4"] == pytest.approx((4.0, 0.0, 0.0))
 
 
 def test_publisher_failure_is_reported(tmp_path: Path) -> None:
@@ -194,3 +194,15 @@ def test_bad_output_contract_blocks_publication(tmp_path, outputs):
     outcome = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), publisher)
     assert not outcome.succeeded
     assert publisher.recovered is None
+
+
+def test_discontinuous_displacements_block_publication(tmp_path):
+    directory = _run_directory(tmp_path, _MANIFEST)
+    publisher = _Publisher()
+    outcome = import_completed_run(
+        directory, CATALOG, _Reader(_dataset(directory, 10.0)), publisher
+    )
+    assert not outcome.succeeded
+    assert publisher.recovered is None
+    assert outcome.recovered.fields["U"].discontinuous
+    assert "1" not in outcome.recovered.fields["U"].values

@@ -367,10 +367,10 @@ def test_matching_grouping_is_accepted() -> None:
 
 
 def test_recovery_retains_mapping_diagnostics_once() -> None:
-    warning = Diagnostic(Severity.WARNING, "map.output.averaged", "averaged grouped values")
+    warning = Diagnostic(Severity.WARNING, "map.output.discontinuous", "distinct grouped values")
     mapped = MappedResult(fields={}, node_count=1, cell_count=1, diagnostics=(warning,))
     recovered = recover(mapped, {}, CATALOG)
-    assert [item.code for item in recovered.diagnostics] == ["map.output.averaged"]
+    assert [item.code for item in recovered.diagnostics] == ["map.output.discontinuous"]
 
 
 def _quadratic_snapshot(
@@ -548,7 +548,7 @@ def test_quadratic_vtk_mapping_matches_by_connectivity_and_recovers_fields(
     assert set(recovered.fields) == {"U", "S", "E"}
 
 
-def test_grouped_blocks_average_interface_values_with_warning() -> None:
+def test_grouped_blocks_preserve_interface_values() -> None:
     manifest = {
         "nodes": [
             {"tag": 1, "framework_id": "1", "coordinates": [0.0, 0.0, 0.0]},
@@ -628,9 +628,47 @@ def test_grouped_blocks_average_interface_values_with_warning() -> None:
         ),
     )
     result, diagnostics = map_datasets((dataset,), manifest, CATALOG)
-    assert [item.code for item in diagnostics] == ["map.output.averaged"]
+    assert [item.code for item in diagnostics] == ["map.output.discontinuous"]
     displacement = result.fields["U"].values
-    assert displacement["1"].value == pytest.approx((5.5, 0.0, 0.0))
-    assert displacement["3"].value == pytest.approx((16.5, 0.0, 0.0))
+    assert displacement["1"].block_values == {
+        "Material 1": (1.0, 0.0, 0.0),
+        "Material 2": (10.0, 0.0, 0.0),
+    }
+    assert displacement["1"].value is None
+    assert displacement["3"].value is None
     assert displacement["2"].value == pytest.approx((2.0, 0.0, 0.0))
     assert displacement["4"].value == pytest.approx((40.0, 0.0, 0.0))
+
+
+@pytest.mark.parametrize(
+    ("raw", "code"),
+    [
+        ((1.0, 2.0), "map.output.components"),
+        ((float("nan"), 2.0, 3.0), "map.output.nonfinite"),
+        ((1.0, float("inf"), 3.0), "map.output.nonfinite"),
+    ],
+)
+def test_bad_result_tuple_is_not_padded_or_published(raw, code):
+    manifest = _compiled_hexa8("U").manifest
+    points = tuple(tuple(node["coordinates"]) for node in manifest["nodes"])
+    block = _suanpan_style_block(points, "U", (raw,) * 8)
+    result, diagnostics = map_datasets(
+        (NormalizedDataset("results/U.vtm", (block,)),), manifest, CATALOG
+    )
+    assert code in {item.code for item in diagnostics}
+    assert not result.fields["U"].values
+
+
+@pytest.mark.parametrize("indices", [[], [-1, 1, 2], [0, 1], [0, 1, 2, 3]])
+def test_bad_component_selection(indices):
+    manifest = _compiled_hexa8("U").manifest
+    manifest["outputs"][0]["source_component_indices"] = indices
+    _, diagnostics = map_datasets((), manifest, CATALOG)
+    assert "map.output.components" in {item.code for item in diagnostics}
+
+
+def test_wrong_directory_suffix_cannot_supply_a_result():
+    manifest = _compiled_hexa8("U").manifest
+    dataset = NormalizedDataset("old-results/U.vtm", ())
+    _, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    assert "map.output.dataset" in {item.code for item in diagnostics}

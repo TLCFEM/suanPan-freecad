@@ -2428,9 +2428,11 @@ class _Workspace:
 
 
 def _check_publication(topology: str, points: list[tuple[float, float, float]]) -> None:
+    from dataclasses import replace
+
     import FreeCAD
     import ObjectsFem
-    from suanpan_fem.adapters.freecad.publish import FreeCADPublisher
+    from suanpan_fem.adapters.freecad.publish import FreeCADPublisher, _result_set
     from suanpan_fem.framework.results.model import RecoveredField, RecoveredResult
 
     document = FreeCAD.newDocument(f"Publish_{topology}")
@@ -2493,6 +2495,17 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
             ),
         }
         recovered = RecoveredResult(fields, count, 1, "")
+        for key, retained in (("S", "strain"), ("E", "stress")):
+            grouped = replace(
+                fields[key],
+                grouping="material",
+                values={},
+                block_values={"1": {"a": (1.0,) * 6, "b": (2.0,) * 6}},
+            )
+            partial = replace(recovered, fields={**fields, key: grouped})
+            payload = _result_set(partial, [("1", 1)])
+            _check(set(payload) == {"disp", retained}, f"unexpected grouped {key} publication")
+
         result = FreeCADPublisher(document, analysis, "").publish(
             recovered, _Workspace(manifest_path)
         )

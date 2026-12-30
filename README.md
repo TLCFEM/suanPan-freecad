@@ -553,9 +553,9 @@ Current limitations:
 - surface pressure is lowered to consistent nodal forces using facet shape functions and
   quadrature; quadratic facets therefore preserve the pressure resultant and moment;
 - stress and strain use a shared block for one material region and material-grouped blocks for
-  several material regions; where grouped blocks disagree at a shared node, the mapping reports a
-  warning and the node receives the mean of the block values rather than a duplicated interface
-  node;
+  several material regions; when blocks disagree, `RecoveredField.block_values[node_id]` retains
+  the values by block ID and `values` omits that node. FreeCAD skips the whole discontinuous
+  stress or strain field and reports a warning. Conflicting displacements prevent publication;
 - a model that constrains every active degree of freedom while carrying load or nonzero prescribed
   displacements is reported with a warning; leave at least one free degree of freedom and verify
   the exported field;

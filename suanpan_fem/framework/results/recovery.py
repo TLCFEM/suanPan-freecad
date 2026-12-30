@@ -33,6 +33,11 @@ def recover(
             continue
         values: dict[str, tuple[float, ...]] = {}
         for identity, item in field.values.items():
+            if item.value is None and item.block_values:
+                continue
+            if item.value is None:
+                bag.error("recover.field.missing", f"missing {key!r} at {identity!r}")
+                continue
             if len(item.value) != len(declaration.components):
                 bag.error(
                     "recover.field.components",
@@ -41,7 +46,7 @@ def recover(
                 )
                 continue
             values[identity] = item.value
-        if not values:
+        if not field.values:
             bag.error(
                 "recover.field.empty",
                 f"field {key!r} contains no values",
@@ -56,6 +61,9 @@ def recover(
             recovery=field.recovery,
             dimension=str(declaration.dimension),
             frame=declaration.frame,
+            block_values={
+                node: item.block_values for node, item in field.values.items() if item.block_values
+            },
         )
 
     source_mesh = manifest.get("source_mesh")

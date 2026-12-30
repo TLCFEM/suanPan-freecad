@@ -51,6 +51,21 @@ class OutputDefinition:
     adaptive_grouping: bool = False
     description: str = ""
 
+    def result_contract(self) -> dict[str, object]:
+        """Describe the stored and recovered components shared by export and import."""
+        return {
+            "key": self.key,
+            "solver_token": self.solver_token,
+            "vtk_array_name": self.vtk_array_name,
+            "association": self.association,
+            "components": list(self.components),
+            "storage_components": self.storage_components,
+            "source_component_indices": list(self.source_component_indices),
+            "frame": self.frame,
+            "dimension": str(self.dimension),
+            "recovery": self.recovery,
+        }
+
     @property
     def component_count(self) -> int:
         """Return the number of semantic components."""

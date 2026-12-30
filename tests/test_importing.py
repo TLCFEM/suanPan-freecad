@@ -229,3 +229,35 @@ def test_invalid_json_records_fail_before_result_reading(tmp_path, record):
     (tmp_path / "manifest.json").write_text(record)
     outcome = import_completed_run(tmp_path, CATALOG, None)
     assert [item.code for item in outcome.diagnostics] == ["import.manifest"]
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("source_component_indices", [1, 0, 2]),
+        ("source_component_indices", [False, 1, 2]),
+        ("components", ["UY", "UX", "UZ"]),
+        ("frame", "local"),
+        ("dimension", "pressure"),
+        ("vtk_array_name", "S"),
+        ("association", "CellData"),
+        ("storage_components", 3),
+        ("recovery", "point_reorder"),
+        ("solver_token", "E"),
+    ],
+)
+def test_detached_result_contract_cannot_relabel_values(tmp_path, name, value):
+    output = {**_MANIFEST["outputs"][0], name: value}
+    directory = _run_directory(tmp_path, {**_MANIFEST, "outputs": [output]})
+    publisher = _Publisher()
+    result = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), publisher)
+    assert not result.succeeded
+    assert publisher.recovered is None
+    assert result.diagnostics[0].code in {"map.output.components", "map.output.contract"}
+
+
+def test_duplicate_declaration_cannot_overwrite_field(tmp_path):
+    directory = _run_directory(tmp_path, {**_MANIFEST, "outputs": _MANIFEST["outputs"] * 2})
+    result = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)))
+    assert not result.succeeded
+    assert "map.output.duplicate" in {item.code for item in result.diagnostics}

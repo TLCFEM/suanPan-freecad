@@ -401,7 +401,12 @@ instead of a file receives `model.supan` and a `manifest.json` recording the com
 without re-running the solver. This detached import rebuilds the result mesh from the run manifest
 and deliberately skips the source-mesh fingerprint check, so persisted results can be reviewed in
 another document or after the analysis mesh changed. Only runs whose manifest records a completed
-status are accepted.
+status are accepted. A fatal error in a retained solver log also blocks publication.
+
+Live runs and detached imports use the same result checks. Each VTK output must resolve to one
+dataset. Its array name, component order and recovery rule must match the installed catalog.
+The importer checks recorded units, coordinate frame and storage width when present. A mismatch
+stops publication so an older or edited manifest cannot silently change the meaning of a field.
 
 ### Run directories
 

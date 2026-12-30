@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from suanpan_fem.catalog.analysis import (
     ANALYSIS_PROCEDURES,
@@ -620,3 +622,27 @@ def test_constraint_catalog_declarations_and_dof_aliases() -> None:
     assert CATALOG.dof_name("rotz") == "ROTZ"
     with pytest.raises(KeyError):
         CATALOG.dof_name("UQ")
+
+
+@pytest.mark.parametrize("indices", [(-1, 1, 2), (0, 1, 6), (0, 0, 2), (False, 1, 2), (0, 1.0, 2)])
+def test_output_catalog_requires_distinct_in_range_source_indices(indices):
+    output = replace(CATALOG.output("U"), source_component_indices=indices)
+    catalog = replace(CATALOG, outputs={**CATALOG.outputs, "U": output})
+    assert "catalog.output.source_index" in {item.code for item in catalog.validate()}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"storage_components": 7},
+        {"vtk_array_name": "Displacement"},
+        {"frame": "local"},
+        {"adaptive_grouping": True},
+        {"grouping": "material"},
+        {"dimension": TIME},
+    ],
+)
+def test_output_layout_changes_catalog_fingerprint(change):
+    output = replace(CATALOG.output("U"), **change)
+    catalog = replace(CATALOG, outputs={**CATALOG.outputs, "U": output})
+    assert catalog.fingerprint() != CATALOG.fingerprint()

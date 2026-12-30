@@ -644,8 +644,8 @@ def test_grouped_blocks_preserve_interface_values() -> None:
     ("raw", "code"),
     [
         ((1.0, 2.0), "map.output.components"),
-        ((float("nan"), 2.0, 3.0), "map.output.nonfinite"),
-        ((1.0, float("inf"), 3.0), "map.output.nonfinite"),
+        ((float("nan"), 2.0, 3.0, 0.0, 0.0, 0.0), "map.output.nonfinite"),
+        ((1.0, float("inf"), 3.0, 0.0, 0.0, 0.0), "map.output.nonfinite"),
     ],
 )
 def test_bad_result_tuple_is_not_padded_or_published(raw, code):

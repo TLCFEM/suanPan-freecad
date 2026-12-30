@@ -545,20 +545,28 @@ class CapabilityCatalog:
                     "catalog.output.key",
                     f"output registered as {key!r} declares {output.key!r}",
                 )
-            if len(output.components) != len(output.source_component_indices):
+            if (
+                not output.components
+                or len(output.components) != len(output.source_component_indices)
+                or len(set(output.components)) != len(output.components)
+            ):
                 bag.error(
                     "catalog.output.components",
-                    f"output {key!r} component and source-index counts differ",
+                    f"output {key!r} needs unique component names and one index per component",
                 )
             if output.storage_components < len(output.components):
                 bag.error(
                     "catalog.output.storage",
                     f"output {key!r} declares fewer storage components than semantic components",
                 )
-            if max(output.source_component_indices, default=-1) >= output.storage_components:
+            indices = output.source_component_indices
+            if any(
+                type(index) is not int or not 0 <= index < output.storage_components
+                for index in indices
+            ) or len(set(indices)) != len(indices):
                 bag.error(
                     "catalog.output.source_index",
-                    f"output {key!r} source component index exceeds storage width",
+                    f"output {key!r} requires unique source indices inside the storage width",
                 )
             if output.association not in ("PointData", "CellData", "FieldData"):
                 bag.error(
@@ -672,9 +680,8 @@ class CapabilityCatalog:
             output = self.outputs[key]
             digest.update(
                 (
-                    f"O|{key}|{output.solver_token}|{output.association}|"
-                    f"{output.components}|{output.source_component_indices}|"
-                    f"{output.recovery}\n"
+                    f"O|{key}|{output.result_contract()}|{output.grouping}|"
+                    f"{output.adaptive_grouping}|{output.strategy}|{output.supported_kinematics}\n"
                 ).encode()
             )
         for key in sorted(self.analyses):

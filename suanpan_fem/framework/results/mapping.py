@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, cast
 
 from ..diagnostics import Diagnostic, DiagnosticBag
 from .model import (
-    FieldArray,
     MappedField,
     MappedResult,
     MappedValue,
@@ -19,6 +18,7 @@ from .model import (
 __all__ = ["map_datasets"]
 
 if TYPE_CHECKING:
+    from ...catalog.outputs import OutputDefinition
     from ...catalog.registry import CapabilityCatalog
 
 
@@ -85,133 +85,59 @@ def map_datasets(
         cells_by_nodes.setdefault(frozenset(cell.connectivity), []).append(cell)
     framework_by_tag = {entry.tag: entry.framework_id for entry in node_entries}
 
-    grouping_by_path = {
-        str(declaration.get("relative_path", "")): str(declaration.get("grouping", "shared"))
-        for declaration in _list_of_dicts(manifest.get("outputs"))
-    }
-    dataset_maps: dict[str, _DatasetMap] = {}
-    for dataset in datasets:
-        grouping = next(
-            (
-                value
-                for relative, value in grouping_by_path.items()
-                if _path_matches(dataset.path, relative)
-            ),
-            None,
-        )
-        dataset_maps[dataset.path] = _map_dataset(
-            dataset, index, cells_by_nodes, catalog, framework_by_tag, grouping, bag
-        )
-
     fields: dict[str, MappedField] = {}
-    output_declarations = _list_of_dicts(manifest.get("outputs"))
-    for declaration in output_declarations:
+    seen: set[str] = set()
+    for declaration in _list_of_dicts(manifest.get("outputs")):
         key = str(declaration["key"])
-        array_name = str(declaration["vtk_array_name"])
-        association = str(declaration["association"])
-        components = tuple(str(item) for item in _sequence(declaration["components"]))
-        source_indices = tuple(
-            int(item) for item in _sequence(declaration["source_component_indices"])
-        )
-        grouping = str(declaration["grouping"])
-        recovery = str(declaration["recovery"])
-        relative_path = str(declaration.get("relative_path", ""))
-        if not components or len(source_indices) != len(components) or min(source_indices) < 0:
+        if key in seen:
+            bag.error("map.output.duplicate", f"output {key!r} is declared more than once")
+            continue
+        seen.add(key)
+        output = catalog.outputs.get(key)
+        if output is None:
+            bag.error("map.output.unknown", f"unknown output {key!r}")
+            continue
+        contract = output.result_contract()
+        indices = declaration.get("source_component_indices")
+        if (
+            indices != contract["source_component_indices"]
+            or any(type(i) is not int for i in indices)
+            or declaration.get("components") != contract["components"]
+        ):
             bag.error("map.output.components", f"invalid component selection for {key!r}")
             continue
-        if association != "PointData":
+        required = {"association", "vtk_array_name", "recovery"}
+        mismatches = [
+            name
+            for name, value in contract.items()
+            if (name in required or name in declaration) and declaration.get(name) != value
+        ]
+        if mismatches:
+            bag.error(
+                "map.output.contract",
+                f"output {key!r} conflicts with the catalog in {', '.join(mismatches)}",
+            )
+            continue
+        grouping = str(declaration["grouping"])
+        relative_path = str(declaration["relative_path"])
+        if output.association != "PointData":
             bag.error(
                 "map.output.association",
-                f"output {key!r} declares unsupported association {association!r}",
+                f"output {key!r} declares unsupported association {output.association!r}",
             )
             continue
         matching = [dataset for dataset in datasets if _path_matches(dataset.path, relative_path)]
-        if not matching:
+        if len(matching) != 1:
             bag.error(
                 "map.output.dataset",
-                f"output {key!r} expects {relative_path!r} but no dataset with that path was read",
+                f"output {key!r} expects one dataset at {relative_path!r}, found {len(matching)}",
             )
             continue
-        values: dict[str, list[tuple[tuple[float, ...], str]]] = {}
-        expected_nodes: set[str] = set()
-        for dataset in matching:
-            mapping = dataset_maps[dataset.path]
-            expected_nodes.update(mapping.expected_nodes)
-            for block in dataset.blocks:
-                if not block.cells:
-                    continue
-                field = block.point_fields.get(array_name)
-                if field is None:
-                    bag.error(
-                        "map.output.missing",
-                        f"block {block.block_id!r} of {dataset.path!r} has no PointData array "
-                        f"{array_name!r} for output {key!r}",
-                    )
-                    continue
-                if field.association != "PointData":
-                    bag.error(
-                        "map.output.association",
-                        f"block {block.block_id!r} array {array_name!r} is not PointData",
-                    )
-                    continue
-                entries = mapping.block_points.get(block.block_id, ())
-                if len(field.values) != len(entries):
-                    bag.error(
-                        "map.output.tuples",
-                        f"block {block.block_id!r} array {array_name!r} has "
-                        f"{len(field.values)} tuples but the block has {len(entries)} points",
-                    )
-                    continue
-                for entry, raw in zip(entries, field.values, strict=True):
-                    if not entry.framework_id:
-                        continue
-                    if max(source_indices) >= len(raw):
-                        bag.error("map.output.components", f"short result tuple for {key!r}")
-                        break
-                    recovered = tuple(raw[i] for i in source_indices)
-                    if not all(math.isfinite(value) for value in recovered):
-                        bag.error("map.output.nonfinite", f"non-finite result for {key!r}")
-                        break
-                    values.setdefault(entry.framework_id, []).append((recovered, block.block_id))
-
-        missing = sorted(expected_nodes - set(values))
-        if missing:
-            bag.error(
-                "map.output.coverage",
-                f"output {key!r} is missing values for {len(missing)} source nodes",
-            )
-
-        collected: dict[str, MappedValue] = {}
-        conflicts = 0
-        for framework_id, candidates in values.items():
-            by_block = {block: value for value, block in candidates}
-            if len(by_block) != len(candidates):
-                bag.error("map.point.duplicate", f"repeated node {framework_id!r} in a block")
-                continue
-            merged = candidates[0][0]
-            if any(not _values_close(merged, value) for value, _ in candidates[1:]):
-                conflicts += 1
-                merged = None
-            collected[framework_id] = MappedValue(
-                value=merged,
-                blocks=tuple(by_block),
-                block_values=by_block if len(by_block) > 1 else {},
-            )
-        if conflicts:
-            report = bag.error if key == "U" else bag.warning
-            report(
-                "map.output.discontinuous",
-                f"output {key!r} has distinct block values at {conflicts} nodes. "
-                "The field cannot be published on a shared mesh.",
-            )
-        fields[key] = MappedField(
-            key=key,
-            association=association,
-            components=components,
-            values=collected,
-            grouping=grouping,
-            recovery=recovery,
+        dataset = matching[0]
+        mapping = _map_dataset(
+            dataset, index, cells_by_nodes, catalog, framework_by_tag, grouping, bag
         )
+        fields[key] = _map_field(dataset, mapping, output, grouping, bag)
 
     result = MappedResult(
         fields=fields,
@@ -228,13 +154,104 @@ class _DatasetMap:
     expected_nodes: frozenset[str]
 
 
+def _map_field(
+    dataset: NormalizedDataset,
+    mapping: _DatasetMap,
+    output: OutputDefinition,
+    grouping: str,
+    bag: DiagnosticBag,
+) -> MappedField:
+    """Recover catalog components and retain each contributing block at interfaces."""
+    key = output.key
+    array_name = output.vtk_array_name
+    source_indices = output.source_component_indices
+    values: dict[str, list[tuple[tuple[float, ...], str]]] = {}
+    for block in dataset.blocks:
+        if not block.cells:
+            continue
+        field = block.point_fields.get(array_name)
+        if field is None:
+            bag.error(
+                "map.output.missing",
+                f"block {block.block_id!r} of {dataset.path!r} has no PointData array "
+                f"{array_name!r} for output {key!r}",
+            )
+            continue
+        if field.association != "PointData":
+            bag.error(
+                "map.output.association",
+                f"block {block.block_id!r} array {array_name!r} is not PointData",
+            )
+            continue
+        if field.component_count != output.storage_components:
+            bag.error("map.output.components", f"unexpected storage width for {key!r}")
+            continue
+        entries = mapping.block_points.get(block.block_id, ())
+        if len(field.values) != len(entries):
+            bag.error(
+                "map.output.tuples",
+                f"block {block.block_id!r} array {array_name!r} has "
+                f"{len(field.values)} tuples but the block has {len(entries)} points",
+            )
+            continue
+        for entry, raw in zip(entries, field.values, strict=True):
+            if not entry.framework_id:
+                continue
+            if len(raw) != output.storage_components:
+                bag.error("map.output.components", f"invalid tuple width for {key!r}")
+                break
+            recovered = tuple(raw[i] for i in source_indices)
+            if not all(math.isfinite(value) for value in recovered):
+                bag.error("map.output.nonfinite", f"non-finite result for {key!r}")
+                break
+            values.setdefault(entry.framework_id, []).append((recovered, block.block_id))
+    missing = mapping.expected_nodes - values.keys()
+    if missing:
+        bag.error(
+            "map.output.coverage",
+            f"output {key!r} is missing values for {len(missing)} source nodes",
+        )
+
+    collected: dict[str, MappedValue] = {}
+    conflicts = 0
+    for framework_id, candidates in values.items():
+        by_block = {block: value for value, block in candidates}
+        if len(by_block) != len(candidates):
+            bag.error("map.point.duplicate", f"repeated node {framework_id!r} in a block")
+            continue
+        merged = candidates[0][0]
+        if any(not _values_close(merged, value) for value, _ in candidates[1:]):
+            conflicts += 1
+            merged = None
+        collected[framework_id] = MappedValue(
+            value=merged,
+            blocks=tuple(by_block),
+            block_values=by_block if len(by_block) > 1 else {},
+        )
+    if conflicts:
+        report = bag.error if key == "U" else bag.warning
+        report(
+            "map.output.discontinuous",
+            f"output {key!r} has distinct block values at {conflicts} nodes. "
+            "The field cannot be published on a shared mesh.",
+        )
+    return MappedField(
+        key=key,
+        association=output.association,
+        components=output.components,
+        values=collected,
+        grouping=grouping,
+        recovery=output.recovery,
+    )
+
+
 def _map_dataset(
     dataset: NormalizedDataset,
     index: _CoordinateIndex,
     cells_by_nodes: Mapping[frozenset[int], list[_CellEntry]],
     catalog: CapabilityCatalog,
     framework_by_tag: Mapping[int, str],
-    grouping: str | None,
+    grouping: str,
     bag: DiagnosticBag,
 ) -> _DatasetMap:
     block_points: dict[str, tuple[_NodeEntry, ...]] = {}
@@ -243,6 +260,9 @@ def _map_dataset(
     expected_nodes: set[str] = set()
     for block in dataset.blocks:
         if not block.cells:
+            continue
+        if block.block_id in block_points:
+            bag.error("map.block.duplicate", f"duplicate block identifier {block.block_id!r}")
             continue
         entries: list[_NodeEntry] = []
         for position, point in enumerate(block.points):
@@ -301,8 +321,7 @@ def _map_dataset(
             "map.cell.coverage",
             f"{len(missing_cells)} source cells were not present in {dataset.path!r}",
         )
-    if grouping is not None:
-        _validate_grouping(dataset.path, grouping, block_cells, bag)
+    _validate_grouping(dataset.path, grouping, block_cells, bag)
     return _DatasetMap(
         block_points=block_points,
         expected_nodes=frozenset(node for node in expected_nodes if node),
@@ -333,19 +352,16 @@ def _validate_grouping(
                     f"block {block!r} of {path!r} declares element grouping but mixes source cells",
                 )
         return
-    attribute = (
-        "material" if grouping == "material" else "section" if grouping == "section" else None
-    )
-    if attribute is None:
+    if grouping not in {"material", "section"}:
         bag.error("map.grouping.unknown", f"{path!r} declares unknown grouping {grouping!r}")
         return
     for block, cells in populated.items():
-        values = {getattr(cell, attribute) for cell in cells}
+        values = {getattr(cell, grouping) for cell in cells}
         if len(values) > 1:
             bag.error(
-                f"map.grouping.{attribute}",
+                f"map.grouping.{grouping}",
                 f"block {block!r} of {path!r} declares {grouping} grouping but mixes "
-                f"{attribute} assignments {sorted(str(value) for value in values)}",
+                f"{grouping} assignments {sorted(str(value) for value in values)}",
             )
 
 
@@ -357,9 +373,9 @@ def _all_cells(
 
 def _path_matches(path: str, relative: str) -> bool:
     if not relative:
-        return True
+        return False
     normalized = path.replace("\\", "/")
-    expected = relative.replace("\\", "/").lstrip("./")
+    expected = relative.replace("\\", "/").removeprefix("./")
     return normalized == expected or normalized.endswith("/" + expected)
 
 
@@ -401,13 +417,6 @@ def _cell_entries(manifest: Mapping[str, object]) -> tuple[_CellEntry, ...]:
     return tuple(entries)
 
 
-def _framework_id_of(entries: Sequence[_NodeEntry], tag: int) -> str:
-    for entry in entries:
-        if entry.tag == tag:
-            return entry.framework_id
-    return ""
-
-
 def _coordinate_tolerance(entries: Sequence[_NodeEntry]) -> float:
     if not entries:
         return 1.0e-12
@@ -434,23 +443,6 @@ def _sequence(value: object) -> Sequence[object]:
     if isinstance(value, tuple | list):
         return value
     return ()
-
-
-def _point_field(fields: Mapping[str, FieldArray], name: str) -> FieldArray | None:
-    field = fields.get(name)
-    if field is not None:
-        return field
-    # Fall back to the single six-component array when the exporter renamed it.
-    candidates = [
-        item
-        for item in fields.values()
-        if item.association == "PointData" and item.component_count == 6
-    ]
-    return candidates[0] if len(candidates) == 1 else None
-
-
-# --------------------------------------------------------------------------------------------------
-# recovery
 
 
 def _values_close(a: tuple[float, ...], b: tuple[float, ...]) -> bool:

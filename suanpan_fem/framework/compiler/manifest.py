@@ -157,25 +157,14 @@ def build_manifest(
         for constraint in constraints
     ]
 
-    output_entries = []
-    for output in outputs:
-        declaration = catalog.output(output.key)
-        output_entries.append(
-            {
-                "key": output.key,
-                "solver_token": output.solver_token,
-                "vtk_array_name": output.vtk_array_name,
-                "association": output.association,
-                "components": list(output.components),
-                "storage_components": declaration.storage_components,
-                "source_component_indices": list(declaration.source_component_indices),
-                "frame": declaration.frame,
-                "dimension": str(declaration.dimension),
-                "grouping": output.grouping,
-                "relative_path": output.relative_path,
-                "recovery": output.recovery,
-            }
-        )
+    output_entries = [
+        {
+            **catalog.output(output.key).result_contract(),
+            "grouping": output.grouping,
+            "relative_path": output.relative_path,
+        }
+        for output in outputs
+    ]
 
     topology_keys = sorted({cell.topology_key for cell in model.cells})
     vtk_cell_types = {key: list(catalog.topology(key).vtk_cell_types) for key in topology_keys}

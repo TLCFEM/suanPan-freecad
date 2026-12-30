@@ -365,6 +365,11 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   through the displacement constraint's tabular amplitude. The 20 mm reference amplitude is scaled
   by a dimensionless table sampled every 0.02 s. The dynamic step uses Newmark integration with
   fixed 0.01 s increments, and the material includes a density so the mass matrix is assembled.
+- `examples/mpc_two_column_frame_static.FCStd`: two 3 m high steel cantilever columns 2 m apart,
+  each fixed at its base and meshed with four B21 line elements. Three generic `mpc` constraints
+  tie the two top nodes in UX, UY, and ROTZ to form a rigid link, and a 10 kN horizontal load acts
+  at the left column top. The visual line between the tops is a guide only; the actual coupling is
+  produced by the multipoint constraints.
 
 All example documents are uncomputed and contain no result objects. Each includes an uncomputed
 suanPan analysis. The five linear-elastic static examples that have a CalculiX counterpart
@@ -376,8 +381,10 @@ constraints, and loads, and a full-integration `SolverCalculiX`; the plane model
 `solid_cantilever_eigen` example includes a matching CalculiX frequency analysis. The
 `mooney_rivlin_perforated_plate` and `cdp_double_edge_notched_specimen` examples have no CalculiX
 analysis because FreeCAD's CalculiX writer only emits linear `*ELASTIC` material cards and does not
-support hyperelastic or concrete damaged plasticity input. The `portal_frame_seismic_dynamic`
-example also has no CalculiX analysis because it targets the suanPan dynamic workflow.
+support hyperelastic or concrete damaged plasticity input. The `portal_frame_seismic_dynamic` and
+`mpc_two_column_frame_static` examples also have no CalculiX analysis: the former targets the
+suanPan dynamic workflow, and the latter uses a generic suanPan multipoint constraint that the
+CalculiX writer cannot express.
 
 ## Usage
 

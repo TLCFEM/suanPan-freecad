@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..fields import CommandEntity
 from ..identity import OriginRef
-from ..model import CompiledOutput, ResolvedModel, source_mesh_fingerprint
+from ..model import CompiledModal, CompiledOutput, ResolvedModel, source_mesh_fingerprint
 from ..units import AREA, DENSITY, DIMENSIONLESS, LENGTH, PRESSURE, TIME, Quantity
 
 __all__ = ["MANIFEST_SCHEMA_VERSION", "build_manifest"]
@@ -29,6 +29,7 @@ def build_manifest(
     deck: str,
     catalog: CapabilityCatalog,
     *,
+    modal: CompiledModal | None = None,
     input_filename: str = "model.supan",
 ) -> dict[str, object]:
     """Build the complete, JSON-serializable run manifest."""
@@ -168,9 +169,21 @@ def build_manifest(
             "procedure": snapshot.analysis.procedure,
             "step": analysis.procedure if analysis is not None else None,
             "step_time": _serialize_value(snapshot.analysis.step_time),
+            "step_parameters": {
+                key: _serialize_value(value)
+                for key, value in snapshot.analysis.step_parameters.items()
+            },
             "dimension": model.dimension,
             "nlgeom": bool(snapshot.analysis.nlgeom),
             "controls": {key: _serialize_value(value) for key, value in controls.items()},
+            "modal": None
+            if modal is None
+            else {
+                "relative_path": modal.relative_path,
+                "num_modes": modal.num_modes,
+                "eigen_type": modal.eigen_type,
+                "dofs": list(modal.dofs),
+            },
         },
         "units": {
             "system": "SI",
@@ -203,7 +216,10 @@ def build_manifest(
             "storage_components": 6,
         },
         "artifacts": {
-            "expected": [output.relative_path for output in outputs],
+            "expected": [
+                *(output.relative_path for output in outputs),
+                *(() if modal is None else (modal.relative_path,)),
+            ],
             "inventory": [],
         },
         "completion": {"status": "compiled"},

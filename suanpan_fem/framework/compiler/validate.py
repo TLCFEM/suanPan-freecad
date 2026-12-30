@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from ..diagnostics import Diagnostic, DiagnosticBag
 from ..model import CellRecord, ResolvedModel
+from ..units import Quantity
 
 __all__ = ["validate"]
 
@@ -104,11 +105,16 @@ def validate(
                 "geometrically nonlinear kinematics; disable nlgeom",
             )
 
-    if not model.outputs:
+    declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
+    is_eigen = declaration is not None and str(declaration.kind) == "eigen"
+
+    if not model.outputs and not is_eigen:
         bag.warning(
             "validate.outputs.empty",
             "no result outputs were requested; the run will not produce a dataset",
         )
+    if is_eigen:
+        _check_eigen_mass(model, bag)
 
     _check_fully_constrained(model, catalog, mesh_cells, bag)
 
@@ -129,6 +135,35 @@ def validate(
             )
 
     return bag.items
+
+
+def _check_eigen_mass(model: ResolvedModel, bag: DiagnosticBag) -> None:
+    """Require a positive mass density for every material in an eigen analysis."""
+    for material in model.materials:
+        raw = material.parameters.get("density")
+        if raw is None:
+            bag.error(
+                "validate.eigen.density",
+                f"material {material.id!r} has no density; a frequency analysis needs a "
+                "positive mass density",
+                hint="set the material Density property",
+            )
+            continue
+        value = raw.value if isinstance(raw, Quantity) else raw
+        try:
+            mass = float(value)
+        except (TypeError, ValueError):
+            bag.error(
+                "validate.eigen.density",
+                f"material {material.id!r} has a non-numeric density {raw!r}",
+            )
+            continue
+        if mass <= 0.0:
+            bag.error(
+                "validate.eigen.density",
+                f"material {material.id!r} has non-positive density {mass!r}; a frequency "
+                "analysis needs a positive mass density",
+            )
 
 
 def _check_fully_constrained(

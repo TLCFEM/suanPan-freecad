@@ -15,7 +15,12 @@ from enum import StrEnum
 
 from ..framework.fields import CommandDefinition, FieldDefinition, ValueType, non_negative, positive
 from ..framework.units import TIME, Quantity
-from .commands import STEP_STATIC_COMMAND
+from .commands import (
+    RECORDER_MODAL_COMMAND,
+    SAVE_RECORDER_COMMAND,
+    STEP_FREQUENCY_COMMAND,
+    STEP_STATIC_COMMAND,
+)
 
 __all__ = [
     "ANALYSES",
@@ -23,12 +28,15 @@ __all__ = [
     "ANALYSIS_TYPES",
     "BANDED_STORAGE",
     "CONVERGER",
+    "EIGEN",
     "FIXED_STEP_SIZE",
     "INI_STEP_SIZE",
     "LINEAR_STATIC",
     "MAX_STEP_SIZE",
     "MAX_SUBSTEP",
     "MIN_STEP_SIZE",
+    "MODAL_RECORDER_TAG",
+    "MODAL_RESULT_NAME",
     "SPARSE_STORAGE",
     "STORAGE_FORMATS",
     "STORAGE_SYMMETRIES",
@@ -101,6 +109,10 @@ class AnalysisDefinition:
     analyze_command: CommandDefinition
     exit_command: CommandDefinition
     step_time_field: str | None = None
+    recorder_command: CommandDefinition | None = None
+    recorder_values: Mapping[str, object] = field(default_factory=dict)
+    save_command: CommandDefinition | None = None
+    save_values: Mapping[str, object] = field(default_factory=dict)
     validators: tuple[AnalysisValidator, ...] = ()
     description: str = ""
 
@@ -365,7 +377,37 @@ LINEAR_STATIC = AnalysisDefinition(
     description="Linear static analysis using the default linear integrator",
 )
 
-ANALYSES: dict[str, AnalysisDefinition] = {LINEAR_STATIC.key: LINEAR_STATIC}
+MODAL_RECORDER_TAG = 1
+"""Solver tag of the modal recorder, which also names its ``R<tag>-Modal.h5`` file."""
+
+MODAL_RESULT_NAME = f"R{MODAL_RECORDER_TAG}-Modal.h5"
+"""Run-relative path of the modal-recorder output."""
+
+EIGEN = AnalysisDefinition(
+    key="eigen",
+    kind=AnalysisKind.EIGEN,
+    procedure="frequency",
+    step_command=STEP_FREQUENCY_COMMAND,
+    controls=(SPARSE_STORAGE, BANDED_STORAGE, SYMMETRIC_STORAGE),
+    recorder_command=RECORDER_MODAL_COMMAND,
+    recorder_values={
+        "tag": MODAL_RECORDER_TAG,
+        "file_type": "hdf5",
+        "object_type": "Modal",
+        "dofs": ("U1", "U2", "U3"),
+    },
+    save_command=SAVE_RECORDER_COMMAND,
+    save_values={"tag": MODAL_RECORDER_TAG},
+    validators=(_validate_storage,),
+    analyze_command=ANALYZE_COMMAND,
+    exit_command=EXIT_COMMAND,
+    description="Natural-frequency and mode-shape extraction",
+)
+
+ANALYSES: dict[str, AnalysisDefinition] = {
+    LINEAR_STATIC.key: LINEAR_STATIC,
+    EIGEN.key: EIGEN,
+}
 
 ANALYSIS_PROCEDURES: dict[str, str] = {
     analysis.procedure: analysis.key for analysis in ANALYSES.values()

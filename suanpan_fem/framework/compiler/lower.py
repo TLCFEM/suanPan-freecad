@@ -6,10 +6,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ...catalog.analysis import MODAL_RESULT_NAME
 from ..diagnostics import Diagnostic, DiagnosticBag
 from ..fields import REQUIRED, CommandDefinition, CommandEntity, TagRef
 from ..identity import OriginRef
 from ..model import (
+    CompiledModal,
     CompiledOutput,
     LoadCondition,
     ResolvedModel,
@@ -23,7 +25,7 @@ from ..units import FORCE, LENGTH, Quantity
 __all__ = ["LoweredModel", "facet_nodal_forces", "lower"]
 
 if TYPE_CHECKING:
-    from ...catalog.analysis import ControlDefinition
+    from ...catalog.analysis import AnalysisDefinition, ControlDefinition
     from ...catalog.registry import CapabilityCatalog
     from ...catalog.topology import FacetDefinition, TopologyDefinition
 
@@ -38,6 +40,7 @@ class LoweredModel:
     definitions: Mapping[str, CommandDefinition]
     outputs: tuple[CompiledOutput, ...]
     controls: Mapping[str, object] = field(default_factory=dict)
+    modal: CompiledModal | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
 
 
@@ -68,9 +71,9 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
     _emit_element_commands(model, catalog, emit, bag)
     _emit_support_commands(model, catalog, emit, bag)
     _emit_load_commands(model, catalog, emit, bag)
-    controls = _emit_analysis_commands(model, catalog, emit, bag)
-    outputs = _emit_output_commands(model, catalog, emit)
     declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
+    controls = _emit_analysis_commands(model, catalog, emit, bag)
+    outputs, modal = _emit_output_commands(model, catalog, emit, declaration)
     if declaration is not None:
         emit(declaration.exit_command, {})
 
@@ -79,6 +82,7 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
         definitions=definitions,
         outputs=outputs,
         controls=controls,
+        modal=modal,
         diagnostics=bag.items,
     )
 
@@ -688,7 +692,13 @@ def _emit_analysis_commands(
             bag.error("lower.analysis.step_time", problem)
         if field.default is REQUIRED or step_time != field.default:
             step_values[declaration.step_time_field] = step_time
+    step_values.update(
+        _step_parameter_values(declaration, model.snapshot.analysis.step_parameters, bag)
+    )
     emit(declaration.step_command, step_values)
+
+    if declaration.recorder_command is not None:
+        emit(declaration.recorder_command, dict(declaration.recorder_values))
 
     supplied = dict(model.snapshot.analysis.controls)
     known = {control.key for control in declaration.controls}
@@ -719,7 +729,49 @@ def _emit_analysis_commands(
             bag.error(code, message)
 
     emit(declaration.analyze_command, {})
+    if declaration.save_command is not None:
+        emit(declaration.save_command, dict(declaration.save_values))
     return controls
+
+
+def _step_parameter_values(
+    declaration: AnalysisDefinition,
+    supplied: Mapping[str, object],
+    bag: DiagnosticBag,
+) -> dict[str, object]:
+    """Validate and fill the non-time fields of a step command."""
+    fields = {field.key: field for field in declaration.step_command.fields}
+    reserved = {"tag", declaration.step_time_field}
+    values: dict[str, object] = {}
+    for name, value in supplied.items():
+        if name in reserved:
+            bag.error(
+                "lower.analysis.step_parameter",
+                f"step parameter {name!r} is managed by the compiler",
+            )
+            continue
+        field = fields.get(name)
+        if field is None:
+            bag.error(
+                "lower.analysis.step_parameter",
+                f"unknown step parameter {name!r} for procedure {declaration.key!r}",
+            )
+            continue
+        for problem in field.validate(value):
+            bag.error("lower.analysis.step_parameter", problem)
+        values[name] = value
+
+    for name, field in fields.items():
+        if name in reserved or name in values:
+            continue
+        if field.required:
+            bag.error(
+                "lower.analysis.step_parameter",
+                f"procedure {declaration.key!r} requires step parameter {name!r}",
+            )
+        elif field.default is not REQUIRED and field.default is not None:
+            values[name] = field.default
+    return values
 
 
 def _apply_supplied_control(
@@ -772,19 +824,25 @@ def _validate_control_values(
 
 
 def _emit_output_commands(
-    model: ResolvedModel, catalog: CapabilityCatalog, emit: Emit
-) -> tuple[CompiledOutput, ...]:
+    model: ResolvedModel,
+    catalog: CapabilityCatalog,
+    emit: Emit,
+    declaration: AnalysisDefinition | None,
+) -> tuple[tuple[CompiledOutput, ...], CompiledModal | None]:
+    if declaration is not None and str(declaration.kind) == "eigen":
+        return (), _emit_modal_artifact(model, declaration)
+
     export_command = catalog.command("output.plot_save")
     material_ids = {cell.material_id for cell in model.cells}
     adaptive_grouping = "shared" if len(material_ids) <= 1 else "material"
     outputs: list[CompiledOutput] = []
     for request in model.outputs:
-        declaration = catalog.output(request.key)
-        grouping = adaptive_grouping if declaration.adaptive_grouping else declaration.grouping
-        relative_path = f"results/{declaration.solver_token}.vtm"
+        output = catalog.output(request.key)
+        grouping = adaptive_grouping if output.adaptive_grouping else output.grouping
+        relative_path = f"results/{output.solver_token}.vtm"
         values: dict[str, object] = {
             "path": relative_path,
-            "type": declaration.solver_token,
+            "type": output.solver_token,
             "scale": 0.0,
         }
         if grouping != "shared":
@@ -792,14 +850,26 @@ def _emit_output_commands(
         emit(export_command, values)
         outputs.append(
             CompiledOutput(
-                key=declaration.key,
-                solver_token=declaration.solver_token,
-                vtk_array_name=declaration.vtk_array_name,
-                association=declaration.association,
-                components=declaration.components,
+                key=output.key,
+                solver_token=output.solver_token,
+                vtk_array_name=output.vtk_array_name,
+                association=output.association,
+                components=output.components,
                 relative_path=relative_path,
-                recovery=declaration.recovery,
+                recovery=output.recovery,
                 grouping=grouping,
             )
         )
-    return tuple(outputs)
+    return tuple(outputs), None
+
+
+def _emit_modal_artifact(model: ResolvedModel, declaration: AnalysisDefinition) -> CompiledModal:
+    """Describe the HDF5 modal recorder file produced by an eigen analysis."""
+    num_mode = model.snapshot.analysis.step_parameters.get("num_mode", 1)
+    eigen_type = str(model.snapshot.analysis.step_parameters.get("type", "S"))
+    return CompiledModal(
+        relative_path=MODAL_RESULT_NAME,
+        num_modes=int(num_mode),
+        eigen_type=eigen_type,
+        dofs=tuple(str(item) for item in declaration.recorder_values.get("dofs", ())),
+    )

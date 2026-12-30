@@ -351,6 +351,7 @@ class CapabilityCatalog:
             if not analysis.controls:
                 bag.error("catalog.analysis.controls", f"analysis {key!r} declares no controls")
             self._validate_analysis_step(key, analysis, bag)
+            self._validate_analysis_recorder(key, analysis, bag)
             seen_controls: set[str] = set()
             for control in analysis.controls:
                 if control.key in seen_controls:
@@ -404,6 +405,28 @@ class CapabilityCatalog:
                 f"analysis {key!r} step time field {analysis.step_time_field!r} must be a "
                 "time quantity",
             )
+
+    def _validate_analysis_recorder(
+        self, key: str, analysis: AnalysisDefinition, bag: DiagnosticBag
+    ) -> None:
+        for label, command, values in (
+            ("recorder", analysis.recorder_command, analysis.recorder_values),
+            ("save", analysis.save_command, analysis.save_values),
+        ):
+            if command is None:
+                if values:
+                    bag.error(
+                        "catalog.analysis.recorder",
+                        f"analysis {key!r} declares {label} values without a command",
+                    )
+                continue
+            field_names = set(command.field_names)
+            for name in values:
+                if name not in field_names:
+                    bag.error(
+                        "catalog.analysis.recorder",
+                        f"analysis {key!r} {label} value {name!r} is not a {command.key!r} field",
+                    )
 
     def _validate_outputs(self, bag: DiagnosticBag) -> None:
         for key, output in self.outputs.items():

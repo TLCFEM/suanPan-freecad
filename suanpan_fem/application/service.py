@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,6 +12,7 @@ from ..framework.compiler import compile_snapshot
 from ..framework.diagnostics import Diagnostic, DiagnosticBag
 from ..framework.execution.protocol import (
     DatasetReader,
+    ModalReader,
     OutputInventory,
     PreparedRun,
     RunCallbacks,
@@ -22,7 +23,7 @@ from ..framework.execution.protocol import (
 )
 from ..framework.model import CompilationResult, DocumentSnapshot
 from ..framework.results.mapping import map_datasets
-from ..framework.results.model import MappedResult, RecoveredResult
+from ..framework.results.model import MappedResult, ModalResult, RecoveredResult
 from ..framework.results.recovery import recover
 from .status import parse_log
 
@@ -30,6 +31,10 @@ __all__ = ["ActiveRun", "AnalysisService", "RunOutcome"]
 
 if TYPE_CHECKING:
     from ..catalog.registry import CapabilityCatalog
+
+
+OutcomeBuilder = Callable[..., "RunOutcome"]
+"""Build a run outcome from the artifacts accumulated so far."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +63,7 @@ class RunOutcome:
     inventory: OutputInventory
     mapped: MappedResult | None
     recovered: RecoveredResult | None
+    modal: ModalResult | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
     published: object | None = None
     analysis_time: float | None = None
@@ -80,11 +86,13 @@ class AnalysisService:
         backend: SolverBackend,
         reader: DatasetReader,
         publisher: object | None = None,
+        modal_reader: ModalReader | None = None,
     ) -> None:
         self.catalog = catalog
         self.backend = backend
         self.reader = reader
         self.publisher = publisher
+        self.modal_reader = modal_reader
 
     def compile(self, snapshot: DocumentSnapshot) -> CompilationResult:
         """Compile a snapshot without touching the filesystem."""
@@ -157,12 +165,14 @@ class AnalysisService:
             mapped: MappedResult | None = None,
             recovered: RecoveredResult | None = None,
             published: object | None = None,
+            modal: ModalResult | None = None,
         ) -> RunOutcome:
             return RunOutcome(
                 compilation=compilation,
                 inventory=inventory,
                 mapped=mapped,
                 recovered=recovered,
+                modal=modal,
                 diagnostics=bag.items,
                 published=published,
                 analysis_time=analysis_time,
@@ -205,6 +215,11 @@ class AnalysisService:
         for note in solver.get("probe_notes", ()):
             bag.warning("run.solver.probe", str(note))
 
+        if compilation.compiled.modal is not None:
+            return self._finalize_modal(
+                handle.workspace, inventory, manifest, callbacks, bag, outcome
+            )
+
         callbacks.state(RunState.COLLECTING)
         try:
             datasets = self.reader.read(inventory)
@@ -232,6 +247,46 @@ class AnalysisService:
             return outcome(mapped, recovered)
         callbacks.state(RunState.COMPLETED)
         return outcome(mapped, recovered, published)
+
+    def _finalize_modal(
+        self,
+        workspace: RunWorkspace,
+        inventory: OutputInventory,
+        manifest: Mapping[str, object],
+        callbacks: RunCallbacks,
+        bag: DiagnosticBag,
+        outcome: OutcomeBuilder,
+    ) -> RunOutcome:
+        """Read and publish the modal recorder output of an eigen analysis."""
+        callbacks.state(RunState.COLLECTING)
+        if self.modal_reader is None:
+            bag.error(
+                "run.modal.reader",
+                "the analysis is an eigen analysis but no modal result reader is configured",
+            )
+            return outcome()
+        try:
+            modal = self.modal_reader.read_modal(inventory, manifest)
+        except Exception as error:
+            bag.error("run.modal.reader", f"could not read modal results: {error}")
+            return outcome()
+        bag.extend(modal.diagnostics)
+        if bag.has_errors():
+            return outcome(modal=modal)
+
+        published = None
+        if self.publisher is not None:
+            callbacks.state(RunState.PUBLISHING)
+            publish = getattr(self.publisher, "publish_modal", None)
+            if publish is not None:
+                try:
+                    published = publish(modal, workspace)
+                except Exception as error:
+                    bag.error("run.publish", f"could not publish results: {error}")
+        if bag.has_errors():
+            return outcome(modal=modal)
+        callbacks.state(RunState.COMPLETED)
+        return outcome(modal=modal, published=published)
 
 
 def _scan_log(log_path: object, bag: DiagnosticBag) -> float | None:

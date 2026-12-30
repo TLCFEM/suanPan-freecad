@@ -134,7 +134,7 @@ def test_referenced_datasets_ignores_non_multiblock(tmp_path: Path) -> None:
 
 def _compilation(relative_path: str) -> SimpleNamespace:
     outputs = [SimpleNamespace(relative_path=relative_path)]
-    return SimpleNamespace(compiled=SimpleNamespace(outputs=outputs))
+    return SimpleNamespace(compiled=SimpleNamespace(outputs=outputs, modal=None))
 
 
 def test_collect_outputs_reports_missing_leaf_dataset(tmp_path: Path) -> None:

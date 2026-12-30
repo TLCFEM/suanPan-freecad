@@ -6,6 +6,7 @@ import pytest
 from suanpan_fem.catalog.analysis import (
     ANALYSIS_PROCEDURES,
     ANALYSIS_TYPES,
+    MODAL_RECORDER_TAG,
     AnalysisKind,
     storage_controls,
 )
@@ -218,8 +219,24 @@ def test_analysis_configuration_catalog() -> None:
     assert controls["sparse_mat"].default["value"] is False
     assert controls["band_mat"].default["value"] is True
     assert controls["symm_mat"].default["value"] is False
-    assert ANALYSIS_PROCEDURES == {"static": "linear_static"}
-    assert ANALYSIS_TYPES == ("static",)
+    assert ANALYSIS_PROCEDURES == {"static": "linear_static", "frequency": "eigen"}
+    assert ANALYSIS_TYPES == ("static", "frequency")
+
+    eigen = CATALOG.analysis("eigen")
+    assert eigen.kind is AnalysisKind.EIGEN
+    assert eigen.procedure == "frequency"
+    assert eigen.step_time_field is None
+    assert eigen.step_command.tokens == ("step", "frequency")
+    assert eigen.step_command.field("num_mode").required is True
+    assert eigen.step_command.field("type").default == "S"
+    assert eigen.recorder_command is not None
+    assert eigen.recorder_values["tag"] == MODAL_RECORDER_TAG
+    assert eigen.save_command is not None
+    assert {control.key for control in eigen.controls} == {
+        "sparse_mat",
+        "band_mat",
+        "symm_mat",
+    }
 
 
 def test_matrix_storage_switches() -> None:

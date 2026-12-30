@@ -8,9 +8,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..framework.diagnostics import Diagnostic, DiagnosticBag, Severity
-from ..framework.execution.protocol import DatasetReader, OutputInventory, RunWorkspace
+from ..framework.execution.protocol import (
+    DatasetReader,
+    ModalReader,
+    OutputInventory,
+    RunWorkspace,
+)
 from ..framework.results.mapping import map_datasets
-from ..framework.results.model import MappedResult, RecoveredResult
+from ..framework.results.model import MappedResult, ModalResult, RecoveredResult
 from ..framework.results.recovery import recover
 
 __all__ = ["ImportOutcome", "import_completed_run"]
@@ -26,6 +31,7 @@ class ImportOutcome:
     recovered: RecoveredResult | None
     diagnostics: tuple[Diagnostic, ...] = ()
     published: object | None = None
+    modal: ModalResult | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -38,6 +44,7 @@ def import_completed_run(
     catalog: object,
     reader: DatasetReader,
     publisher: object | None = None,
+    modal_reader: ModalReader | None = None,
 ) -> ImportOutcome:
     """Map, recover, and optionally publish the results stored in *run_directory*.
 
@@ -76,6 +83,9 @@ def import_completed_run(
     if bag.has_errors():
         return ImportOutcome(manifest, inventory, None, None, bag.items)
 
+    if _is_eigen(manifest):
+        return _import_modal(manifest, inventory, workspace, publisher, modal_reader, bag)
+
     try:
         datasets = reader.read(inventory)
     except Exception as error:
@@ -97,6 +107,57 @@ def import_completed_run(
             except Exception as error:
                 bag.error("import.publish", f"could not publish results: {error}")
     return ImportOutcome(manifest, inventory, mapped, recovered, bag.items, published)
+
+
+def _is_eigen(manifest: Mapping[str, object]) -> bool:
+    analysis = manifest.get("analysis")
+    if not isinstance(analysis, Mapping):
+        return False
+    if analysis.get("kind") == "eigen":
+        return True
+    return isinstance(analysis.get("modal"), Mapping)
+
+
+def _import_modal(
+    manifest: Mapping[str, object],
+    inventory: OutputInventory,
+    workspace: RunWorkspace,
+    publisher: object | None,
+    modal_reader: ModalReader | None,
+    bag: DiagnosticBag,
+) -> ImportOutcome:
+    if modal_reader is None:
+        bag.error(
+            "import.modal.reader",
+            "the run is an eigen analysis but no modal result reader is configured",
+        )
+        return ImportOutcome(manifest, inventory, None, None, bag.items)
+    try:
+        modal = modal_reader.read_modal(inventory, manifest)
+    except Exception as error:
+        bag.error("import.modal.reader", f"could not read modal results: {error}")
+        return ImportOutcome(manifest, inventory, None, None, bag.items)
+    bag.extend(modal.diagnostics)
+    if bag.has_errors():
+        return ImportOutcome(manifest, inventory, None, None, bag.items, modal=modal)
+
+    published = None
+    if publisher is not None:
+        publish = getattr(publisher, "publish_modal", None)
+        if publish is not None:
+            try:
+                published = publish(modal, workspace)
+            except Exception as error:
+                bag.error("import.publish", f"could not publish results: {error}")
+    return ImportOutcome(
+        manifest=manifest,
+        inventory=inventory,
+        mapped=None,
+        recovered=None,
+        diagnostics=bag.items,
+        published=published,
+        modal=modal,
+    )
 
 
 def _is_completed(manifest: Mapping[str, object]) -> bool:

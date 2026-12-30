@@ -13,6 +13,8 @@ __all__ = [
     "MappedField",
     "MappedResult",
     "MappedValue",
+    "ModalMode",
+    "ModalResult",
     "NormalizedBlock",
     "NormalizedDataset",
     "RecoveredField",
@@ -98,6 +100,38 @@ class MappedResult:
     node_count: int
     cell_count: int
     diagnostics: tuple[Diagnostic, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ModalMode:
+    """One eigenmode with its frequency, shape, and modal properties."""
+
+    number: int
+    eigenvalue: float | None
+    frequency: float | None
+    displacement: Mapping[str, tuple[float, float, float]]
+    participation: Mapping[str, float] = field(default_factory=dict)
+    effective_mass: Mapping[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ModalResult:
+    """A complete eigen analysis result keyed by framework node identity."""
+
+    modes: tuple[ModalMode, ...]
+    node_count: int
+    cell_count: int
+    fingerprint: str
+    num_modes: int
+    eigen_type: str
+    diagnostics: tuple[Diagnostic, ...] = ()
+
+    def mode(self, number: int) -> ModalMode:
+        """Return a mode by its one-based number."""
+        for item in self.modes:
+            if item.number == number:
+                return item
+        raise KeyError(number)
 
 
 @dataclass(frozen=True, slots=True)

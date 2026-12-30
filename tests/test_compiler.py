@@ -31,6 +31,27 @@ from .factories import (
 )
 
 
+def _eigen_snapshot(
+    *,
+    density: float | None = 7850.0,
+    num_mode: int | None = 4,
+    mode_type: str = "S",
+) -> DocumentSnapshot:
+    base = hexa8_snapshot(outputs=())
+    parameters = dict(base.materials[0].parameters)
+    if density is not None:
+        parameters["density"] = Quantity(density, DENSITY)
+    step_parameters: dict[str, object] = {"type": mode_type}
+    if num_mode is not None:
+        step_parameters["num_mode"] = num_mode
+    analysis = AnalysisSettings("eigen", (), 3, step_parameters=step_parameters)
+    return replace(
+        base,
+        materials=(replace(base.materials[0], parameters=parameters),),
+        analysis=analysis,
+    )
+
+
 def test_hexa8_compilation_is_deterministic() -> None:
     first = compile_snapshot(hexa8_snapshot(), CATALOG)
     second = compile_snapshot(hexa8_snapshot(), CATALOG)
@@ -186,6 +207,55 @@ def test_analysis_configuration_rejects_unknown_control_fields() -> None:
     with pytest.raises(DiagnosticError) as info:
         compile_snapshot(snapshot, CATALOG)
     assert "lower.control.value" in {item.code for item in info.value.diagnostics}
+
+
+def test_eigen_compilation_emits_modal_recorder() -> None:
+    result = compile_snapshot(_eigen_snapshot(), CATALOG)
+    lines = result.deck.splitlines()
+    assert "step frequency 1 4 S" in lines
+    assert "recorder 1 hdf5 Modal U1 U2 U3" in lines
+    assert "save recorder 1" in lines
+    assert not any(line.startswith("plot save") for line in lines)
+    assert "set sparse_mat false" in lines
+    assert "set band_mat true" in lines
+    assert "set symm_mat false" in lines
+
+    manifest = result.manifest
+    analysis = manifest["analysis"]
+    assert analysis["kind"] == "eigen"
+    assert analysis["step"] == "frequency"
+    assert analysis["step_parameters"] == {"num_mode": 4, "type": "S"}
+    assert analysis["modal"]["relative_path"] == "R1-Modal.h5"
+    assert manifest["artifacts"]["expected"] == ["R1-Modal.h5"]
+    assert result.compiled.modal is not None
+    assert result.compiled.modal.num_modes == 4
+    assert result.compiled.modal.eigen_type == "S"
+    assert result.compiled.modal.dofs == ("U1", "U2", "U3")
+
+
+def test_eigen_compilation_accepts_largest_magnitude_target() -> None:
+    result = compile_snapshot(_eigen_snapshot(mode_type="L"), CATALOG)
+    assert "step frequency 1 4 L" in result.deck.splitlines()
+
+
+def test_eigen_requires_a_mode_count() -> None:
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(_eigen_snapshot(num_mode=None), CATALOG)
+    assert "lower.analysis.step_parameter" in {item.code for item in info.value.diagnostics}
+
+
+def test_eigen_rejects_an_unknown_mode_type() -> None:
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(_eigen_snapshot(mode_type="X"), CATALOG)
+    assert "lower.analysis.step_parameter" in {item.code for item in info.value.diagnostics}
+
+
+def test_eigen_requires_a_positive_density() -> None:
+    for density in (None, 0.0, -1.0):
+        with pytest.raises(DiagnosticError) as info:
+            compile_snapshot(_eigen_snapshot(density=density), CATALOG)
+        codes = {item.code for item in info.value.diagnostics}
+        assert "validate.eigen.density" in codes
 
 
 def test_manifest_records_mapping_and_identity() -> None:

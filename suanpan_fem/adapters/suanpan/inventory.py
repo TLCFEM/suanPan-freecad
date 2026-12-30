@@ -75,8 +75,12 @@ def collect_outputs(
     missing: list[Path] = []
     leaves: list[Path] = []
     blocks: list[BlockReference] = []
-    for output in compilation.compiled.outputs:
-        candidate = (workspace.directory / output.relative_path).resolve()
+    expected_paths = [output.relative_path for output in compilation.compiled.outputs]
+    modal = compilation.compiled.modal
+    if modal is not None:
+        expected_paths.append(modal.relative_path)
+    for relative_path in expected_paths:
+        candidate = (workspace.directory / relative_path).resolve()
         if candidate.is_file():
             artifacts.append(candidate)
             blocks.extend(block_references(candidate))

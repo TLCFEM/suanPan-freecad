@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from suanpan_fem.adapters.hdf5.modal import Hdf5ModalReader
 from suanpan_fem.adapters.suanpan.backend import SuanPanBackend
 from suanpan_fem.adapters.vtk.reader import VtkXmlReader
 from suanpan_fem.application.service import AnalysisService, RunOutcome
@@ -36,7 +37,14 @@ from suanpan_fem.framework.model import (
     SupportCondition,
     Vector3,
 )
-from suanpan_fem.framework.units import TIME, Quantity, megapascal, millimetre, square_millimetre
+from suanpan_fem.framework.units import (
+    TIME,
+    Quantity,
+    kilogram_per_cubic_metre,
+    megapascal,
+    millimetre,
+    square_millimetre,
+)
 
 ORIGIN = OriginRef("doc", 1, "Regression", "Part::Feature", None)
 
@@ -80,6 +88,7 @@ def _run(snapshot: DocumentSnapshot, tmp_path: Path) -> RunOutcome:
         CATALOG,
         SuanPanBackend(_EXECUTABLE),
         VtkXmlReader(),
+        modal_reader=Hdf5ModalReader(CATALOG),
     )
     outcome = service.run_blocking(snapshot, tmp_path / "runs", "regression")
     errors = [item.render() for item in outcome.diagnostics if item.severity.value == "error"]
@@ -236,6 +245,149 @@ def test_c3d8_uniaxial_patch_has_expected_displacement_stress_and_strain(
         assert value[3] == pytest.approx(0.0, abs=1.0e-6)
         assert value[4] == pytest.approx(0.0, abs=1.0e-6)
         assert value[5] == pytest.approx(0.0, abs=1.0e-6)
+
+
+def _eigen_hexa() -> DocumentSnapshot:
+    coordinates = _hexa_coordinates()
+    nodes = _nodes(coordinates)
+    cells = (
+        CellRecord(
+            _ref("cell", "1"),
+            "hexa8",
+            1,
+            ("1", "2", "3", "4", "5", "6", "7", "8"),
+            ORIGIN,
+        ),
+    )
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        "linear_elastic",
+        {
+            "young_modulus": megapascal.quantity(210_000.0),
+            "poissons_ratio": 0.3,
+            "density": kilogram_per_cubic_metre.quantity(7850.0),
+        },
+        ("1",),
+        ORIGIN,
+    )
+    active = ("UX", "UY", "UZ")
+    supports = (
+        _support(
+            "fix",
+            "fixed",
+            ("1", "4", "5", "8"),
+            (("UX", 0.0), ("UY", 0.0), ("UZ", 0.0)),
+            active,
+        ),
+    )
+    analysis = AnalysisSettings(
+        "eigen",
+        (),
+        3,
+        step_parameters={"num_mode": 4, "type": "S"},
+    )
+    return DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        MeshSnapshot("mesh", 3, nodes, cells),
+        (),
+        (material,),
+        (),
+        supports,
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+    )
+
+
+def test_frequency_analysis_records_and_recovers_mode_shapes(tmp_path: Path) -> None:
+    outcome = _run(_eigen_hexa(), tmp_path)
+    assert outcome.modal is not None
+    assert outcome.recovered is None
+    assert len(outcome.modal.modes) == 4
+
+    frequencies = sorted(mode.frequency for mode in outcome.modal.modes)
+    assert frequencies == pytest.approx([652.6957, 652.6957, 1021.0294, 1475.9371], rel=1.0e-5)
+    for mode in outcome.modal.modes:
+        assert set(mode.displacement) == {str(index) for index in range(1, 9)}
+        peak = max(abs(value[index]) for value in mode.displacement.values() for index in range(3))
+        assert peak > 0.0
+        assert mode.participation
+        assert mode.effective_mass
+
+    expected = outcome.compilation.manifest["artifacts"]["expected"]
+    assert expected == ["R1-Modal.h5"]
+    assert [item.name for item in outcome.inventory.artifacts] == ["R1-Modal.h5"]
+
+
+def _eigen_membrane() -> DocumentSnapshot:
+    coordinates = {
+        "1": (0.0, 0.0, 0.0),
+        "2": (1.0, 0.0, 0.0),
+        "3": (2.0, 0.0, 0.0),
+        "4": (0.0, 1.0, 0.0),
+        "5": (1.0, 1.0, 0.0),
+        "6": (2.0, 1.0, 0.0),
+        "7": (0.0, 2.0, 0.0),
+        "8": (1.0, 2.0, 0.0),
+        "9": (2.0, 2.0, 0.0),
+    }
+    cells = (
+        CellRecord(_ref("cell", "1"), "quad4", 1, ("1", "2", "5", "4"), ORIGIN),
+        CellRecord(_ref("cell", "2"), "quad4", 2, ("2", "3", "6", "5"), ORIGIN),
+        CellRecord(_ref("cell", "3"), "quad4", 3, ("4", "5", "8", "7"), ORIGIN),
+        CellRecord(_ref("cell", "4"), "quad4", 4, ("5", "6", "9", "8"), ORIGIN),
+    )
+    cell_ids = tuple(cell.key for cell in cells)
+    material = MaterialAssignment(
+        _ref("material", "1"),
+        "linear_elastic",
+        {
+            "young_modulus": megapascal.quantity(210_000.0),
+            "poissons_ratio": 0.3,
+            "density": kilogram_per_cubic_metre.quantity(7850.0),
+            "plane_type": 0,
+        },
+        cell_ids,
+        ORIGIN,
+    )
+    section = SectionAssignment(
+        _ref("section", "1"),
+        "shell_thickness",
+        {"thickness": millimetre.quantity(10.0)},
+        cell_ids,
+        ORIGIN,
+    )
+    active = ("UX", "UY")
+    supports = (_support("fix", "fixed", ("1", "4", "7"), (("UX", 0.0), ("UY", 0.0)), active),)
+    analysis = AnalysisSettings(
+        "eigen",
+        (),
+        2,
+        step_parameters={"num_mode": 4, "type": "S"},
+    )
+    return DocumentSnapshot(
+        DocumentIdentity("doc", "Regression", "26.3"),
+        MeshSnapshot("mesh", 2, _nodes(coordinates), cells),
+        (),
+        (material,),
+        (section,),
+        supports,
+        (),
+        analysis,
+        SolverPreferences("suanPan"),
+    )
+
+
+def test_frequency_analysis_reads_planar_mode_shapes(tmp_path: Path) -> None:
+    outcome = _run(_eigen_membrane(), tmp_path)
+    assert outcome.modal is not None
+    assert len(outcome.modal.modes) == 4
+    assert all(mode.frequency > 0.0 for mode in outcome.modal.modes)
+    for mode in outcome.modal.modes:
+        assert set(mode.displacement) == {str(index) for index in range(1, 10)}
+        assert all(value[2] == 0.0 for value in mode.displacement.values())
+        peak = max(abs(value[index]) for value in mode.displacement.values() for index in range(2))
+        assert peak > 0.0
 
 
 def _nonlinear_hexa(law: str, parameters: dict[str, object], *, nlgeom: bool) -> DocumentSnapshot:

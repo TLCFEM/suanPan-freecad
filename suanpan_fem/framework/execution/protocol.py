@@ -10,13 +10,14 @@ from typing import Protocol
 
 from ..diagnostics import Diagnostic
 from ..model import CompilationResult
-from ..results.model import MappedResult, NormalizedDataset
+from ..results.model import MappedResult, ModalResult, NormalizedDataset
 
 __all__ = [
     "BackendCapabilities",
     "BackendStatus",
     "BlockReference",
     "DatasetReader",
+    "ModalReader",
     "OutputInventory",
     "PreparedRun",
     "RunCallbacks",
@@ -206,6 +207,13 @@ class DatasetReader(Protocol):
 
     def read(self, inventory: OutputInventory) -> tuple[NormalizedDataset, ...]:
         """Read every referenced dataset."""
+
+
+class ModalReader(Protocol):
+    """Reads an eigen-analysis modal recorder artifact into a normalized result."""
+
+    def read_modal(self, inventory: OutputInventory, manifest: RunManifest) -> ModalResult:
+        """Read every mode shape and modal property."""
 
 
 class ResultMapper(Protocol):

@@ -30,10 +30,13 @@ __all__ = [
     "ORIENTATION_B3DC",
     "ORIENTATION_B3DL",
     "PLOT_SAVE_COMMAND",
+    "RECORDER_MODAL_COMMAND",
+    "SAVE_RECORDER_COMMAND",
     "SECTION_CIRCLE2D",
     "SECTION_CIRCLE3D",
     "SECTION_RECTANGLE2D",
     "SECTION_RECTANGLE3D",
+    "STEP_FREQUENCY_COMMAND",
     "STEP_STATIC_COMMAND",
 ]
 
@@ -328,6 +331,50 @@ STEP_STATIC_COMMAND = CommandDefinition(
             doc="Pseudo-time period of the static step",
         ),
     ),
+)
+
+STEP_FREQUENCY_COMMAND = CommandDefinition(
+    key="analysis.step.frequency",
+    tokens=("step", "frequency"),
+    tag_namespace="analysis",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition(
+            "num_mode",
+            ValueType.INTEGER,
+            validators=(positive,),
+            doc="Number of eigenpairs requested by the frequency step",
+        ),
+        FieldDefinition(
+            "type",
+            ValueType.CHOICE,
+            choices=("S", "L"),
+            required=False,
+            default="S",
+            doc="Eigenvalue target: S for smallest magnitude, L for largest magnitude",
+        ),
+    ),
+)
+
+RECORDER_MODAL_COMMAND = CommandDefinition(
+    key="analysis.recorder_modal",
+    tokens=("recorder",),
+    tag_namespace=None,
+    ordering_group="analysis",
+    fields=(
+        FieldDefinition("tag", ValueType.INTEGER),
+        FieldDefinition("file_type", ValueType.CHOICE, choices=("hdf5", "plain")),
+        FieldDefinition("object_type", ValueType.CHOICE, choices=("Modal",)),
+        FieldDefinition("dofs", ValueType.DOF_SELECTION),
+    ),
+)
+
+SAVE_RECORDER_COMMAND = CommandDefinition(
+    key="analysis.save_recorder",
+    tokens=("save", "recorder"),
+    tag_namespace=None,
+    ordering_group="analysis",
+    fields=(FieldDefinition("tag", ValueType.INTEGER),),
 )
 
 PLOT_SAVE_COMMAND = CommandDefinition(

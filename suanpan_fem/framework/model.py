@@ -17,6 +17,7 @@ __all__ = [
     "AnalysisSettings",
     "CellRecord",
     "CompilationResult",
+    "CompiledModal",
     "CompiledModel",
     "CompiledOutput",
     "DocumentIdentity",
@@ -240,6 +241,7 @@ class AnalysisSettings:
     controls: Mapping[str, object] = field(default_factory=dict)
     nlgeom: bool = False
     step_time: Quantity = field(default_factory=lambda: Quantity(1.0, TIME))
+    step_parameters: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,6 +370,16 @@ class CompiledOutput:
 
 
 @dataclass(frozen=True, slots=True)
+class CompiledModal:
+    """The modal-recorder artifact of an eigen analysis."""
+
+    relative_path: str
+    num_modes: int
+    eigen_type: str
+    dofs: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class CompiledModel:
     """The resolved model after tag allocation and command construction."""
 
@@ -377,6 +389,7 @@ class CompiledModel:
     allocations: tuple[tuple[str, str, int], ...]
     outputs: tuple[CompiledOutput, ...]
     controls: Mapping[str, object] = field(default_factory=dict)
+    modal: CompiledModal | None = None
 
     def tag_of(self, namespace: str, key: str) -> int:
         """Return an allocated tag by namespace and stable key."""

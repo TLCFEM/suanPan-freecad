@@ -68,6 +68,7 @@ def compile_snapshot(
         allocations,
         deck,
         catalog,
+        modal=lowered.modal,
     )
     compiled = CompiledModel(
         resolved=model,
@@ -76,6 +77,7 @@ def compile_snapshot(
         allocations=allocations,
         outputs=lowered.outputs,
         controls=lowered.controls,
+        modal=lowered.modal,
     )
     return CompilationResult(
         deck=deck,

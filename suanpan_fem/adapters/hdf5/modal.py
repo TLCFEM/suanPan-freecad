@@ -56,16 +56,7 @@ class Hdf5ModalReader:
                 ),
             )
         if modes_found == 0:
-            return ModalResult(
-                modes=(),
-                node_count=len(nodes),
-                cell_count=_cell_count(manifest),
-                fingerprint=_fingerprint(manifest),
-                num_modes=declared,
-                eigen_type=_declared_type(manifest),
-                diagnostics=bag.items,
-            )
-
+            raise ModalReadError(f"{path} contains no modes")
         if len(frequency.shape) != 2 or frequency.shape[1] != 1:
             raise ModalReadError(f"{path} /Frequency has shape {frequency.shape}; expected (N, 1)")
         if not all(math.isfinite(value) for value in frequency.values):
@@ -106,18 +97,20 @@ def _modal_path(inventory: object, manifest: Mapping[str, object]) -> Path:
     analysis = manifest.get("analysis")
     declared = analysis.get("modal") if isinstance(analysis, Mapping) else None
     relative = declared.get("relative_path") if isinstance(declared, Mapping) else None
-    root = Path(getattr(inventory, "root", "."))
-    if isinstance(relative, str):
-        candidate = root / relative
-        if candidate.is_file():
-            return candidate
-    for artifact in getattr(inventory, "artifacts", ()):
-        path = Path(artifact)
-        if _MODAL_NAME.match(path.name):
-            return path
-    if isinstance(relative, str):
-        raise ModalReadError(f"modal recorder artifact {relative!r} is missing from {root}")
-    raise ModalReadError("no modal recorder artifact was found in the run inventory")
+    root = Path(inventory.root).resolve()
+    artifacts = {Path(path).resolve() for path in inventory.artifacts}
+    if relative is not None:
+        if not isinstance(relative, str) or Path(relative).is_absolute():
+            raise ModalReadError("expected a relative modal recorder artifact path")
+        candidates = artifacts & {(root / relative).resolve()}
+    else:
+        candidates = {path for path in artifacts if _MODAL_NAME.fullmatch(path.name)}
+    if len(candidates) != 1:
+        raise ModalReadError("expected exactly one matching modal recorder artifact")
+    path = candidates.pop()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ModalReadError(f"missing or external modal recorder artifact {path}")
+    return path
 
 
 def _manifest_nodes(manifest: Mapping[str, object]) -> list[tuple[int, str]]:
@@ -125,6 +118,12 @@ def _manifest_nodes(manifest: Mapping[str, object]) -> list[tuple[int, str]]:
     for item in manifest.get("nodes", ()):  # type: ignore[union-attr]
         if isinstance(item, Mapping):
             nodes.append((int(item["tag"]), str(item["framework_id"])))
+    if (
+        not nodes
+        or len({tag for tag, _ in nodes}) != len(nodes)
+        or len({key for _, key in nodes}) != len(nodes)
+    ):
+        raise ModalReadError("expected a nonempty set of unique node tags and identifiers")
     return nodes
 
 
@@ -176,6 +175,9 @@ def _mode_shape(
             )
             continue
         values = dataset.values
+        if not all(map(math.isfinite, values)):
+            bag.error("modal.mode.finite", f"non-finite displacement at mode {mode} node {tag}")
+            continue
         dofs = dofs_by_tag.get(tag)
         if dofs is None:
             bag.error(
@@ -189,10 +191,11 @@ def _mode_shape(
                 f"mode {mode} node {tag} stores {len(values)} values but its formulation "
                 f"declares {len(dofs)} degrees of freedom",
             )
+            continue
         components = [0.0, 0.0, 0.0]
         for index, dof in enumerate(dofs):
             position = _TRANSLATIONS.get(dof)
-            if position is not None and index < len(values):
+            if position is not None:
                 components[position] = float(values[index])
         displacement[framework_id] = (components[0], components[1], components[2])
     return displacement
@@ -206,19 +209,20 @@ def _modal_properties(
     participation: dict[str, tuple[float, ...]] = {}
     effective: dict[str, tuple[float, ...]] = {}
     for direction in _DIRECTIONS:
-        part = datasets.get(f"/{direction}/ParticipationFactor")
-        mass = datasets.get(f"/{direction}/EffectiveMass")
-        if part is None or mass is None:
-            continue
-        for label, dataset in (("participation", part), ("effective mass", mass)):
+        for name, target in (("ParticipationFactor", participation), ("EffectiveMass", effective)):
+            path = f"/{direction}/{name}"
+            dataset = datasets.get(path)
+            if dataset is None:
+                continue
             if dataset.count != modes:
                 bag.error(
-                    "modal.property.count",
-                    f"/{direction}/{label} has {dataset.count} entries but the modal file "
-                    f"stores {modes} modes",
+                    "modal.property.count", f"{path} has {dataset.count} entries for {modes} modes"
                 )
-        participation[direction] = tuple(float(value) for value in part.values)
-        effective[direction] = tuple(float(value) for value in mass.values)
+                continue
+            if not all(map(math.isfinite, dataset.values)):
+                bag.error("modal.property.finite", f"{path} contains non-finite values")
+                continue
+            target[direction] = dataset.values
     return participation, effective
 
 

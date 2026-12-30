@@ -208,3 +208,70 @@ def test_import_completed_run_reads_and_publishes_modes(tmp_path: Path) -> None:
 class _NoReader:
     def read(self, inventory: object) -> tuple[()]:
         raise AssertionError("the VTK reader must not run for an eigen analysis")
+
+
+@pytest.mark.parametrize("kind", ["absolute", "relative", "unlisted", "symlink", "wrong_recorder"])
+def test_modal_reader_uses_only_declared_run_artifact(tmp_path, kind):
+    root = tmp_path / "run"
+    root.mkdir()
+    outside = tmp_path / FIXTURE.name
+    outside.write_bytes(FIXTURE.read_bytes())
+    local = root / FIXTURE.name
+    if kind == "symlink":
+        local.symlink_to(outside)
+    else:
+        local.write_bytes(FIXTURE.read_bytes())
+    relative = {
+        "absolute": str(local),
+        "relative": "../R2-Modal.h5",
+        "wrong_recorder": "R3-Modal.h5",
+    }.get(kind, local.name)
+    artifact = outside if kind == "relative" else local
+    inventory = _Inventory(root, () if kind == "unlisted" else (artifact,))
+    manifest = {**MANIFEST, "analysis": {"kind": "eigen", "modal": {"relative_path": relative}}}
+    with pytest.raises(ModalReadError, match="modal recorder artifact"):
+        Hdf5ModalReader(CATALOG).read_modal(inventory, manifest)
+
+
+@pytest.mark.parametrize(
+    ("path", "values", "code"),
+    [
+        ("/Mode 1/N2", (1.0, 2.0), "modal.mode.components"),
+        ("/Mode 1/N2", (1.0, float("nan"), 3.0), "modal.mode.finite"),
+        ("/U2/ParticipationFactor", (1.0, 2.0), "modal.property.count"),
+        ("/U2/EffectiveMass", (1.0, 2.0, 3.0, float("inf")), "modal.property.finite"),
+    ],
+)
+def test_bad_modal_values_are_diagnosed_and_excluded(monkeypatch, path, values, code):
+    from suanpan_fem.adapters.hdf5.reader import Hdf5Dataset
+
+    datasets = dict(read_numeric_datasets(FIXTURE))
+    datasets[path] = Hdf5Dataset(path, (len(values), 1), values)
+    monkeypatch.setattr("suanpan_fem.adapters.hdf5.modal.read_numeric_datasets", lambda _: datasets)
+    modal = _read_fixture()
+    assert code in {item.code for item in modal.diagnostics}
+    if path.startswith("/Mode"):
+        assert "n2" not in modal.modes[0].displacement
+    elif path.endswith("EffectiveMass"):
+        assert "U2" not in modal.modes[0].effective_mass
+    else:
+        assert "U2" not in modal.modes[0].participation
+
+
+@pytest.mark.parametrize(
+    "nodes", [[], [NODES[0], NODES[0]], [NODES[0], {**NODES[1], "framework_id": "n1"}]]
+)
+def test_modal_manifest_needs_unique_nodes(nodes):
+    with pytest.raises(ModalReadError, match="unique node"):
+        _read_fixture({**MANIFEST, "nodes": nodes})
+
+
+def test_empty_frequency_table_is_not_a_successful_analysis(monkeypatch):
+    from suanpan_fem.adapters.hdf5.reader import Hdf5Dataset
+
+    empty = Hdf5Dataset("/Frequency", (0, 1), ())
+    monkeypatch.setattr(
+        "suanpan_fem.adapters.hdf5.modal.read_numeric_datasets", lambda _: {empty.path: empty}
+    )
+    with pytest.raises(ModalReadError, match="contains no modes"):
+        _read_fixture()

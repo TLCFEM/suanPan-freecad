@@ -225,7 +225,14 @@ solver's `AnalysisType` list automatically.
   steel (`E = 210 GPa`, `ν = 0.3`, `ρ = 7850 kg/m³`).
 
 All example documents are uncomputed and contain no result objects. Each includes an uncomputed
-suanPan analysis, and the cantilever eigen example also includes a matching CalculiX analysis.
+suanPan analysis. The five static examples (`solid_c3d8_elastic`, `revolved_frame_270_elastic`,
+`plane_stress_plate_elastic`, `space_frame_beam_elastic`, and `planar_truss_elastic`) also include a
+separate `Analysis_CalculiX` for cross-validation, with its own copied mesh, cloned material,
+geometry, constraints, and loads, and a full-integration `SolverCalculiX`; the plane models use
+`ModelSpace = "plane stress"` and the truss sets `ExcludeBendingStiffness = True`. The
+`solid_cantilever_eigen` example includes a matching CalculiX frequency analysis. The
+`mooney_rivlin_perforated_plate` example has no CalculiX analysis because FreeCAD's CalculiX writer
+only emits linear `*ELASTIC` material cards and does not support hyperelastic input.
 
 ## Usage
 

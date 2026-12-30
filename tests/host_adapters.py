@@ -46,6 +46,30 @@ def _signed_tetra_volume(
     return (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0
 
 
+def _hexa8_jacobian_determinant(points: list[tuple[float, float, float]]) -> float:
+    signs = (
+        (-1.0, -1.0, -1.0),
+        (1.0, -1.0, -1.0),
+        (1.0, 1.0, -1.0),
+        (-1.0, 1.0, -1.0),
+        (-1.0, -1.0, 1.0),
+        (1.0, -1.0, 1.0),
+        (1.0, 1.0, 1.0),
+        (-1.0, 1.0, 1.0),
+    )
+    jacobian = [[0.0, 0.0, 0.0] for _ in range(3)]
+    for sign, point in zip(signs, points, strict=True):
+        for axis in range(3):
+            derivative = 0.125 * sign[axis]
+            for row in range(3):
+                jacobian[row][axis] += point[row] * derivative
+    return (
+        jacobian[0][0] * (jacobian[1][1] * jacobian[2][2] - jacobian[1][2] * jacobian[2][1])
+        - jacobian[0][1] * (jacobian[1][0] * jacobian[2][2] - jacobian[1][2] * jacobian[2][0])
+        + jacobian[0][2] * (jacobian[1][0] * jacobian[2][1] - jacobian[1][1] * jacobian[2][0])
+    )
+
+
 def _face_nodes(topology: str) -> list[tuple[float, float, float]]:
     if topology == "tria6":
         return [
@@ -760,6 +784,12 @@ def _check_mooney_example() -> None:
     try:
         results = [obj for obj in document.Objects if "Result" in obj.TypeId]
         _check(not results, "Mooney-Rivlin example must remain uncomputed")
+        analyses = [obj for obj in document.Objects if obj.TypeId == "Fem::FemAnalysis"]
+        _check(len(analyses) == 1, "Mooney-Rivlin example must not contain a CalculiX analysis")
+        _check(
+            document.getObject("SolverCalculiX") is None,
+            "Mooney-Rivlin example must not contain a CalculiX solver",
+        )
         solver = document.getObject("SolverSuanPan")
         _check(solver is not None, "Mooney-Rivlin example has no solver")
         _check(solver.nlgeom is True, "Mooney-Rivlin example must enable nlgeom")
@@ -825,6 +855,344 @@ def _check_mooney_example() -> None:
         _check("set symm_mat false" in lines, "example deck lost the default asymmetric storage")
     finally:
         FreeCAD.closeDocument(document.Name)
+
+
+def _same_value(left: object, right: object) -> bool:
+    if isinstance(left, (list, tuple)):
+        return (
+            isinstance(right, (list, tuple))
+            and len(left) == len(right)
+            and all(_same_value(a, b) for a, b in zip(left, right, strict=True))
+        )
+    if isinstance(left, float) and isinstance(right, float):
+        return math.isclose(left, right, rel_tol=1.0e-12, abs_tol=1.0e-12)
+    try:
+        return bool(left == right)
+    except Exception:
+        return str(left) == str(right)
+
+
+def _references_signature(obj: object) -> list[tuple[str, tuple[str, ...]]]:
+    references = getattr(obj, "References", None) or []
+    return [(target.Name, tuple(elements)) for target, elements in references]
+
+
+def _geometry_kind(obj: object) -> str:
+    if hasattr(obj, "Thickness"):
+        return "thickness"
+    if hasattr(obj, "Rotation"):
+        return "rotation"
+    if hasattr(obj, "TrussArea"):
+        return "section"
+    return "unknown"
+
+
+def _check_mesh_clone(
+    source: object,
+    clone: object,
+    *,
+    exact_connectivity: bool,
+    label: str,
+) -> None:
+    source_mesh = source.FemMesh
+    clone_mesh = clone.FemMesh
+    for prop in ("NodeCount", "VolumeCount", "FaceCount", "EdgeCount"):
+        _check(
+            getattr(source_mesh, prop) == getattr(clone_mesh, prop),
+            f"{label} CalculiX mesh changed {prop}",
+        )
+    source_nodes = {nid: tuple(source_mesh.Nodes[nid]) for nid in source_mesh.Nodes}
+    clone_nodes = {nid: tuple(clone_mesh.Nodes[nid]) for nid in clone_mesh.Nodes}
+    _check(source_nodes.keys() == clone_nodes.keys(), f"{label} CalculiX mesh node ids changed")
+    for nid, coordinates in source_nodes.items():
+        _check(
+            all(
+                math.isclose(a, b, rel_tol=1.0e-12, abs_tol=1.0e-12)
+                for a, b in zip(coordinates, clone_nodes[nid], strict=True)
+            ),
+            f"{label} CalculiX mesh changed node {nid}",
+        )
+    if not exact_connectivity:
+        return
+    if source_mesh.VolumeCount:
+        elements = source_mesh.Volumes
+        clone_elements = clone_mesh.Volumes
+    elif source_mesh.FaceCount:
+        elements = source_mesh.Faces
+        clone_elements = clone_mesh.Faces
+    else:
+        elements = source_mesh.Edges
+        clone_elements = clone_mesh.Edges
+    _check(tuple(elements) == tuple(clone_elements), f"{label} CalculiX mesh element ids changed")
+    for element in elements:
+        _check(
+            tuple(source_mesh.getElementNodes(element))
+            == tuple(clone_mesh.getElementNodes(element)),
+            f"{label} CalculiX mesh changed element {element}",
+        )
+
+
+def _check_calculix_examples() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+
+    specifications = (
+        ("solid_c3d8_elastic", "3D", False),
+        ("revolved_frame_270_elastic", "3D", False),
+        ("plane_stress_plate_elastic", "plane stress", False),
+        ("space_frame_beam_elastic", "3D", False),
+        ("planar_truss_elastic", "plane stress", True),
+    )
+    for name, model_space, exclude_bending in specifications:
+        path = _REPO / "examples" / f"{name}.FCStd"
+        document = FreeCAD.openDocument(str(path))
+        try:
+            results = [obj for obj in document.Objects if "Result" in obj.TypeId]
+            _check(not results, f"{name} example must remain uncomputed")
+            analyses = [obj for obj in document.Objects if obj.TypeId == "Fem::FemAnalysis"]
+            _check(len(analyses) == 2, f"{name} example must contain two analyses")
+            analysis_sp = document.getObject("Analysis")
+            analysis_ccx = document.getObject("Analysis_CalculiX")
+            _check(
+                analysis_sp is not None and analysis_ccx is not None,
+                f"{name} example is missing an analysis",
+            )
+            solver_sp = document.getObject("SolverSuanPan")
+            solver_ccx = document.getObject("SolverCalculiX")
+            _check(
+                solver_sp is not None and solver_ccx is not None,
+                f"{name} example is missing a solver",
+            )
+            _check(
+                solver_sp in analysis_sp.Group, f"{name} suanPan solver moved out of its analysis"
+            )
+            _check(
+                solver_ccx in analysis_ccx.Group, f"{name} CalculiX solver is not in its analysis"
+            )
+            _check(solver_sp is not solver_ccx, f"{name} solvers must be distinct objects")
+
+            _check(
+                solver_ccx.AnalysisType == "static",
+                f"{name} CalculiX solver must be static",
+            )
+            _check(
+                solver_ccx.ModelSpace == model_space,
+                f"{name} CalculiX model space is wrong",
+            )
+            _check(
+                solver_ccx.ReducedIntegration is False,
+                f"{name} CalculiX solver must use full integration",
+            )
+            _check(
+                solver_ccx.ExcludeBendingStiffness is exclude_bending,
+                f"{name} CalculiX bending stiffness flag is wrong",
+            )
+            _check(
+                solver_ccx.GeometricalNonlinearity is False,
+                f"{name} CalculiX solver must be geometrically linear",
+            )
+            _check(
+                solver_ccx.MaterialNonlinearity is False,
+                f"{name} CalculiX solver must be materially linear",
+            )
+
+            source_members = [obj for obj in analysis_sp.Group if obj is not solver_sp]
+            clone_members = [obj for obj in analysis_ccx.Group if obj is not solver_ccx]
+            _check(
+                len(source_members) == len(clone_members),
+                f"{name} CalculiX analysis has the wrong number of members",
+            )
+            _check(
+                not (set(source_members) & set(clone_members)),
+                f"{name} CalculiX analysis shares objects with the suanPan analysis",
+            )
+            for source in source_members:
+                if source.TypeId == "Fem::FeaturePython":
+                    key = (source.TypeId, _geometry_kind(source))
+                else:
+                    key = (source.TypeId, None)
+                matches = [
+                    obj
+                    for obj in clone_members
+                    if (
+                        obj.TypeId,
+                        _geometry_kind(obj) if obj.TypeId == "Fem::FeaturePython" else None,
+                    )
+                    == key
+                ]
+                _check(
+                    len(matches) == 1,
+                    f"{name} CalculiX analysis did not clone exactly one {key}",
+                )
+                clone = matches[0]
+                _check(clone is not source, f"{name} CalculiX member is not a clone")
+                _check(
+                    _references_signature(clone) == _references_signature(source),
+                    f"{name} CalculiX member {clone.Name} changed geometry references",
+                )
+                if source.isDerivedFrom("App::MaterialObject"):
+                    _check(
+                        clone.Material == source.Material,
+                        f"{name} CalculiX material changed parameters",
+                    )
+                    _check(
+                        clone.MaterialName == source.MaterialName,
+                        f"{name} CalculiX material changed name",
+                    )
+                    if hasattr(source, "Category"):
+                        _check(
+                            clone.Category == source.Category,
+                            f"{name} CalculiX material changed category",
+                        )
+                elif source.TypeId.startswith("Fem::FemMesh"):
+                    _check_mesh_clone(
+                        source,
+                        clone,
+                        exact_connectivity=name != "solid_c3d8_elastic",
+                        label=name,
+                    )
+                elif source.TypeId == "Fem::ConstraintFixed":
+                    _check(
+                        _same_value(source.Scale, clone.Scale),
+                        f"{name} CalculiX fixed support changed scale",
+                    )
+                elif source.TypeId == "Fem::ConstraintForce":
+                    for prop in (
+                        "Force",
+                        "DirectionVector",
+                        "Reversed",
+                        "AmplitudeValues",
+                        "EnableAmplitude",
+                    ):
+                        if hasattr(source, prop):
+                            _check(
+                                _same_value(getattr(source, prop), getattr(clone, prop)),
+                                f"{name} CalculiX force changed {prop}",
+                            )
+                    source_direction = getattr(source, "Direction", None)
+                    clone_direction = getattr(clone, "Direction", None)
+                    if source_direction:
+                        _check(
+                            clone_direction is not None
+                            and clone_direction[0] is source_direction[0]
+                            and tuple(clone_direction[1]) == tuple(source_direction[1]),
+                            f"{name} CalculiX force changed its direction reference",
+                        )
+                elif source.TypeId == "Fem::ConstraintDisplacement":
+                    for prop in (
+                        "xFree",
+                        "yFree",
+                        "zFree",
+                        "rotxFree",
+                        "rotyFree",
+                        "rotzFree",
+                        "xDisplacement",
+                        "yDisplacement",
+                        "zDisplacement",
+                        "xRotation",
+                        "yRotation",
+                        "zRotation",
+                        "AmplitudeValues",
+                        "EnableAmplitude",
+                    ):
+                        if hasattr(source, prop):
+                            _check(
+                                _same_value(getattr(source, prop), getattr(clone, prop)),
+                                f"{name} CalculiX displacement constraint changed {prop}",
+                            )
+                elif source.TypeId == "Fem::FeaturePython":
+                    kind = _geometry_kind(source)
+                    if kind == "thickness":
+                        props = ("Thickness", "Offset")
+                    elif kind == "rotation":
+                        props = ("Rotation",)
+                    else:
+                        props = (
+                            "SectionType",
+                            "TrussArea",
+                            "RectWidth",
+                            "RectHeight",
+                            "CircDiameter",
+                            "PipeDiameter",
+                            "PipeThickness",
+                            "Axis1Length",
+                            "Axis2Length",
+                            "BoxWidth",
+                            "BoxHeight",
+                            "BoxT1",
+                            "BoxT2",
+                            "BoxT3",
+                            "BoxT4",
+                        )
+                    for prop in props:
+                        if hasattr(source, prop):
+                            _check(
+                                _same_value(getattr(source, prop), getattr(clone, prop)),
+                                f"{name} CalculiX geometry changed {prop}",
+                            )
+                else:
+                    raise RuntimeError(
+                        f"unexpected analysis member {source.Name} ({source.TypeId})"
+                    )
+
+            if name == "solid_c3d8_elastic":
+                original_mesh = document.getObject("Mesh").FemMesh
+                clone_mesh = document.getObject("Mesh_CalculiX").FemMesh
+                original_nodes = original_mesh.getElementNodes(original_mesh.Volumes[0])
+                clone_nodes = clone_mesh.getElementNodes(clone_mesh.Volumes[0])
+                original_coordinates = [tuple(original_mesh.Nodes[nid]) for nid in original_nodes]
+                clone_coordinates = [tuple(clone_mesh.Nodes[nid]) for nid in clone_nodes]
+                _check(
+                    _hexa8_jacobian_determinant(original_coordinates) > 0.0,
+                    "solid example original hexahedron must be positively oriented",
+                )
+                _check(
+                    _hexa8_jacobian_determinant(clone_coordinates) < 0.0,
+                    "solid example CalculiX hexahedron must be pre-oriented for FreeCAD's writer",
+                )
+                _check(
+                    set(clone_nodes) == set(original_nodes),
+                    "solid example CalculiX hexahedron changed nodes",
+                )
+            elif name == "plane_stress_plate_elastic":
+                thickness = document.getObject("Thickness_CalculiX")
+                _check(thickness is not None, "plane stress example is missing cloned thickness")
+                _check(
+                    math.isclose(float(thickness.Thickness), 5.0),
+                    "plane stress example CalculiX thickness changed",
+                )
+            elif name == "space_frame_beam_elastic":
+                section = document.getObject("Section_CalculiX")
+                _check(section is not None, "beam example is missing cloned section")
+                _check(section.SectionType == "Rectangular", "beam example section type changed")
+                _check(math.isclose(float(section.RectWidth), 20.0), "beam example width changed")
+                _check(math.isclose(float(section.RectHeight), 30.0), "beam example height changed")
+                rotation = document.getObject("Rotation_CalculiX")
+                _check(rotation is not None, "beam example is missing cloned rotation")
+                _check(math.isclose(float(rotation.Rotation), 0.0), "beam example rotation changed")
+            elif name == "planar_truss_elastic":
+                section = document.getObject("Section_CalculiX")
+                _check(section is not None, "truss example is missing cloned section")
+                _check(
+                    math.isclose(float(section.TrussArea), 400.0),
+                    "truss example CalculiX area changed",
+                )
+                displacement = document.getObject("Displacement_CalculiX")
+                _check(displacement is not None, "truss example is missing cloned roller support")
+                _check(displacement.xFree is True, "truss roller support must leave X free")
+                _check(displacement.yFree is False, "truss roller support must fix Y")
+                _check(displacement.zFree is True, "truss roller support must leave Z free")
+
+            snapshot, diagnostics = extract_snapshot(document, analysis_sp)
+            _check(
+                not any(item.severity == "error" for item in diagnostics),
+                f"{name} example suanPan extraction raised errors",
+            )
+            _check(
+                snapshot.analysis.procedure == "linear_static", f"{name} analysis procedure changed"
+            )
+        finally:
+            FreeCAD.closeDocument(document.Name)
 
 
 def _check_eigen_example() -> None:
@@ -1154,6 +1522,7 @@ def main() -> int:
         _check_nonlinear_material_extraction()
         _check_line_extraction()
         _check_mooney_example()
+        _check_calculix_examples()
         _check_eigen_example()
         _check_export_input()
         _check_publication("tria6", _face_nodes("tria6"))

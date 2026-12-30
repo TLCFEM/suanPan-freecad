@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
 from suanpan_fem.application.workspace import WorkspacePolicy, default_root
 
 
@@ -54,3 +56,33 @@ def test_prune_unbounded_keeps_everything(tmp_path: Path) -> None:
     workspace = policy.create("x")
     assert policy.prune() == ()
     assert workspace.directory.is_dir()
+
+
+@pytest.mark.parametrize("identifier", ["", "a/b", r"a\b", "a/../../outside", "a\0b"])
+def test_invalid_identifier_creates_nothing(tmp_path, identifier):
+    with pytest.raises(ValueError, match="run_id"):
+        WorkspacePolicy(tmp_path / "runs").create(identifier)
+    assert not list(tmp_path.iterdir())
+
+
+def test_concurrent_reservations(tmp_path):
+    policy = WorkspacePolicy(tmp_path / "nested")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        runs = list(pool.map(policy.create, ["same"] * 32))
+    assert len({run.directory for run in runs}) == 32
+    assert all(run.results_directory.is_dir() for run in runs)
+
+
+@pytest.mark.parametrize("dangling", [True, False])
+def test_workspace_skips_links(tmp_path, dangling):
+    target = tmp_path / "external"
+    if not dangling:
+        target.mkdir()
+    link = tmp_path / "run-x"
+    link.symlink_to(target, target_is_directory=True)
+    policy = WorkspacePolicy(tmp_path, keep=0)
+    run = policy.create("x")
+    assert run.directory.name == "run-x_001"
+    assert policy.prune() == (run.directory,)
+    assert link.is_symlink()
+    assert not (target / "results").exists()

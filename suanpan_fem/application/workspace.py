@@ -31,7 +31,6 @@ class WorkspacePolicy:
     def create(self, run_id: str) -> RunWorkspace:
         """Create a new, uniquely named run workspace below the parent directory."""
         parent = Path(self.parent)
-        parent.mkdir(parents=True, exist_ok=True)
         return RunWorkspace.create(parent, run_id)
 
     def runs(self) -> tuple[Path, ...]:
@@ -40,7 +39,9 @@ class WorkspacePolicy:
         if not parent.is_dir():
             return ()
         directories = [
-            path for path in parent.iterdir() if path.is_dir() and path.name.startswith("run-")
+            path
+            for path in parent.iterdir()
+            if path.name.startswith("run-") and not path.is_symlink() and path.is_dir()
         ]
         return tuple(sorted(directories, key=lambda path: (path.stat().st_mtime, path.name)))
 
@@ -55,6 +56,6 @@ class WorkspacePolicy:
         directories = self.runs()
         removed: list[Path] = []
         for path in directories[: max(0, len(directories) - self.keep)]:
-            shutil.rmtree(path, ignore_errors=True)
+            shutil.rmtree(path)
             removed.append(path)
         return tuple(removed)

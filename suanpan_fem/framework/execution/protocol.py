@@ -71,13 +71,21 @@ class RunWorkspace:
     @classmethod
     def create(cls, parent: Path, run_id: str) -> RunWorkspace:
         """Create a new run workspace below *parent* without reusing existing files."""
-        directory = parent / f"run-{run_id}"
-        suffix = 1
-        while directory.exists():
-            directory = parent / f"run-{run_id}_{suffix:03d}"
-            suffix += 1
+        if not run_id or any(char in run_id for char in "/\\\0"):
+            raise ValueError("run_id must be a nonempty filename component")
+        parent.mkdir(parents=True, exist_ok=True)
+        suffix = 0
+        while True:
+            name = f"run-{run_id}" + (f"_{suffix:03d}" if suffix else "")
+            directory = parent / name
+            try:
+                directory.mkdir()
+            except FileExistsError:
+                suffix += 1
+            else:
+                break
         results = directory / "results"
-        results.mkdir(parents=True, exist_ok=False)
+        results.mkdir()
         return cls(
             directory=directory,
             input_path=directory / "model.supan",

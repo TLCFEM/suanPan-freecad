@@ -30,9 +30,9 @@ _TRANSLATIONS = (
     ("UZ", "zFree", "zDisplacement"),
 )
 _ROTATIONS = (
-    ("ROTX", "rotxFree", "rotxDisplacement"),
-    ("ROTY", "rotyFree", "rotyDisplacement"),
-    ("ROTZ", "rotzFree", "rotzDisplacement"),
+    ("ROTX", "rotxFree", "xRotation"),
+    ("ROTY", "rotyFree", "yRotation"),
+    ("ROTZ", "rotzFree", "zRotation"),
 )
 
 

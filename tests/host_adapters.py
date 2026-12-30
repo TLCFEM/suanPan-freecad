@@ -788,6 +788,42 @@ def _check_membrane_formulation_selection() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_prescribed_rotation_extraction() -> None:
+    import FreeCAD
+    import ObjectsFem
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+
+    document, analysis = _face_document("quad4", model_space="plane stress")
+    try:
+        solver = next(obj for obj in analysis.Group if obj.TypeId == "Fem::FemSolverObjectPython")
+        solver.MembraneFormulation = "membrane.sgcmq"
+        fixed = document.getObject("Fixed")
+        analysis.removeObject(fixed)
+        document.removeObject("Fixed")
+        plane = document.getObject("Plane")
+        drilling = ObjectsFem.makeConstraintDisplacement(document, "Drilling")
+        drilling.References = [(plane, ("Edge1",))]
+        drilling.xFree = True
+        drilling.yFree = True
+        drilling.zFree = True
+        drilling.rotxFree = True
+        drilling.rotyFree = True
+        drilling.rotzFree = False
+        drilling.zRotation = "0.25 deg"
+        analysis.addObject(drilling)
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "rotation extraction diagnostics")
+        values = [(dof.dof, dof.value) for support in snapshot.supports for dof in support.dofs]
+        _check(len(values) == 1 and values[0][0] == "ROTZ", "rotation DOF was not extracted")
+        _check(
+            math.isclose(values[0][1], math.radians(0.25), rel_tol=1.0e-9, abs_tol=1.0e-12),
+            "rotation value was not converted from degrees to radians",
+        )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
 def _check_nonlinear_material_extraction() -> None:
     import FreeCAD
     import ObjectsFem
@@ -2280,6 +2316,7 @@ def main() -> int:
         _check_dynamic_configuration()
         _check_shell_and_quadratic_extraction()
         _check_membrane_formulation_selection()
+        _check_prescribed_rotation_extraction()
         _check_nonlinear_material_extraction()
         _check_line_extraction()
         _check_mooney_example()

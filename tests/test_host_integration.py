@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = Path(__file__).with_name("host_integration.py")
 FREECADCMD = os.environ.get("SUANPAN_FREECADCMD", "")
 
 
@@ -17,13 +16,14 @@ FREECADCMD = os.environ.get("SUANPAN_FREECADCMD", "")
     not FREECADCMD,
     reason="set SUANPAN_FREECADCMD to a freecadcmd executable to run host integration",
 )
-def test_host_integration(tmp_path: Path) -> None:
+@pytest.mark.parametrize("script", ["host_integration.py", "host_cdp.py"])
+def test_host_integration(tmp_path: Path, script: str) -> None:
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(
         filter(None, [str(ROOT), environment.get("PYTHONPATH", "")])
     )
     completed = subprocess.run(
-        [FREECADCMD, str(SCRIPT), str(tmp_path)],
+        [FREECADCMD, str(Path(__file__).with_name(script)), str(tmp_path)],
         capture_output=True,
         text=True,
         timeout=600,

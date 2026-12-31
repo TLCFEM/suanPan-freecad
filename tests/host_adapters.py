@@ -2920,6 +2920,39 @@ def _check_status_panel() -> None:
         app.processEvents()
 
 
+def _check_command_icons() -> None:
+    from suanpan_fem.gui import commands
+
+    _check(
+        set(commands.COMMANDS) == set(commands.ICONS),
+        "command list and icon table disagree",
+    )
+    paths = [commands.ICONS[name] for name in commands.COMMANDS]
+    _check(len(set(paths)) == len(paths), "commands must not share an icon")
+    for name in commands.COMMANDS:
+        path = Path(commands.ICONS[name])
+        _check(path.is_file(), f"missing icon for {name}: {path}")
+        _check(path.suffix.lower() == ".svg", f"unexpected icon format for {name}")
+
+    command_types = {
+        "SuanPan_CreateSolver": commands.CreateSolverCommand,
+        "SuanPan_AnalysisSettings": commands.EditAnalysisSettingsCommand,
+        "SuanPan_Run": commands.RunCommand,
+        "SuanPan_DefineConstraint": commands.DefineConstraintCommand,
+        "SuanPan_EditAmplitude": commands.EditAmplitudeCommand,
+        "SuanPan_ExportInput": commands.ExportInputCommand,
+        "SuanPan_ImportResults": commands.ImportResultsCommand,
+        "SuanPan_Cancel": commands.CancelCommand,
+        "SuanPan_Status": commands.StatusCommand,
+        "SuanPan_CheckInstallation": commands.CheckInstallationCommand,
+    }
+    for name, command_type in command_types.items():
+        resources = command_type().GetResources()
+        _check(resources.get("Pixmap") == commands.ICONS[name], f"{name} has the wrong icon")
+        _check(bool(resources.get("MenuText")), f"{name} lost its menu text")
+        _check(bool(resources.get("ToolTip")), f"{name} lost its tooltip")
+
+
 def _check_unresolved_loads() -> None:
     from types import SimpleNamespace
 
@@ -2949,6 +2982,7 @@ def _check_unresolved_loads() -> None:
 def main() -> int:
     try:
         _check_status_panel()
+        _check_command_icons()
         _check_unresolved_loads()
         _check_solver_properties()
         _check_analysis_configuration()

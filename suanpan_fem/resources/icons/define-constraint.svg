@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <g stroke="#102a43" stroke-width="3" stroke-linecap="round">
+    <path d="M12 6 V58" stroke-width="4.5"/>
+    <path d="M12 8 L5 15"/>
+    <path d="M12 18 L5 25"/>
+    <path d="M12 28 L5 35"/>
+    <path d="M12 38 L5 45"/>
+    <path d="M12 48 L5 55"/>
+  </g>
+  <path d="M12 32 L46 12 L46 52 Z" fill="#ffd700" stroke="#102a43" stroke-width="3.5" stroke-linejoin="round"/>
+</svg>

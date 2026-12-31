@@ -41,11 +41,24 @@ COMMANDS = (
     "SuanPan_CheckInstallation",
 )
 
-ICON = str(Path(__file__).resolve().parents[1] / "resources" / "icons" / "suanpan.svg")
+ICON_DIR = Path(__file__).resolve().parents[1] / "resources" / "icons"
+
+ICONS = {
+    "SuanPan_CreateSolver": str(ICON_DIR / "create-solver.svg"),
+    "SuanPan_AnalysisSettings": str(ICON_DIR / "analysis-settings.svg"),
+    "SuanPan_Run": str(ICON_DIR / "run.svg"),
+    "SuanPan_DefineConstraint": str(ICON_DIR / "define-constraint.svg"),
+    "SuanPan_EditAmplitude": str(ICON_DIR / "edit-amplitude.svg"),
+    "SuanPan_ExportInput": str(ICON_DIR / "export-input.svg"),
+    "SuanPan_ImportResults": str(ICON_DIR / "import-results.svg"),
+    "SuanPan_Cancel": str(ICON_DIR / "cancel.svg"),
+    "SuanPan_Status": str(ICON_DIR / "status.svg"),
+    "SuanPan_CheckInstallation": str(ICON_DIR / "check-installation.svg"),
+}
 
 
-def _resources(menu: str, tooltip: str) -> dict[str, str]:
-    return {"Pixmap": ICON, "MenuText": menu, "ToolTip": tooltip}
+def _resources(command: str, menu: str, tooltip: str) -> dict[str, str]:
+    return {"Pixmap": ICONS[command], "MenuText": menu, "ToolTip": tooltip}
 
 
 def _active_analysis() -> tuple[object | None, object | None]:
@@ -119,6 +132,7 @@ class DefineConstraintCommand:
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
         return _resources(
+            "SuanPan_DefineConstraint",
             "Define generic constraint",
             "Create or edit a catalog-driven generic suanPan constraint",
         )
@@ -177,6 +191,7 @@ class EditAmplitudeCommand:
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
         return _resources(
+            "SuanPan_EditAmplitude",
             "Edit constraint amplitude",
             "Edit the two-column amplitude table of a load, support, or generic constraint",
         )
@@ -232,7 +247,11 @@ class CreateSolverCommand:
 
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
-        return _resources("Create suanPan solver", "Add a suanPan solver to the active analysis")
+        return _resources(
+            "SuanPan_CreateSolver",
+            "Create suanPan solver",
+            "Add a suanPan solver to the active analysis",
+        )
 
     def IsActive(self) -> bool:
         """Return whether a document with an analysis is open."""
@@ -258,6 +277,7 @@ class EditAnalysisSettingsCommand:
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
         return _resources(
+            "SuanPan_AnalysisSettings",
             "Analysis settings",
             "Edit the suanPan analysis procedure, step, storage, and solver settings",
         )
@@ -303,7 +323,11 @@ class RunCommand:
 
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
-        return _resources("Run suanPan analysis", "Extract, solve, and publish the active analysis")
+        return _resources(
+            "SuanPan_Run",
+            "Run suanPan analysis",
+            "Extract, solve, and publish the active analysis",
+        )
 
     def IsActive(self) -> bool:
         """Return whether a document with an analysis is open."""
@@ -341,6 +365,7 @@ class ImportResultsCommand:
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
         return _resources(
+            "SuanPan_ImportResults",
             "Import suanPan results",
             "Attach the persisted results of a finished suanPan run to the active analysis",
         )
@@ -392,6 +417,7 @@ class ExportInputCommand:
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
         return _resources(
+            "SuanPan_ExportInput",
             "Export suanPan model input",
             "Compile the active analysis and export the suanPan input deck to a chosen file",
         )
@@ -469,7 +495,11 @@ class CancelCommand:
 
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
-        return _resources("Cancel suanPan run", "Terminate the running suanPan process")
+        return _resources(
+            "SuanPan_Cancel",
+            "Cancel suanPan run",
+            "Terminate the running suanPan process",
+        )
 
     def IsActive(self) -> bool:
         """Return whether a run is currently executing."""
@@ -488,7 +518,11 @@ class StatusCommand:
 
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
-        return _resources("suanPan status", "Show the suanPan run status and output panel")
+        return _resources(
+            "SuanPan_Status",
+            "suanPan status",
+            "Show the suanPan run status and output panel",
+        )
 
     def IsActive(self) -> bool:
         """Return whether the command is available."""
@@ -507,6 +541,7 @@ class CheckInstallationCommand:
     def GetResources(self) -> dict[str, str]:
         """Return command presentation metadata."""
         return _resources(
+            "SuanPan_CheckInstallation",
             "Check suanPan installation",
             "Verify that the configured suanPan build writes a readable VTK dataset",
         )

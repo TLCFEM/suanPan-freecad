@@ -20,7 +20,6 @@ __all__ = [
     "LINE_BEHAVIORS",
     "MEMBRANE_FORMULATIONS",
     "MODEL_SPACES",
-    "OUTPUT_REQUESTS",
     "Proxy",
     "ViewProxy",
     "create",
@@ -32,7 +31,6 @@ MEMBRANE_FORMULATIONS = (
     "default",
     *sorted(key for key in FORMULATIONS if key.startswith("membrane.")),
 )
-OUTPUT_REQUESTS = ("U", "S", "U,S", "U,S,E")
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
 
 # Property groups form a tiered editor: model setup, numerical step and solver controls,
@@ -78,6 +76,7 @@ _PROPERTY_TYPES = {
     "file": "App::PropertyFile",
     "float": "App::PropertyFloat",
     "integer": "App::PropertyInteger",
+    "string": "App::PropertyString",
     "map": "App::PropertyMap",
 }
 
@@ -300,14 +299,20 @@ class Proxy(solverbase.Proxy):
             "",
             GROUP_OUTPUT,
         )
+        # Older documents store the selection as an index into four presets.
+        output = getattr(obj, "Output", "U,S")
+        if (
+            hasattr(obj, "Output")
+            and obj.getTypeIdOfProperty("Output") == "App::PropertyEnumeration"
+        ):
+            obj.removeProperty("Output")
         _add(
             obj,
-            "enum",
+            "string",
             "Output",
-            "Result fields exported as final-state VTK snapshots",
-            "U,S",
+            "Comma-separated final-state VTK fields (displacement U is required)",
+            output,
             GROUP_OUTPUT,
-            choices=OUTPUT_REQUESTS,
         )
         _add(
             obj,

@@ -548,8 +548,8 @@ def _requested_outputs(solver: object | None) -> tuple[str, ...]:
         tokens = [token.strip().upper() for token in raw.replace(";", ",").split(",")]
     else:
         tokens = [str(token).strip().upper() for token in raw]
-    tokens = [token for token in tokens if token in {"U", "S", "E"}]
-    return tuple(dict.fromkeys(tokens)) or ("U", "S")
+    # Native FreeCAD results always need displacements, even for scalar-only selections.
+    return tuple(dict.fromkeys(["U", *(token for token in tokens if token)]))
 
 
 def _solver_executable(solver: object | None) -> str:

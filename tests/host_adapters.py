@@ -2584,7 +2584,7 @@ def _check_analysis_settings_dialog() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import FreeCAD
     import ObjectsFem
-    from PySide6 import QtWidgets
+    from PySide6 import QtCore, QtWidgets
     from suanpan_fem.adapters.freecad.solver import create as create_solver
     from suanpan_fem.gui.settings import AnalysisSettingsDialog
 
@@ -2597,6 +2597,13 @@ def _check_analysis_settings_dialog() -> None:
         document.recompute()
 
         dialog = AnalysisSettingsDialog(solver)
+        table = dialog.output
+        _check(table.columnCount() == 3, "record fields need three columns")
+        for row in range(table.rowCount()):
+            token = table.item(row, 1).text()
+            _check(bool(table.item(row, 2).text()), f"missing description for {token}")
+            if token in {"DT", "DC", "PEEQ"}:
+                table.item(row, 0).setCheckState(QtCore.Qt.CheckState.Checked)
         _check(dialog.isModal(), "analysis settings dialog must be modal")
         _check(
             dialog.analysis_type.currentData() == "static",
@@ -2657,6 +2664,7 @@ def _check_analysis_settings_dialog() -> None:
         )
         dialog.apply(solver)
         document.recompute()
+        _check(solver.Output == "U,S,DT,DC,PEEQ", "dialog lost scalar outputs")
         _check(solver.AnalysisType == "dynamic", "dialog did not store AnalysisType")
         _check(solver.StepTime == 2.5, "dialog did not store StepTime")
         _check(solver.InitialStepSize == 0.25, "dialog did not store InitialStepSize")

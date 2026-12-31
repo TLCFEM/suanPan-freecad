@@ -6,12 +6,13 @@ import math
 from collections.abc import Mapping
 from pathlib import Path
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from ..catalog.analysis import ANALYSIS_TYPES
 from ..catalog.convergers import CONVERGER_TYPES, CONVERGERS, DEFAULT_CONVERGER
 from ..catalog.formulations import FORMULATIONS
 from ..catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES, INTEGRATORS
+from ..catalog.outputs import OUTPUT_DEFINITIONS
 from ..framework.fields import ValueType
 from ..framework.units import format_number
 
@@ -23,7 +24,6 @@ MEMBRANE_FORMULATIONS = (
     "default",
     *sorted(key for key in FORMULATIONS if key.startswith("membrane.")),
 )
-OUTPUT_REQUESTS = ("U", "S", "U,S", "U,S,E")
 EIGEN_MODE_TYPES = ("S", "L")
 
 _DEFAULTS: dict[str, object] = {
@@ -459,9 +459,24 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         executable_layout.addWidget(browse)
         form.addRow("Executable", executable)
 
-        self.output = _choice(OUTPUT_REQUESTS)
-        self.output.setToolTip("Result fields exported as final-state VTK snapshots")
-        form.addRow("Output fields", self.output)
+        self.output = QtWidgets.QTableWidget(len(OUTPUT_DEFINITIONS), 3)
+        self.output.setHorizontalHeaderLabels(["Record", "Token", "Description"])
+        self.output.verticalHeader().hide()
+        self.output.horizontalHeader().setStretchLastSection(True)
+        self.output.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.output.setAlternatingRowColors(True)
+        for row, (token, field) in enumerate(OUTPUT_DEFINITIONS.items()):
+            toggle = QtWidgets.QTableWidgetItem()
+            if token == "U":
+                toggle.setFlags(toggle.flags() & ~QtCore.Qt.ItemFlag.ItemIsEnabled)
+                toggle.setToolTip("Required for FreeCAD mechanical results")
+            self.output.setItem(row, 0, toggle)
+            self.output.setItem(row, 1, QtWidgets.QTableWidgetItem(token))
+            self.output.setItem(row, 2, QtWidgets.QTableWidgetItem(field.description))
+        self.output.resizeColumnsToContents()
+        self.output.resizeRowsToContents()
+        self.output.setMinimumHeight(260)
+        form.addRow(self.output)
 
         self.keep_results = QtWidgets.QCheckBox("Keep results from earlier runs")
         self.keep_results.setToolTip("Retain result objects from earlier runs in the analysis")
@@ -498,7 +513,14 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         self.integrator_parameters_editor.set_parameters(value("IntegratorParameters"))
         _set_choice(self.eigen_mode_type, value("EigenModeType"))
         self.executable.setText(str(value("Executable") or ""))
-        _set_choice(self.output, value("Output"))
+        selected = {
+            key.strip().upper() for key in str(value("Output")).replace(";", ",").split(",")
+        }
+        for row, token in enumerate(OUTPUT_DEFINITIONS):
+            checked = token == "U" or token in selected
+            self.output.item(row, 0).setCheckState(
+                QtCore.Qt.CheckState.Checked if checked else QtCore.Qt.CheckState.Unchecked
+            )
         self.keep_results.setChecked(bool(value("KeepResults")))
         self._converger_changed()
         self._integrator_changed()
@@ -516,6 +538,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
 
     def _analysis_type_changed(self, _index: int = -1) -> None:
         procedure = str(self.analysis_type.currentData() or self.analysis_type.currentText())
+        self.output.setEnabled(procedure != "frequency")
         visible = {
             "analysis": True,
             "step": procedure != "frequency",
@@ -622,7 +645,11 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
             "MaxIterations": max_iterations,
             "ConvergerPrint": self.converger_print.isChecked(),
             "Executable": self.executable.text().strip(),
-            "Output": str(self.output.currentData()),
+            "Output": ",".join(
+                token
+                for row, token in enumerate(OUTPUT_DEFINITIONS)
+                if self.output.item(row, 0).checkState() == QtCore.Qt.CheckState.Checked
+            ),
             "KeepResults": self.keep_results.isChecked(),
             "EigenModeCount": eigen_count,
             "EigenModeType": str(self.eigen_mode_type.currentData()),

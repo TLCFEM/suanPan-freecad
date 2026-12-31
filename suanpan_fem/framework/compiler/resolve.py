@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..diagnostics import Diagnostic, DiagnosticBag
 from ..model import (
+    CellRecord,
     DocumentSnapshot,
     OutputRequest,
     OutputStrategy,
@@ -44,16 +45,22 @@ def resolve(
     if not mesh_cells:
         bag.error("resolve.mesh.empty", "the analysis mesh contains no cells")
 
-    sections, section_of_cell = _resolve_sections(snapshot, catalog, bag)
-    formulations = _resolve_formulations(snapshot, catalog, dimension, section_of_cell, bag)
+    sections, section_of_cell = _resolve_sections(snapshot, mesh_cells, catalog, bag)
+    formulations = _resolve_formulations(
+        snapshot, mesh_cells, catalog, dimension, section_of_cell, bag
+    )
     sections, section_of_cell = _materialize_default_sections(
         snapshot, catalog, formulations, sections, section_of_cell, bag
     )
-    materials, material_of_cell = _resolve_materials(snapshot, catalog, formulations, bag)
+    materials, material_of_cell = _resolve_materials(
+        snapshot, mesh_cells, catalog, formulations, bag
+    )
     sections, section_of_cell = _materialize_section_materials(
         catalog, sections, section_of_cell, material_of_cell, bag
     )
-    orientations, orientation_of_cell = _resolve_orientations(snapshot, catalog, formulations, bag)
+    orientations, orientation_of_cell = _resolve_orientations(
+        snapshot, mesh_cells, catalog, formulations, bag
+    )
     outputs = _resolve_outputs(snapshot, catalog, formulations, bag)
     sections_by_id = {section.id: section for section in sections}
 
@@ -118,7 +125,7 @@ def _check_section_compatibility(
     formulation_key: str,
     section_key: str,
     cell_key: str,
-    record: object,
+    record: CellRecord,
     bag: DiagnosticBag,
 ) -> None:
     traits = catalog.formulation(formulation_key).traits
@@ -128,7 +135,7 @@ def _check_section_compatibility(
             "resolve.section.incompatible",
             f"cell {cell_key!r} formulation {formulation_key!r} does not accept section "
             f"{section_key!r}",
-            getattr(record, "origin", None),
+            record.origin,
         )
     elif (
         declaration.compatible_families
@@ -138,7 +145,7 @@ def _check_section_compatibility(
             "resolve.section.incompatible",
             f"section {section_key!r} is not compatible with kinematic family "
             f"{traits.kinematic_family!r}",
-            getattr(record, "origin", None),
+            record.origin,
         )
 
 
@@ -148,6 +155,7 @@ def _check_section_compatibility(
 
 def _resolve_sections(
     snapshot: DocumentSnapshot,
+    cells: Mapping[str, CellRecord],
     catalog: CapabilityCatalog,
     bag: DiagnosticBag,
 ) -> tuple[tuple[ResolvedSection, ...], dict[str, str]]:
@@ -167,7 +175,7 @@ def _resolve_sections(
             bag.error("resolve.section.invalid", problem, assignment.origin)
         section_id = f"section:{assignment.id.key}"
         for cell_key in assignment.cell_ids:
-            if cell_key not in {cell.key for cell in snapshot.mesh.cells}:
+            if cell_key not in cells:
                 bag.error(
                     "resolve.section.cell",
                     f"section assignment references unknown cell {cell_key!r}",
@@ -321,12 +329,12 @@ def _materialize_section_materials(
 
 def _resolve_orientations(
     snapshot: DocumentSnapshot,
+    cells: Mapping[str, CellRecord],
     catalog: CapabilityCatalog,
     formulations: Mapping[str, str],
     bag: DiagnosticBag,
 ) -> tuple[tuple[ResolvedOrientation, ...], dict[str, str]]:
     """Validate orientation assignments and map them onto their cells."""
-    known_cells = {cell.key for cell in snapshot.mesh.cells}
     resolved: list[ResolvedOrientation] = []
     by_cell: dict[str, str] = {}
     for assignment in snapshot.orientations:
@@ -356,7 +364,7 @@ def _resolve_orientations(
         orientation_id = f"orientation:{assignment.id.key}"
         used: list[str] = []
         for cell_key in assignment.cell_ids:
-            if cell_key not in known_cells:
+            if cell_key not in cells:
                 bag.error(
                     "resolve.orientation.cell",
                     f"orientation assignment references unknown cell {cell_key!r}",
@@ -410,6 +418,7 @@ def _resolve_orientations(
 
 def _resolve_formulations(
     snapshot: DocumentSnapshot,
+    cells: Mapping[str, CellRecord],
     catalog: CapabilityCatalog,
     dimension: int,
     section_of_cell: Mapping[str, str],
@@ -425,6 +434,13 @@ def _resolve_formulations(
             )
             continue
         for cell_key in assignment.cell_ids:
+            if cell_key not in cells:
+                bag.error(
+                    "resolve.formulation.cell",
+                    f"formulation assignment references unknown cell {cell_key!r}",
+                    assignment.origin,
+                )
+                continue
             existing = assigned.get(cell_key)
             if existing is not None and existing != assignment.formulation_key:
                 bag.error(
@@ -436,7 +452,6 @@ def _resolve_formulations(
                 continue
             assigned[cell_key] = assignment.formulation_key
 
-    cells = {cell.key: cell for cell in snapshot.mesh.cells}
     section_keys = _section_family_by_id(snapshot, catalog)
     result: dict[str, str] = {}
     for cell_key, cell in cells.items():
@@ -475,6 +490,7 @@ def _section_family_by_id(snapshot: DocumentSnapshot, catalog: CapabilityCatalog
 
 def _resolve_materials(
     snapshot: DocumentSnapshot,
+    cells: Mapping[str, CellRecord],
     catalog: CapabilityCatalog,
     formulations: Mapping[str, str],
     bag: DiagnosticBag,
@@ -496,6 +512,13 @@ def _resolve_materials(
 
         dimensions: set[int] = set()
         for cell_key in assignment.cell_ids:
+            if cell_key not in cells:
+                bag.error(
+                    "resolve.material.cell",
+                    f"material assignment references unknown cell {cell_key!r}",
+                    assignment.origin,
+                )
+                continue
             formulation_key = formulations.get(cell_key)
             if formulation_key is None:
                 continue

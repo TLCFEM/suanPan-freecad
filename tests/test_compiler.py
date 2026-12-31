@@ -1647,3 +1647,22 @@ def test_required_positional_gap_cannot_synthesize_a_zero():
     command = CommandEntity("example", (("x", 1.0),))
     _, diagnostics = render_deck((command,), {"example": definition}, lambda *_: 1)
     assert [item.code for item in diagnostics] == ["render.field.required"]
+
+
+def test_unknown_cell_references_are_reported_for_all_assignment_types() -> None:
+    base = line_snapshot(formulation_key="beam.b31")
+    snapshot = replace(
+        base,
+        **{
+            name: (replace(getattr(base, name)[0], cell_ids=("1", "unknown")),)
+            for name in ("sections", "materials", "formulations", "orientations")
+        },
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert {item.code for item in info.value.diagnostics} == {
+        "resolve.formulation.cell",
+        "resolve.material.cell",
+        "resolve.orientation.cell",
+        "resolve.section.cell",
+    }

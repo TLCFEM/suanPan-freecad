@@ -1644,8 +1644,8 @@ def _check_mesh_clone(
             getattr(source_mesh, prop) == getattr(clone_mesh, prop),
             f"{label} CalculiX mesh changed {prop}",
         )
-    source_nodes = {nid: tuple(source_mesh.Nodes[nid]) for nid in source_mesh.Nodes}
-    clone_nodes = {nid: tuple(clone_mesh.Nodes[nid]) for nid in clone_mesh.Nodes}
+    source_nodes = source_mesh.Nodes
+    clone_nodes = clone_mesh.Nodes
     _check(source_nodes.keys() == clone_nodes.keys(), f"{label} CalculiX mesh node ids changed")
     for nid, coordinates in source_nodes.items():
         _check(
@@ -1681,12 +1681,14 @@ def _check_calculix_examples() -> None:
 
     specifications = (
         ("solid_c3d8_elastic", "3D", False),
+        ("bilinear_j2_open_hole_coupon", "3D", False),
         ("revolved_frame_270_elastic", "3D", False),
         ("plane_stress_plate_elastic", "plane stress", False),
         ("space_frame_beam_elastic", "3D", False),
         ("planar_truss_elastic", "plane stress", True),
     )
     for name, model_space, exclude_bending in specifications:
+        coupon = name == "bilinear_j2_open_hole_coupon"
         path = _REPO / "examples" / f"{name}.FCStd"
         document = FreeCAD.openDocument(str(path))
         try:
@@ -1735,8 +1737,8 @@ def _check_calculix_examples() -> None:
                 f"{name} CalculiX solver must be geometrically linear",
             )
             _check(
-                solver_ccx.MaterialNonlinearity is False,
-                f"{name} CalculiX solver must be materially linear",
+                solver_ccx.MaterialNonlinearity is coupon,
+                f"{name} CalculiX material nonlinearity setting is wrong",
             )
 
             source_members = [obj for obj in analysis_sp.Group if obj is not solver_sp]
@@ -1791,7 +1793,7 @@ def _check_calculix_examples() -> None:
                     _check_mesh_clone(
                         source,
                         clone,
-                        exact_connectivity=name != "solid_c3d8_elastic",
+                        exact_connectivity=not coupon and name != "solid_c3d8_elastic",
                         label=name,
                     )
                 elif source.TypeId == "Fem::ConstraintFixed":
@@ -1934,6 +1936,45 @@ def _check_calculix_examples() -> None:
             _check(
                 snapshot.analysis.procedure == "linear_static", f"{name} analysis procedure changed"
             )
+            if coupon:
+                _check(not diagnostics, "unexpected coupon extraction diagnostics")
+                _check(not solver_sp.nlgeom and solver_sp.FixedStepSize, "coupon step settings")
+                _check(not solver_ccx.AutomaticIncrementation, "coupon requires fixed increments")
+                _check(
+                    solver_sp.InitialStepSize == solver_ccx.TimeInitialIncrement.Value == 0.05,
+                    "coupon increment changed",
+                )
+                _check("PEEQ" in solver_sp.Output.split(","), "missing plastic strain output")
+                law = snapshot.materials[0]
+                _check(law.law_key == "bilinear_j2", "coupon requires BilinearJ2")
+                _check(law.parameters["beta"] == 1, "coupon requires isotropic hardening")
+                _check(law.parameters["yield_stress"].value == 250e6, "coupon yield stress")
+                _check(math.isclose(law.parameters["hardening_ratio"], 2 / 212), "coupon tangent")
+                plastic = document.Material_CalculiX.Nonlinear
+                _check(
+                    plastic.MaterialModelNonlinearity == "isotropic hardening"
+                    and list(plastic.YieldPoints) == ["250, 0.0", "350, 0.05"],
+                    "CalculiX plastic curve changed",
+                )
+                _check(
+                    len(snapshot.mesh.nodes) == 3424 and len(snapshot.mesh.cells) == 2304,
+                    "coupon structured mesh changed",
+                )
+                _check(
+                    [len(s.node_ids) for s in snapshot.supports] == [52, 52]
+                    and math.isclose(document.MovingGrip.xDisplacement.Value, 0.14),
+                    "coupon grip conditions changed",
+                )
+                original = document.Mesh.FemMesh
+                clone = document.Mesh_CalculiX.FemMesh
+                # FreeCAD permutes SMESH bricks when writing CalculiX input.
+                for element in original.Volumes:
+                    nodes = clone.getElementNodes(element)
+                    _check(
+                        tuple(nodes[i] for i in (5, 6, 7, 4, 1, 2, 3, 0))
+                        == tuple(original.getElementNodes(element)),
+                        f"coupon brick {element} differs between solver decks",
+                    )
         finally:
             FreeCAD.closeDocument(document.Name)
 

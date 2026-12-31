@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from suanpan_fem.application.status import StatusTracker, parse_log, strip_terminal_sequences
 from suanpan_fem.framework.diagnostics import Diagnostic, Severity
 from suanpan_fem.framework.execution.protocol import BackendCapabilities, RunState
@@ -99,3 +100,26 @@ def test_status_tracker_reset() -> None:
     assert status.log_sequence == 0
     assert status.diagnostics == ()
     assert status.elapsed == 0.0
+
+
+def test_persisted_and_live_log_agree_without_reading_entire_file(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from suanpan_fem.application.status import scan_log
+    from suanpan_fem.framework.diagnostics import DiagnosticBag
+
+    path = tmp_path / "solver.log"
+    text = SAMPLE + "\rCurrent Analysis Time: 2.5E-1\r\n\x1b[?25l[FATAL]\x1b[0m"
+    path.write_text(text, encoding="utf-8")
+    tracker = StatusTracker()
+    for line in text.splitlines(keepends=True):
+        tracker.output(line)
+
+    def forbid_read_text(*args, **kwargs):
+        pytest.fail("the solver log must be streamed")
+
+    monkeypatch.setattr(Path, "read_text", forbid_read_text)
+    bag = DiagnosticBag()
+    assert scan_log(path, bag) == tracker.analysis_time == 0.25
+    assert bag.items == tracker.diagnostics == parse_log(text).diagnostics
+    assert bag.errors[-1].message == "[FATAL]"

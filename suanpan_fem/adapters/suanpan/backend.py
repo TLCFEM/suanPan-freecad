@@ -16,8 +16,9 @@ from ...framework.execution.protocol import (
     RunWorkspace,
 )
 from ...framework.model import CompilationResult
-from .discovery import ProbeError, find_executable, probe_executable, strip_terminal_sequences
+from .discovery import ProbeError, find_executable, probe_executable
 from .inventory import collect_outputs
+from .log import strip_terminal_sequences
 from .writer import mark_inventory, update_manifest, write_prepared_run
 
 __all__ = ["BackendError", "SuanPanBackend"]

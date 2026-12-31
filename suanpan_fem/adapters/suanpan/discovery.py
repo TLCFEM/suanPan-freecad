@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...framework.execution.protocol import BackendCapabilities
+from .log import strip_terminal_sequences
 
 __all__ = [
     "DEFAULT_CANDIDATES",
@@ -31,7 +32,6 @@ DEFAULT_CANDIDATES = (
     "sp.exe",
 )
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _VERSION = re.compile(r"The binary \((?P<version>[^)]+)\) is compiled")
 _VTK = re.compile(r"visualisation support is implemented via VTK \((?P<version>[^)]+)\)")
 
@@ -41,11 +41,6 @@ TESTED_RELEASES = ("4.4.1",)
 
 class ProbeError(RuntimeError):
     """Raised when an executable cannot be probed."""
-
-
-def strip_terminal_sequences(text: str) -> str:
-    """Remove ANSI/VT100 control sequences from solver output."""
-    return _ANSI.sub("", text)
 
 
 def find_executable(

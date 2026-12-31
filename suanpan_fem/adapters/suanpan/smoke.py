@@ -22,7 +22,7 @@ node 7 1 1 1
 node 8 0 1 1
 material Elastic3D 1 210000000000 0.3
 element C3D8 1 1 2 3 4 5 6 7 8 1
-fix 1 E 1 4 5 8
+penaltybc 1 E 1 4 5 8
 cload 1 0 -1000 3 2
 cload 2 0 -1000 3 3
 step static 1

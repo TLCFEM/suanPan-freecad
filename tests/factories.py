@@ -79,7 +79,7 @@ def hexa8_snapshot(
         (
             SupportCondition(
                 ref("support", "fix"),
-                "fixed",
+                "dirichlet",
                 ("1", "4", "5", "8"),
                 dofs,
                 ORIGIN,
@@ -170,7 +170,7 @@ def quad4_snapshot(
     supports = (
         SupportCondition(
             ref("support", "fix"),
-            "fixed",
+            "dirichlet",
             ("1", "2"),
             dofs,
             ORIGIN,
@@ -277,7 +277,7 @@ def line_snapshot(
     supports = (
         SupportCondition(
             ref("support", "fix"),
-            "fixed",
+            "dirichlet",
             ("1",),
             tuple(DofValue(dof, 0.0) for dof in active_dofs),
             ORIGIN,

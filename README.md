@@ -290,11 +290,10 @@ as generic suanPan constraints.
 
 ### Zero displacement restraints
 
-FreeCAD displacement constraints whose active components are all zero and have no amplitude are
-treated as boundary conditions and emitted with `penaltybc`, keeping those restraints out of
-suanPan's displacement control equations. A constraint with any nonzero component or a tabular
-amplitude still uses `displacement`. Fixed constraints still use `fix`. Penalty enforcement
-permits small numerical residuals.
+Every trivial Dirichlet boundary condition — a fixed constraint or a displacement constraint whose
+active components are all zero and have no amplitude — is emitted with `penaltybc`. A nonzero value
+or a tabular amplitude makes the condition non-trivial and it is emitted as a `displacement` load.
+Penalty enforcement permits small numerical residuals.
 
 ### Tabular amplitudes
 
@@ -568,7 +567,7 @@ PYTHONPATH="$PWD" freecadcmd tests/host_integration.py /tmp/host-run
 ## Scope
 
 Initial support covers linear static, frequency, and implicit dynamic analysis, linear-elastic
-and selected nonlinear materials, fixed constraints, prescribed displacements, generic
+and selected nonlinear materials, Dirichlet boundary conditions, prescribed displacements, generic
 catalog-driven constraints (starting with multipoint constraints), nodal forces with optional
 tabular amplitudes, lowered surface pressure, and final-state VTK snapshot export into native
 FreeCAD mechanical result objects. Geometrically nonlinear kinematics are available as an explicit
@@ -579,7 +578,7 @@ Current limitations:
 - declared materials are linear elasticity, bilinear J2 plasticity, concrete damaged plasticity
   (`cdp`), and the Blatz-Ko, Mooney-Rivlin, and Yeoh hyperelastic laws; 1D trusses and beams remain
   linear elastic only;
-- supports are fixed constraints and prescribed displacements; the generic constraint catalog
+- supports are Dirichlet boundary conditions and prescribed displacements; the generic constraint catalog
   currently declares multipoint constraints (`mpc`) only, while native FreeCAD constraints such as
   tie, contact, or rigid-body constraints are not supported; nodal force and pressure loads are
   supported, while distributed body loads and thermal loads are not;

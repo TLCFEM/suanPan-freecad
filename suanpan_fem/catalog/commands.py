@@ -19,7 +19,6 @@ __all__ = [
     "AMPLITUDE_ZERO",
     "CLOAD_COMMAND",
     "DISPLACEMENT_COMMAND",
-    "FIX_COMMAND",
     "MATERIAL_BILINEAR_J2",
     "MATERIAL_BLATZKO",
     "MATERIAL_CDP",
@@ -33,6 +32,7 @@ __all__ = [
     "NODE_COMMAND",
     "ORIENTATION_B3DC",
     "ORIENTATION_B3DL",
+    "PENALTY_BC_COMMAND",
     "PLOT_SAVE_COMMAND",
     "RECORDER_MODAL_COMMAND",
     "SAVE_RECORDER_COMMAND",
@@ -327,9 +327,9 @@ MATERIAL_PLANE_STRAIN = CommandDefinition(
     ),
 )
 
-FIX_COMMAND = CommandDefinition(
-    key="constraint.fix",
-    tokens=("fix",),
+PENALTY_BC_COMMAND = CommandDefinition(
+    key="constraint.penaltybc",
+    tokens=("penaltybc",),
     tag_namespace="constraint",
     fields=(
         FieldDefinition("tag", ValueType.INTEGER),

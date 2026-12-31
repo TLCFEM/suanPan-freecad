@@ -182,9 +182,9 @@ class DofValue:
 
 @dataclass(frozen=True, slots=True)
 class SupportCondition:
-    """A fixed, penalty or prescribed-displacement condition on mesh nodes.
+    """A Dirichlet boundary or prescribed-displacement condition on mesh nodes.
 
-    Fixed and penalty supports constrain each listed degree of freedom to zero. A prescribed
+    A Dirichlet support constrains each listed degree of freedom to zero. A prescribed
     displacement carries the imposed value. ``active_dofs`` records the DOFs at the selected nodes
     so partial supports can be lowered without inventing rotational constraints on solid nodes.
     """

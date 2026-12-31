@@ -77,7 +77,7 @@ def test_hexa8_deck_contract() -> None:
     assert lines[0] == "node 1 0 0 0"
     assert "material Elastic3D 1 210000000000 0.3" in lines
     assert "element C3D8 1 1 2 3 4 5 6 7 8 1" in lines
-    assert "fix 1 E 1 4 5 8" in lines
+    assert "penaltybc 1 E 1 4 5 8" in lines
     assert "step static 1" in lines
     assert "analyze" in lines
     assert "plot save results/U.vtm type U scale 0" in lines
@@ -1319,7 +1319,7 @@ def test_mpc_compilation_renders_terms_manifest_and_metadata() -> None:
     lines = result.deck.splitlines()
     assert "mpc 2 0 0.1 2 2 -1 3 2 1" in lines
     assert (
-        lines.index("fix 1 E 1 4 5 8")
+        lines.index("penaltybc 1 E 1 4 5 8")
         < lines.index("mpc 2 0 0.1 2 2 -1 3 2 1")
         < min(index for index, line in enumerate(lines) if line.startswith("cload "))
     )
@@ -1568,12 +1568,12 @@ def test_mesh_identity_must_be_unambiguous(kind, duplicate):
 
 
 @pytest.mark.parametrize(("dof", "token"), [("UX", "1"), ("UY", "2"), ("ROTZ", "6")])
-def test_penalty_support_is_a_constraint_not_a_displacement_load(dof, token):
+def test_dirichlet_support_is_a_constraint_not_a_displacement_load(dof, token):
     assignment = FormulationAssignment(ref("formulation", "1"), "membrane.sgcmq", ("1",), ORIGIN)
     base = replace(quad4_snapshot(), formulations=(assignment,))
     support = replace(
         base.supports[0],
-        kind="penalty",
+        kind="dirichlet",
         dofs=(DofValue(dof, 0.0),),
         active_dofs=("UX", "UY", "ROTZ"),
     )
@@ -1584,11 +1584,11 @@ def test_penalty_support_is_a_constraint_not_a_displacement_load(dof, token):
 
 
 @pytest.mark.parametrize(("value", "amplitude"), [(0.001, None), (0.0, "ramp")])
-def test_penalty_support_rejects_prescribed_motion(value, amplitude):
+def test_dirichlet_support_rejects_prescribed_motion(value, amplitude):
     base = hexa8_snapshot()
     support = replace(
-        base.supports[0], kind="penalty", dofs=(DofValue("UX", value),), amplitude=amplitude
+        base.supports[0], kind="dirichlet", dofs=(DofValue("UX", value),), amplitude=amplitude
     )
     with pytest.raises(DiagnosticError) as info:
         compile_snapshot(replace(base, supports=(support,)), CATALOG)
-    assert "lower.support.penalty" in {item.code for item in info.value.diagnostics}
+    assert "lower.support.dirichlet" in {item.code for item in info.value.diagnostics}

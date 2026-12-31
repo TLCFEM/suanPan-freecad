@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from ..framework.fields import CommandDefinition
-from .commands import CLOAD_COMMAND, DISPLACEMENT_COMMAND, FIX_COMMAND
+from .commands import CLOAD_COMMAND, DISPLACEMENT_COMMAND, PENALTY_BC_COMMAND
 
 __all__ = [
     "CONDITIONS",
+    "DIRICHLET",
     "DOF_TOKEN",
-    "FIXED",
     "NODAL_FORCE",
-    "PENALTY",
     "PRESCRIBED_DISPLACEMENT",
     "SURFACE_PRESSURE",
     "ConditionDefinition",
@@ -54,16 +53,10 @@ class ConditionDefinition:
     description: str = ""
 
 
-FIXED = ConditionDefinition(
-    key="fixed",
-    command=FIX_COMMAND,
-    description="Fixed support",
-)
-
-PENALTY = ConditionDefinition(
-    key="penalty",
-    command=replace(FIX_COMMAND, key="constraint.penalty", tokens=("penaltybc",)),
-    description="Zero restraint enforced with the solver penalty method",
+DIRICHLET = ConditionDefinition(
+    key="dirichlet",
+    command=PENALTY_BC_COMMAND,
+    description="Trivial Dirichlet boundary condition enforced with penaltybc",
 )
 
 PRESCRIBED_DISPLACEMENT = ConditionDefinition(
@@ -86,7 +79,7 @@ SURFACE_PRESSURE = ConditionDefinition(
 
 CONDITIONS: dict[str, ConditionDefinition] = {
     condition.key: condition
-    for condition in (FIXED, PENALTY, PRESCRIBED_DISPLACEMENT, NODAL_FORCE, SURFACE_PRESSURE)
+    for condition in (DIRICHLET, PRESCRIBED_DISPLACEMENT, NODAL_FORCE, SURFACE_PRESSURE)
 }
 
 

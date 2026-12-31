@@ -843,7 +843,7 @@ def _check_membrane_formulation_selection() -> None:
             "SGCMQ selection did not emit SGCMQI",
         )
         _check(
-            any(line.startswith("fix ") and line.split()[2] == "E" for line in lines),
+            any(line.startswith("penaltybc ") and line.split()[2] == "E" for line in lines),
             "SGCMQ fixed support lost its complete-fix marker",
         )
     finally:
@@ -1336,7 +1336,7 @@ def _check_cdp_example() -> None:
         supports = {}
         for support in snapshot.supports:
             _check(
-                support.kind == ("prescribed_displacement" if support.amplitude else "penalty"),
+                support.kind == ("prescribed_displacement" if support.amplitude else "dirichlet"),
                 "CDP supports must separate restraints from displacement control",
             )
             _check(len(support.dofs) == 1, "CDP example support must prescribe one DOF")

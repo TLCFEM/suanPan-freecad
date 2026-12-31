@@ -179,9 +179,9 @@ def _prescribed_hexa(material: MaterialAssignment) -> DocumentSnapshot:
     )
     active = ("UX", "UY", "UZ")
     supports = (
-        _support("x0", "fixed", ("1", "4", "5", "8"), (("UX", 0.0),), active),
-        _support("y0", "fixed", ("1", "2", "5", "6"), (("UY", 0.0),), active),
-        _support("z0", "fixed", ("1", "2", "3", "4"), (("UZ", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "4", "5", "8"), (("UX", 0.0),), active),
+        _support("y0", "dirichlet", ("1", "2", "5", "6"), (("UY", 0.0),), active),
+        _support("z0", "dirichlet", ("1", "2", "3", "4"), (("UZ", 0.0),), active),
         _support(
             "x1",
             "prescribed_displacement",
@@ -397,7 +397,7 @@ def _eigen_hexa() -> DocumentSnapshot:
     supports = (
         _support(
             "fix",
-            "fixed",
+            "dirichlet",
             ("1", "4", "5", "8"),
             (("UX", 0.0), ("UY", 0.0), ("UZ", 0.0)),
             active,
@@ -481,7 +481,7 @@ def _eigen_membrane() -> DocumentSnapshot:
         ORIGIN,
     )
     active = ("UX", "UY")
-    supports = (_support("fix", "fixed", ("1", "4", "7"), (("UX", 0.0), ("UY", 0.0)), active),)
+    supports = (_support("fix", "dirichlet", ("1", "4", "7"), (("UX", 0.0), ("UY", 0.0)), active),)
     analysis = AnalysisSettings(
         "eigen",
         (),
@@ -542,7 +542,7 @@ def _dynamic_hexa(
     supports = (
         _support(
             "fix",
-            "fixed",
+            "dirichlet",
             ("1", "4", "5", "8"),
             (("UX", 0.0), ("UY", 0.0), ("UZ", 0.0)),
             active,
@@ -730,9 +730,9 @@ def test_custom_step_and_storage_controls_run(
     base = _prescribed_hexa(material)
     active = ("UX", "UY", "UZ")
     supports = (
-        _support("x0", "fixed", ("1", "4", "5", "8"), (("UX", 0.0),), active),
-        _support("y0", "fixed", ("1", "2", "5", "6"), (("UY", 0.0),), active),
-        _support("z0", "fixed", ("1", "2", "3", "4"), (("UZ", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "4", "5", "8"), (("UX", 0.0),), active),
+        _support("y0", "dirichlet", ("1", "2", "5", "6"), (("UY", 0.0),), active),
+        _support("z0", "dirichlet", ("1", "2", "3", "4"), (("UZ", 0.0),), active),
     )
     loads = (
         LoadCondition(
@@ -814,8 +814,8 @@ def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(
     )
     active = ("UX", "UY")
     supports = (
-        _support("x0", "fixed", ("1", "4"), (("UX", 0.0),), active),
-        _support("y0", "fixed", ("1", "2"), (("UY", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "4"), (("UX", 0.0),), active),
+        _support("y0", "dirichlet", ("1", "2"), (("UY", 0.0),), active),
         _support(
             "x1",
             "prescribed_displacement",
@@ -906,7 +906,7 @@ def test_two_material_region_stress_is_exported_in_grouped_blocks(tmp_path: Path
     )
     active = ("UX", "UY", "UZ")
     supports = (
-        _support("x0", "fixed", ("1", "4", "5", "8"), (("UX", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "4", "5", "8"), (("UX", 0.0),), active),
         _support(
             "x1",
             "prescribed_displacement",
@@ -921,8 +921,8 @@ def test_two_material_region_stress_is_exported_in_grouped_blocks(tmp_path: Path
             (("UX", 0.002),),
             active,
         ),
-        _support("y0", "fixed", ("1", "2", "5", "6", "9", "11"), (("UY", 0.0),), active),
-        _support("z0", "fixed", ("1", "2", "3", "4", "9", "10"), (("UZ", 0.0),), active),
+        _support("y0", "dirichlet", ("1", "2", "5", "6", "9", "11"), (("UY", 0.0),), active),
+        _support("z0", "dirichlet", ("1", "2", "3", "4", "9", "10"), (("UZ", 0.0),), active),
     )
     analysis = AnalysisSettings(
         "linear_static",
@@ -965,8 +965,8 @@ def test_cp3_triangle_uniaxial_advertises_displacement_and_stress(tmp_path: Path
     cells = (CellRecord(_ref("cell", "1"), "tria3", 1, ("1", "2", "3"), ORIGIN),)
     active = ("UX", "UY")
     supports = (
-        _support("x0", "fixed", ("1", "3"), (("UX", 0.0),), active),
-        _support("y0", "fixed", ("1", "2"), (("UY", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "3"), (("UX", 0.0),), active),
+        _support("y0", "dirichlet", ("1", "2"), (("UY", 0.0),), active),
         _support("x1", "prescribed_displacement", ("2",), (("UX", 0.001),), active),
     )
     snapshot = _membrane_snapshot("tria3", coordinates, cells, supports, outputs=("U", "S"))
@@ -1003,8 +1003,8 @@ def test_cp6_two_triangle_patch_reports_displacement_stress_and_strain(
     )
     active = ("UX", "UY")
     supports = (
-        _support("x0", "fixed", ("1", "4", "8"), (("UX", 0.0),), active),
-        _support("y0", "fixed", ("1", "2", "5"), (("UY", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "4", "8"), (("UX", 0.0),), active),
+        _support("y0", "dirichlet", ("1", "2", "5"), (("UY", 0.0),), active),
         _support(
             "x1",
             "prescribed_displacement",
@@ -1050,8 +1050,8 @@ def test_cp8_quadratic_membrane_uniaxial_patch(tmp_path: Path, nlgeom: bool) -> 
     cells = (CellRecord(_ref("cell", "1"), "quad8", 1, tuple(coordinates), ORIGIN),)
     active = ("UX", "UY")
     supports = (
-        _support("x0", "fixed", ("1", "4", "8"), (("UX", 0.0),), active),
-        _support("y0", "fixed", ("1", "2", "5"), (("UY", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "4", "8"), (("UX", 0.0),), active),
+        _support("y0", "dirichlet", ("1", "2", "5"), (("UY", 0.0),), active),
         _support(
             "x1",
             "prescribed_displacement",
@@ -1129,8 +1129,8 @@ def test_alternative_membrane_formulations_report_all_fields(
     active = ("UX", "UY", "ROTZ") if drilling else ("UX", "UY")
     fixed_left = (("UX", 0.0),) + ((("ROTZ", 0.0),) if drilling else ())
     supports = [
-        _support("x0", "fixed", ("1", "4"), fixed_left, active),
-        _support("y0", "fixed", ("1",), (("UY", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "4"), fixed_left, active),
+        _support("y0", "dirichlet", ("1",), (("UY", 0.0),), active),
         _support(
             "x1",
             "prescribed_displacement",
@@ -1140,7 +1140,7 @@ def test_alternative_membrane_formulations_report_all_fields(
         ),
     ]
     if drilling:
-        supports.append(_support("rz", "fixed", ("1",), (("ROTZ", 0.0),), active))
+        supports.append(_support("rz", "dirichlet", ("1",), (("ROTZ", 0.0),), active))
     snapshot = _membrane_snapshot(
         topology,
         coordinates,
@@ -1187,9 +1187,9 @@ def test_c3d4_tetrahedron_uniaxial_reports_all_fields(tmp_path: Path) -> None:
     )
     active = ("UX", "UY", "UZ")
     supports = (
-        _support("x0", "fixed", ("1", "3", "4"), (("UX", 0.0),), active),
-        _support("y0", "fixed", ("1", "2", "4"), (("UY", 0.0),), active),
-        _support("z0", "fixed", ("1", "2", "3"), (("UZ", 0.0),), active),
+        _support("x0", "dirichlet", ("1", "3", "4"), (("UX", 0.0),), active),
+        _support("y0", "dirichlet", ("1", "2", "4"), (("UY", 0.0),), active),
+        _support("z0", "dirichlet", ("1", "2", "3"), (("UZ", 0.0),), active),
         _support("x1", "prescribed_displacement", ("2",), (("UX", 0.001),), active),
     )
     analysis = AnalysisSettings(
@@ -1249,7 +1249,9 @@ def test_c3d4_nodal_tension_stretches_the_host_order_tetrahedron(tmp_path: Path)
     )
     active = ("UX", "UY", "UZ")
     supports = (
-        _support("fixed", "fixed", ("1", "2", "3"), tuple((dof, 0.0) for dof in active), active),
+        _support(
+            "dirichlet", "dirichlet", ("1", "2", "3"), tuple((dof, 0.0) for dof in active), active
+        ),
     )
     loads = (
         LoadCondition(
@@ -1321,9 +1323,9 @@ def test_c3d20_quadratic_solid_uniaxial_patch(tmp_path: Path, nlgeom: bool) -> N
     z0 = ("1", "2", "3", "4", "9", "10", "11", "12")
     x1 = ("2", "3", "6", "7", "10", "14", "18", "19")
     supports = (
-        _support("x0", "fixed", x0, (("UX", 0.0),), active),
-        _support("y0", "fixed", y0, (("UY", 0.0),), active),
-        _support("z0", "fixed", z0, (("UZ", 0.0),), active),
+        _support("x0", "dirichlet", x0, (("UX", 0.0),), active),
+        _support("y0", "dirichlet", y0, (("UY", 0.0),), active),
+        _support("z0", "dirichlet", z0, (("UZ", 0.0),), active),
         _support("x1", "prescribed_displacement", x1, (("UX", 0.001),), active),
     )
     analysis = AnalysisSettings(
@@ -1400,7 +1402,7 @@ def _shell_snapshot(topology: str, formulation: str, *, nlgeom: bool) -> Documen
     supports = (
         _support(
             "x0",
-            "fixed",
+            "dirichlet",
             ("1", "4"),
             (("UX", 0.0), ("UY", 0.0), ("UZ", 0.0), ("ROTX", 0.0), ("ROTY", 0.0), ("ROTZ", 0.0)),
             active,
@@ -1495,10 +1497,10 @@ def _line_snapshot(
             ("UX", "UY", "ROTZ") if dimension == 2 else ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
         )
     supports = (
-        _support("fix", "fixed", ("1",), tuple((dof, 0.0) for dof in active), active),
+        _support("fix", "dirichlet", ("1",), tuple((dof, 0.0) for dof in active), active),
         _support(
             "guide",
-            "fixed",
+            "dirichlet",
             ("2",),
             tuple((dof, 0.0) for dof in active if dof != "UX"),
             active,

@@ -124,7 +124,7 @@ def extract_supports(
         supports.append(
             SupportCondition(
                 EntityRef("support", str(getattr(obj, "Name", index)), _origin(document, obj)),
-                "fixed",
+                "dirichlet",
                 nodes,
                 tuple(DofValue(dof, 0.0) for dof in active),
                 _origin(document, obj),
@@ -149,12 +149,12 @@ def extract_supports(
         if not values:
             continue
         amplitude = _extract_amplitude(obj, document, bag, amplitudes)
-        # A zero prescribed value is a boundary condition, not a displacement load.
-        penalty = amplitude is None and all(item.value == 0 for item in values)
+        # A zero prescribed value is a Dirichlet boundary condition, not a displacement load.
+        trivial = amplitude is None and all(item.value == 0 for item in values)
         supports.append(
             SupportCondition(
                 EntityRef("support", str(getattr(obj, "Name", index)), _origin(document, obj)),
-                "penalty" if penalty else "prescribed_displacement",
+                "dirichlet" if trivial else "prescribed_displacement",
                 nodes,
                 tuple(values),
                 _origin(document, obj),

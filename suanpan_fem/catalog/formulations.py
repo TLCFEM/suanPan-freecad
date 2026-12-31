@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from ..framework.fields import REQUIRED, CommandDefinition, FieldDefinition, ValueType
 from ..framework.units import AREA, LENGTH, Quantity
 from .materials import CONTINUUM_MECHANICS
+from .outputs import SCALAR_OUTPUTS
 
 __all__ = [
     "ALLMAN",
@@ -184,7 +185,7 @@ def _membrane(
             nodal_dofs=("UX", "UY"),
             constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=("thickness",),
-            output_capabilities=outputs,
+            output_capabilities=(*outputs, *SCALAR_OUTPUTS),
             supports_nlgeom=supports_nlgeom,
             requires_section=True,
             section_families=("shell_thickness",),
@@ -208,7 +209,7 @@ def _drilling_membrane(
             nodal_dofs=("UX", "UY", "ROTZ"),
             constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=("thickness",),
-            output_capabilities=("U", "S", "E"),
+            output_capabilities=("U", "S", "E", *SCALAR_OUTPUTS),
             supports_nlgeom=False,
             requires_section=True,
             section_families=("shell_thickness",),
@@ -250,7 +251,7 @@ def _solid(
             nodal_dofs=("UX", "UY", "UZ"),
             constitutive_requirements=(CONTINUUM_MECHANICS,),
             section_requirements=(),
-            output_capabilities=outputs,
+            output_capabilities=(*outputs, *SCALAR_OUTPUTS),
             supports_pressure=True,
         ),
     )
@@ -455,7 +456,7 @@ CP6 = FormulationDefinition(
         nodal_dofs=("UX", "UY"),
         constitutive_requirements=(CONTINUUM_MECHANICS,),
         section_requirements=("thickness",),
-        output_capabilities=("U", "S", "E"),
+        output_capabilities=("U", "S", "E", *SCALAR_OUTPUTS),
     ),
 )
 
@@ -470,7 +471,7 @@ CP8 = FormulationDefinition(
         nodal_dofs=("UX", "UY"),
         constitutive_requirements=(CONTINUUM_MECHANICS,),
         section_requirements=("thickness",),
-        output_capabilities=("U", "S", "E"),
+        output_capabilities=("U", "S", "E", *SCALAR_OUTPUTS),
     ),
 )
 

@@ -655,6 +655,11 @@ class CapabilityCatalog:
 
     def _validate_outputs(self, bag: DiagnosticBag) -> None:
         for key, output in self.outputs.items():
+            for law in output.material_laws:
+                if law not in self.materials:
+                    bag.error(
+                        "catalog.output.material", f"output {key!r} references unknown law {law!r}"
+                    )
             if key != output.key:
                 bag.error(
                     "catalog.output.key",
@@ -805,7 +810,8 @@ class CapabilityCatalog:
             digest.update(
                 (
                     f"O|{key}|{output.result_contract()}|{output.grouping}|"
-                    f"{output.adaptive_grouping}|{output.strategy}|{output.supported_kinematics}\n"
+                    f"{output.adaptive_grouping}|{output.strategy}|{output.material_laws}|"
+                    f"{output.supported_kinematics}\n"
                 ).encode()
             )
         for key in sorted(self.analyses):

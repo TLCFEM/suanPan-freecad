@@ -108,12 +108,15 @@ def test_default_formulations() -> None:
     assert CATALOG.default_formulation("hexa8", None, 2) is None
 
 
+_SCALARS = ("DT", "DC", "PEEQ", "EEQ", "EEEQ", "MISES", "HYDRO")
+
+
 def test_quadratic_and_shell_formulation_traits() -> None:
     cp6 = CATALOG.formulation("membrane.cp6").traits
     cp8 = CATALOG.formulation("membrane.cp8").traits
     assert (cp6.topology_key, cp8.topology_key) == ("tria6", "quad8")
     assert cp6.nodal_dofs == cp8.nodal_dofs == ("UX", "UY")
-    assert cp6.output_capabilities == cp8.output_capabilities == ("U", "S", "E")
+    assert cp6.output_capabilities == cp8.output_capabilities == ("U", "S", "E", *_SCALARS)
     assert cp6.material_dimension == cp8.material_dimension == 2
     for key, topology, thickness_required in (
         ("shell.dkts3", "tria3", True),
@@ -132,7 +135,12 @@ def test_quadratic_and_shell_formulation_traits() -> None:
         if not thickness_required:
             assert thickness.default.value == pytest.approx(1.0)
     assert CATALOG.formulation("solid.c3d20").traits.topology_key == "hexa20"
-    assert CATALOG.formulation("solid.c3d20").traits.output_capabilities == ("U", "S", "E")
+    assert CATALOG.formulation("solid.c3d20").traits.output_capabilities == (
+        "U",
+        "S",
+        "E",
+        *_SCALARS,
+    )
 
 
 def test_drilling_and_mixed_membrane_formulation_traits() -> None:
@@ -159,7 +167,7 @@ def test_drilling_and_mixed_membrane_formulation_traits() -> None:
         traits = CATALOG.formulation(key).traits
         assert traits.analysis_dimension == traits.material_dimension == 2
         assert traits.kinematic_family == "membrane"
-        assert traits.output_capabilities == ("U", "S", "E")
+        assert traits.output_capabilities == ("U", "S", "E", *_SCALARS)
         assert traits.supports_nlgeom is False
         assert traits.supports_pressure is False
         assert traits.section_requirements == ("thickness",)
@@ -363,6 +371,8 @@ def test_declared_output_support_matches_kinematics() -> None:
         "beam.b31": ("U", "S", "E"),
     }
     for key, capabilities in expected.items():
+        if key.startswith(("membrane.", "solid.")):
+            capabilities += _SCALARS
         assert CATALOG.formulation(key).traits.output_capabilities == capabilities
 
 

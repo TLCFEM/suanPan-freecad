@@ -9,6 +9,7 @@ from ..framework.units import DIMENSIONLESS, LENGTH, PRESSURE, Dimension
 __all__ = [
     "ADAPTIVE_GROUPING_OUTPUTS",
     "OUTPUT_DEFINITIONS",
+    "SCALAR_OUTPUTS",
     "OutputDefinition",
     "OutputGrouping",
     "OutputStrategyKey",
@@ -51,6 +52,7 @@ class OutputDefinition:
     adaptive_grouping: bool = False
     description: str = ""
     requires_continuity: bool = False
+    material_laws: tuple[str, ...] = ()
 
     def result_contract(self) -> dict[str, object]:
         """Describe the stored and recovered components shared by export and import."""
@@ -72,6 +74,46 @@ class OutputDefinition:
     def component_count(self) -> int:
         """Return the number of semantic components."""
         return len(self.components)
+
+
+def _scalar(
+    token: str,
+    description: str,
+    dimension: Dimension = DIMENSIONLESS,
+    laws: tuple[str, ...] = (),
+) -> OutputDefinition:
+    # suanPan pads even scalar point arrays to six components.
+    return OutputDefinition(
+        key=token,
+        solver_token=token,
+        vtk_array_name=token,
+        association="PointData",
+        storage_components=6,
+        components=(token,),
+        source_component_indices=(0,),
+        dimension=dimension,
+        frame="global",
+        recovery="point_direct",
+        supported_kinematics=("membrane", "solid"),
+        strategy=OutputStrategyKey.FINAL_SNAPSHOT,
+        grouping=OutputGrouping.SHARED,
+        adaptive_grouping=True,
+        requires_continuity=True,
+        description=description,
+        material_laws=laws,
+    )
+
+
+_SCALARS = (
+    _scalar("DT", "Tensile damage (CDP)", laws=("cdp",)),
+    _scalar("DC", "Compressive damage (CDP)", laws=("cdp",)),
+    _scalar("PEEQ", "Equivalent plastic strain (J2, CDP)", laws=("bilinear_j2", "cdp")),
+    _scalar("EEQ", "Equivalent total strain"),
+    _scalar("EEEQ", "Equivalent elastic strain", laws=("linear_elastic", "bilinear_j2", "cdp")),
+    _scalar("MISES", "Von Mises stress", PRESSURE),
+    _scalar("HYDRO", "Mean normal stress", PRESSURE),
+)
+SCALAR_OUTPUTS = tuple(field.key for field in _SCALARS)
 
 
 OUTPUT_DEFINITIONS: dict[str, OutputDefinition] = {
@@ -126,7 +168,8 @@ OUTPUT_DEFINITIONS: dict[str, OutputDefinition] = {
         adaptive_grouping=True,
         description="Nodal strain in FreeCAD component order",
     ),
+    **{field.key: field for field in _SCALARS},
 }
 
 # Outputs whose continuity must be preserved across material or formulation boundaries.
-ADAPTIVE_GROUPING_OUTPUTS: tuple[str, ...] = ("S", "E")
+ADAPTIVE_GROUPING_OUTPUTS: tuple[str, ...] = ("S", "E", *SCALAR_OUTPUTS)

@@ -640,22 +640,27 @@ def _nonlinear_hexa(law: str, parameters: dict[str, object], *, nlgeom: bool) ->
 
 
 def test_bilinear_j2_yields_and_reports_all_fields(tmp_path: Path) -> None:
-    outcome = _run(
-        _nonlinear_hexa(
-            "bilinear_j2",
-            {
-                "young_modulus": megapascal.quantity(210_000.0),
-                "poissons_ratio": 0.3,
-                "yield_stress": megapascal.quantity(100.0),
-                "hardening_ratio": 0.01,
-            },
-            nlgeom=False,
-        ),
-        tmp_path,
+    snapshot = _nonlinear_hexa(
+        "bilinear_j2",
+        {
+            "young_modulus": megapascal.quantity(210_000.0),
+            "poissons_ratio": 0.3,
+            "yield_stress": megapascal.quantity(100.0),
+            "hardening_ratio": 0.01,
+        },
+        nlgeom=False,
     )
+    tokens = ("U", "S", "E", "PEEQ", "EEQ", "EEEQ", "MISES", "HYDRO")
+    analysis = replace(snapshot.analysis, outputs=tuple(OutputRequest(key) for key in tokens))
+    outcome = _run(replace(snapshot, analysis=analysis), tmp_path)
     assert outcome.recovered is not None
     fields = outcome.recovered.fields
-    assert set(fields) == {"U", "S", "E"}
+    assert set(fields) == set(tokens)
+    for node, stress in fields["S"].values.items():
+        assert fields["PEEQ"].values[node] == pytest.approx((0.001 - stress[0] / 210e9,), rel=1e-4)
+        assert fields["MISES"].values[node] == pytest.approx((stress[0],), rel=1e-4)
+        assert fields["HYDRO"].values[node] == pytest.approx((stress[0] / 3,), rel=1e-4)
+        assert fields["EEQ"].values[node][0] > fields["EEEQ"].values[node][0] > 0
     for node in ("2", "3", "6", "7"):
         assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-6)
     axial = [value[0] for value in fields["S"].values.values()]

@@ -1741,3 +1741,20 @@ def test_modal_artifact_follows_catalog_recorder_tag() -> None:
     assert "recorder 7 hdf5 Modal" in result.deck
     assert "save recorder 7" in result.deck
     assert result.manifest["artifacts"]["expected"] == ["R7-Modal.h5"]
+
+
+def test_cdp_scalar_snapshots():
+    tokens = ("DT", "DC", "PEEQ", "EEQ", "EEEQ", "MISES", "HYDRO")
+    snapshot = _with_material(quad4_snapshot(outputs=tokens), "cdp", _cdp_parameters(plane_type=1))
+    result = compile_snapshot(snapshot, CATALOG)
+    for token, output in zip(tokens, result.manifest["outputs"], strict=True):
+        assert f"plot save results/{token}.vtm type {token}" in result.deck
+        assert output["components"] == [token]
+        assert output["storage_components"] == 6
+        assert output["source_component_indices"] == [0]
+
+
+@pytest.mark.parametrize("token", ["DT", "DC", "PEEQ"])
+def test_elastic_rejects_damage_and_plastic_fields(token):
+    with pytest.raises(DiagnosticError, match="material laws"):
+        compile_snapshot(hexa8_snapshot(outputs=(token,)), CATALOG)

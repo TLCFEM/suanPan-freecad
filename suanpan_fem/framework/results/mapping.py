@@ -117,6 +117,14 @@ def map_datasets(
         if unsupported:
             bag.error("map.output.unsupported", f"{key!r} unsupported by {unsupported}")
             continue
+        if output.material_laws:
+            laws = {str(item.get("law")) for item in _list_of_dicts(manifest.get("materials"))}
+            if not laws or not laws.issubset(output.material_laws):
+                bag.error(
+                    "map.output.unsupported",
+                    f"{key!r} incompatible with material laws {sorted(laws)}",
+                )
+                continue
         contract = output.result_contract()
         indices = declaration.get("source_component_indices")
         if (

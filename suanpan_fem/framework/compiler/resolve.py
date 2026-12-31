@@ -583,6 +583,7 @@ def _resolve_outputs(
     bag: DiagnosticBag,
 ) -> tuple[OutputRequest, ...]:
     contributing = {catalog.formulation(key) for key in formulations.values()}
+    laws = {item.law_key for item in snapshot.materials if item.cell_ids}
     supported: list[OutputRequest] = []
     seen: set[str] = set()
     for request in snapshot.analysis.outputs:
@@ -608,9 +609,13 @@ def _resolve_outputs(
             for formulation in contributing
             if request.key not in formulation.traits.output_capabilities
         )
-        if missing:
+        incompatible = (
+            sorted(laws.difference(declaration.material_laws)) if declaration.material_laws else []
+        )
+        if missing or incompatible:
+            reason = f"formulations {missing}" if missing else f"material laws {incompatible}"
             message = (
-                f"output {request.key!r} is not supported by formulations {missing}; "
+                f"output {request.key!r} is not supported by {reason}; "
                 "split the request into compatible output groups"
             )
             if request.required:

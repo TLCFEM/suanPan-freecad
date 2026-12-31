@@ -2793,9 +2793,36 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
                 pass
             else:
                 raise AssertionError(f"accepted missing {key} values")
-        result = FreeCADPublisher(document, analysis, "").publish(
-            recovered, _Workspace(manifest_path)
-        )
+        publisher = FreeCADPublisher(document, analysis, "", keep_results=False)
+        if topology == "tetra4":
+            import vtk  # noqa: F401
+
+            scalars = {
+                token: RecoveredField(
+                    token,
+                    "PointData",
+                    (token,),
+                    {str(node): (node * scale,) for node in tags},
+                    "shared",
+                    "point_direct",
+                )
+                for token, scale in (("PEEQ", 0.001), ("MISES", 1e6), ("DC", 0.1))
+            }
+            enriched = replace(recovered, fields={**fields, **scalars})
+            first = publisher.publish(enriched, _Workspace(manifest_path))
+            _check(list(first.Peeq) == [node * 0.001 for node in tags], "native Peeq mismatch")
+            _check(list(first.MISES) == tags, "scalar stress must be in MPa")
+            pipeline = document.getObject(first.Name + "_Fields")
+            name = pipeline.Name
+            for token in scalars:
+                array = pipeline.Data.GetPointData().GetArray(token)
+                prop = "Peeq" if token == "PEEQ" else token
+                _check(array.GetNumberOfComponents() == 1, f"{token} must be scalar")
+                for node, value in zip(first.NodeNumbers, getattr(first, prop), strict=True):
+                    _check(math.isclose(array.GetValue(node - 1), value), f"misaligned {token}")
+        result = publisher.publish(recovered, _Workspace(manifest_path))
+        if topology == "tetra4":
+            _check(document.getObject(name) is None, "old scalar pipeline was retained")
         fem_mesh = result.Mesh.FemMesh
         _check(fem_mesh.NodeCount == count, f"{topology} result mesh has wrong node count")
         if topology in {"tria6", "quad8"}:

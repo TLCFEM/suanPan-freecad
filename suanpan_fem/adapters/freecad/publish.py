@@ -19,6 +19,7 @@ from ...framework.diagnostics import DiagnosticBag
 from ...framework.execution.protocol import read_manifest
 from ...framework.model import source_mesh_fingerprint
 from ...framework.results.model import ModalMode, ModalResult, RecoveredResult
+from ...framework.units import PRESSURE
 from .extract import extract_snapshot
 
 __all__ = ["FreeCADPublisher", "PublicationError"]
@@ -52,6 +53,7 @@ class FreeCADPublisher:
         """Validate the mesh fingerprint and create the result objects."""
         fem_mesh, node_index = self._publication_mesh(workspace, recovered.fingerprint)
         result_set = _result_set(recovered, node_index)
+        scalars = _scalar_fields(recovered, node_index)
         base = self._unique_name()
         created: list[object] = []
         try:
@@ -69,13 +71,29 @@ class FreeCADPublisher:
             if result_obj.NodeStressXX:
                 result_obj = resulttools.add_von_mises(result_obj)
                 result_obj = resulttools.add_principal_stress_std(result_obj)
+            for key, values in scalars.items():
+                prop = "Peeq" if key == "PEEQ" else key
+                if prop not in result_obj.PropertiesList:
+                    result_obj.addProperty(
+                        "App::PropertyFloatList",
+                        prop,
+                        "NodeData",
+                        CATALOG.output(key).description,
+                        True,
+                    )
+                setattr(result_obj, prop, [values[node] for node in result_obj.NodeNumbers])
             resulttools.fill_femresult_stats(result_obj)
             result_obj.recompute()
+            if scalars:
+                pipeline = self.document.addObject("Fem::FemPostPipeline", f"{base}_Fields")
+                created.append(pipeline)
+                _populate_pipeline(pipeline, result_obj, scalars)
+                self.analysis.addObject(pipeline)
         except Exception:
             self._discard(created)
             raise
         if not self.keep_results:
-            self._purge_previous((result_obj,))
+            self._purge_previous(created)
         return result_obj
 
     def publish_modal(self, modal: ModalResult, workspace: object) -> tuple[object, ...]:
@@ -148,7 +166,13 @@ class FreeCADPublisher:
             obj
             for obj in list(getattr(self.analysis, "Group", ()))
             if id(obj) not in current_ids
-            and getattr(obj, "TypeId", "") == "Fem::FemResultObjectPython"
+            and (
+                getattr(obj, "TypeId", "") == "Fem::FemResultObjectPython"
+                or (
+                    getattr(obj, "TypeId", "") == "Fem::FemPostPipeline"
+                    and obj.Name.endswith("_Fields")
+                )
+            )
             and (
                 getattr(obj, "Name", "") == prefix
                 or str(getattr(obj, "Name", "")).startswith(f"{prefix}_")
@@ -261,6 +285,53 @@ def _result_set(
             tensors[host] = tuple(component * scale for component in tensor)
         result[name] = tensors
     return result
+
+
+def _scalar_fields(
+    recovered: RecoveredResult, node_index: Sequence[tuple[str, int]]
+) -> dict[str, dict[int, float]]:
+    """Convert scalar snapshots to FreeCAD units and index them by mesh node number."""
+    scalars = {}
+    for key, field in recovered.fields.items():
+        declaration = CATALOG.output(key)
+        if declaration.component_count != 1:
+            continue
+        scale = _MPA_PER_PA if declaration.dimension == PRESSURE else 1.0
+        values = {}
+        for node, host in node_index:
+            value = field.values.get(node)
+            if value is None or len(value) != 1 or not math.isfinite(value[0]):
+                raise PublicationError(f"missing or invalid {key} at node {node!r}")
+            values[host] = value[0] * scale
+        scalars[key] = values
+    return scalars
+
+
+def _populate_pipeline(
+    pipeline: object, result: object, scalars: Mapping[str, Mapping[int, float]]
+) -> None:
+    """Expose extra point arrays that FreeCAD's mechanical result loader omits."""
+    pipeline.load(result)
+    grid = pipeline.Data
+    points = grid.GetPointData()
+    # FreeCAD's FEM loader addresses points by node number minus one, including gaps.
+    for key, values in scalars.items():
+        array = points.GetArray("Displacement").NewInstance()
+        array.SetName(key)
+        array.SetNumberOfTuples(grid.GetNumberOfPoints())
+        array.Fill(math.nan)
+        for node, value in values.items():
+            if not 1 <= node <= grid.GetNumberOfPoints():
+                raise PublicationError(f"invalid pipeline node number {node}")
+            array.SetValue(node - 1, value)
+        points.AddArray(array)
+    pipeline.Data = grid
+    if FreeCAD.GuiUp:
+        view = pipeline.ViewObject
+        view.DisplayMode = "Surface"
+        default = next(iter(scalars))
+        if default in view.getEnumerationsOfProperty("Field"):
+            view.Field = default
 
 
 def _modal_result_set(

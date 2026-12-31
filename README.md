@@ -343,6 +343,22 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   meshed from the CAD face with Gmsh triangular membrane elements, fixed on the left edge and
   loaded in tension on the right edge. The solver stores `ModelSpace = "plane stress"` and the
   membrane material is compiled as `Elastic3D` wrapped by `PlaneStress`.
+- [Open-hole steel coupon](examples/bilinear_j2_open_hole_coupon.FCStd) compares suanPan
+  `BilinearJ2` and CalculiX isotropic plasticity in a displacement-controlled tensile test.
+  The 120 × 40 × 6 mm specimen has curved shoulders, a 24 mm wide gauge section and a central
+  10 mm diameter hole. Each analysis has its own structured mesh with 3,424 nodes and 2,304
+  C3D8 bricks, including 48 elements around the bore and three through the thickness.
+  **Keep both saved meshes.** The CalculiX copy uses the local node order required by FreeCAD's
+  writer so both exported decks have identical brick connectivity.
+  - Steel has E = 210 GPa and ν = 0.3. The two yield points are 250 MPa at zero plastic strain
+    and 350 MPa at 0.05 plastic strain, giving a 2 GPa isotropic hardening modulus.
+    The left grip is fixed. The right grip moves 0.14 mm along X with Y and Z restrained.
+    Both analyses use small-strain kinematics and 20 fixed increments over 1 s.
+  - Activate and solve each analysis separately. Compare the suanPan pipeline's `PEEQ` with
+    CalculiX equivalent plastic strain. The largest values occur above and below the hole.
+    At (0, 5, 1) mm, node 1750, the reference runs gave 0.01717 and 0.01707 respectively.
+    At (5, 0, 3) mm, node 2582, the X displacements were 0.11332 mm and 0.11330 mm.
+    Expect small differences from the integration rules and nodal recovery methods.
 - `examples/mooney_rivlin_perforated_plate.FCStd`: a 120 × 80 × 20 mm rubber plate with a 30 mm
   central through-hole and two 12 mm flanking through-holes, meshed from the CAD solid with Gmsh
   tetrahedra. The solver stores `ModelSpace = "3D"`, `nlgeom = True`, and a 1 s step split into
@@ -397,8 +413,8 @@ constraints, and loads, and a full-integration `SolverCalculiX`; the plane model
 `ModelSpace = "plane stress"` and the truss sets `ExcludeBendingStiffness = True`. The
 `solid_cantilever_eigen` example includes a matching CalculiX frequency analysis. The
 `mooney_rivlin_perforated_plate` and `cdp_double_edge_notched_specimen` examples have no CalculiX
-analysis because FreeCAD's CalculiX writer only emits linear `*ELASTIC` material cards and does not
-support hyperelastic or concrete damaged plasticity input. The `portal_frame_seismic_dynamic` and
+analysis because FreeCAD's CalculiX writer supports linked `*PLASTIC` hardening curves but lacks
+these hyperelastic and concrete damage models. The `portal_frame_seismic_dynamic` and
 `mpc_two_column_frame_static` examples also have no CalculiX analysis: the former targets the
 suanPan dynamic workflow, and the latter uses a generic suanPan multipoint constraint that the
 CalculiX writer cannot express.

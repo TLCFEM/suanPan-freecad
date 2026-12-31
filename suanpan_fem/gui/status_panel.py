@@ -8,7 +8,7 @@ import FreeCADGui
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..adapters.freecad.extract import ExtractionError
-from ..adapters.freecad.hostrun import start_run
+from ..application.freecad import start_run
 from ..application.runner import RunSession
 from ..framework.diagnostics import Diagnostic, DiagnosticError, Severity
 from ..framework.execution.protocol import BackendStatus, RunState

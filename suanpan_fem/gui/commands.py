@@ -9,15 +9,15 @@ import FreeCADGui
 from PySide6 import QtCore, QtWidgets
 
 from ..adapters.freecad.constraints import create_constraint, is_generic_constraint
-from ..adapters.freecad.hostrun import (
+from ..adapters.freecad.preferences import executable_preference, set_executable_preference
+from ..adapters.freecad.solver import create as create_solver
+from ..adapters.suanpan.discovery import ProbeError, find_executable, probe_executable
+from ..application.freecad import (
     analysis_of,
     export_model_input,
     import_run_directory,
     solver_object,
 )
-from ..adapters.freecad.preferences import executable_preference, set_executable_preference
-from ..adapters.freecad.solver import create as create_solver
-from ..adapters.suanpan.discovery import ProbeError, find_executable, probe_executable
 from ..application.workspace import default_root
 from ..framework.diagnostics import Diagnostic, DiagnosticError, Severity
 from .status_panel import StatusPanel

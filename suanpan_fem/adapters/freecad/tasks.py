@@ -9,18 +9,15 @@ from pathlib import Path
 
 from femsolver import run
 
-from ...adapters.vtk.reader import VtkXmlReader
+from ...application.freecad import compile_live_run
 from ...application.service import ActiveRun, AnalysisService
-from ...catalog.registry import CATALOG
 from ...framework.diagnostics import Diagnostic, DiagnosticError, Severity
 from ...framework.execution.protocol import PreparedRun, RunCallbacks, RunHandle
 from ...framework.model import CompilationResult, DocumentSnapshot
-from ..hdf5.modal import Hdf5ModalReader
 from ..suanpan.backend import BackendError, SuanPanBackend
 from .extract import ExtractionError, extract_snapshot
 from .hostthread import HostThread
 from .preferences import executable_preference
-from .publish import FreeCADPublisher
 
 __all__ = ["Check", "Prepare", "Results", "Solve", "create_machine"]
 
@@ -164,14 +161,10 @@ class Prepare(_SessionTask, _HostTask, run.Prepare):
             self.fail()
             return
 
-        service = AnalysisService(
-            CATALOG,
-            SuanPanBackend(_executable(self.solver)),
-            VtkXmlReader(),
-            modal_reader=Hdf5ModalReader(CATALOG),
-        )
         try:
-            compilation = service.compile(snapshot)
+            compilation, service = compile_live_run(
+                document, self.analysis, snapshot, _executable(self.solver)
+            )
         except DiagnosticError as error:
             _report_diagnostics(self, error.diagnostics)
             self.fail()
@@ -181,12 +174,6 @@ class Prepare(_SessionTask, _HostTask, run.Prepare):
             self.fail()
             return
 
-        service.publisher = FreeCADPublisher(
-            document,
-            self.analysis,
-            compilation.fingerprint,
-            keep_results=snapshot.solver.keep_results,
-        )
         try:
             prepared = service.prepare(
                 snapshot,

@@ -82,10 +82,11 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   beams the catalog emits the matching `B3DL`/`B3DC` orientation command. The alternative
   membrane formulations (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, `QE2`) are linear-only, so
   enabling `nlgeom` with them is rejected with a diagnostic rather than silently ignored.
-- **Output fields.** Solver `Output` requests are `U,S` (default) or `U,S,E`. `CP3` and `CP4`
-  advertise `U` and `S`; `CP6`, `CP8`, `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, `QE2`, shells,
-  solids, and line elements advertise `U`, `S`, and `E`. Only fields verified in the solver
-  regression suite are advertised by the catalog.
+- **Output fields.** In **Execution and output**, check the fields to record at the final
+  step. The solver stores the selected tokens in `Output` (default `U,S`). FreeCAD requires
+  displacement `U`. All formulations support stress `S`. Strain `E` is available except on
+  `CP3` and `CP4`. Membranes and solids also support the [scalar fields](#scalar-fields)
+  below. Frequency analyses use modal output and disable the table.
 - **Alternative membranes.** `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, and `QE2` are available as
   non-default formulations for planar face meshes; the default remains `CP3`/`CP4`. Select one with
   the solver's `MembraneFormulation` property, which defaults to `default`; the drilling
@@ -358,7 +359,9 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   −0.0165 mm horizontally in the first second and holds while the top moves 0.1 mm vertically
   in the second. The step uses 1,000 fixed increments of 0.002 s with `RelIncreDisp` tolerance
   1e-9 and 20 iterations per increment. At 2 s the vertical displacements at the left and right
-  notch tips should be about 0.001126 mm and 0.098874 mm, respectively.
+  notch tips should be about 0.001126 mm and 0.098874 mm, respectively. The saved selection
+  `U,S,DT` also records tensile damage. Both notch tips should have `DT` near 0.4881.
+  Select `DT` on the [result pipeline](#scalar-fields) to view the damage pattern.
 - `examples/space_frame_beam_elastic.FCStd`: an L-shaped 500 + 600 + 400 mm spatial frame, meshed
   from the CAD wire with Gmsh line elements. The solver stores `ModelSpace = "3D"` and
   `LineBehavior = "beam"`, uses a 20 × 30 mm rectangular section and the default
@@ -447,6 +450,29 @@ Live runs and detached imports use the same result checks. Each VTK output must 
 dataset. Its array name, component order and recovery rule must match the installed catalog.
 The importer checks recorded units, coordinate frame and storage width when present. A mismatch
 stops publication so an older or edited manifest cannot silently change the meaning of a field.
+
+### Scalar fields
+
+| Token | Nodal quantity | Material laws |
+| --- | --- | --- |
+| `DT` | Tensile damage | CDP |
+| `DC` | Compressive damage | CDP |
+| `PEEQ` | Equivalent plastic strain | Bilinear J2, CDP |
+| `EEQ` | Equivalent total strain | All membrane and solid laws |
+| `EEEQ` | Equivalent elastic strain | Linear elastic, bilinear J2, CDP |
+| `MISES` | Von Mises stress (MPa) | All membrane and solid laws |
+| `HYDRO` | Mean normal stress (MPa) | All membrane and solid laws |
+
+When you request a scalar, the analysis also gets a FreeCAD post-processing pipeline named
+`suanPan_results_Fields` on the first run. Select the pipeline and choose the token in
+**View → Field**. The first requested scalar is selected by default. The native mechanical
+result stores these values under **NodeData**, using FreeCAD's `Peeq` for `PEEQ`.
+
+suanPan computes these scalars at material points before extrapolating them to nodes.
+Consequently, `MISES` can differ from FreeCAD's von Mises stress computed from nodal stress.
+Damage values can slightly exceed the material-point bounds during extrapolation. The importer
+preserves the solver values without clipping. Every contributing material and formulation
+must support the selected fields.
 
 ### Run directories
 
@@ -558,7 +584,8 @@ PYTHONPATH="$PWD" /path/to/FreeCAD/usr/bin/python -m pytest tests/test_vtk_reade
 
 The opt-in headless integration tests include the full 1,000-increment CDP analysis.
 They verify the final time, published mesh, displacements and stresses against the static
-reference with the `MaxHistory` command omitted.
+reference with the `MaxHistory` command omitted. They also check the tensile damage values
+and VTK color mapping at the notch and undamaged corner.
 
 ```bash
 SUANPAN_FREECADCMD=/path/to/freecadcmd \
@@ -617,7 +644,8 @@ Current limitations:
 - stress and strain use a shared block for one material region and material-grouped blocks for
   several material regions; when blocks disagree, `RecoveredField.block_values[node_id]` retains
   the values by block ID and `values` omits that node. FreeCAD skips the whole discontinuous
-  stress or strain field and reports a warning. Conflicting displacements prevent publication;
+  stress or strain field and reports a warning. Conflicting displacements or scalar values
+  prevent publication;
 - a model that constrains every active degree of freedom while carrying load or nonzero prescribed
   displacements is reported with a warning; leave at least one free degree of freedom and verify
   the exported field;

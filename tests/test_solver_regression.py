@@ -50,6 +50,8 @@ from suanpan_fem.framework.units import (
     square_millimetre,
 )
 
+from .factories import cdp_parameters
+
 ORIGIN = OriginRef("doc", 1, "Regression", "Part::Feature", None)
 
 _EXECUTABLE = os.environ.get("SUANPAN_EXECUTABLE", "")
@@ -1583,3 +1585,23 @@ def test_spatial_beam_nlgeom_reports_line_results(tmp_path: Path) -> None:
     assert fields["U"].values["2"][0] == pytest.approx(0.001, rel=1.0e-5)
     assert max(abs(value[0]) for value in fields["S"].values.values()) > 1.0e4
     assert max(abs(value[0]) for value in fields["E"].values.values()) > 1.0e-5
+
+
+@pytest.mark.parametrize(
+    ("displacement", "active", "inactive"),
+    [(0.001, "DT", "DC"), (-0.002, "DC", "DT")],
+)
+def test_cdp_distinguishes_tension_and_compression(tmp_path, displacement, active, inactive):
+    snapshot = _nonlinear_hexa("cdp", cdp_parameters(), nlgeom=False)
+    support = replace(snapshot.supports[-1], dofs=(DofValue("UX", displacement),))
+    outputs = tuple(OutputRequest(key) for key in ("U", "DT", "DC", "PEEQ"))
+    snapshot = replace(
+        snapshot,
+        supports=(*snapshot.supports[:-1], support),
+        analysis=replace(snapshot.analysis, outputs=outputs),
+    )
+    fields = _run(snapshot, tmp_path).recovered.fields
+    for node in fields["U"].values:
+        assert fields[active].values[node][0] > 0.01
+        assert fields[inactive].values[node][0] == pytest.approx(0.0, abs=1e-8)
+        assert fields["PEEQ"].values[node][0] > 0

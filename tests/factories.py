@@ -475,3 +475,23 @@ def element_snapshot(
         analysis,
         SolverPreferences("suanPan"),
     )
+
+
+def cdp_parameters(**overrides: object) -> dict[str, object]:
+    parameters: dict[str, object] = {
+        "young_modulus": megapascal.quantity(32_800.0),
+        "poissons_ratio": 0.2,
+        "crack_stress": megapascal.quantity(3.0),
+        "crush_stress": megapascal.quantity(38.4),
+        "crack_energy": megapascal.quantity(8.0e-3),
+        "crush_energy": megapascal.quantity(0.8),
+        "tension_hardening": 0.5,
+        "compression_hardening": 4.0,
+        "tension_stiffness_ratio": 0.6,
+        "compression_stiffness_ratio": 0.9,
+        "dilatancy": 0.2,
+        "biaxial_ratio": 1.16,
+        "stiffness_recovery": 0.2,
+    }
+    parameters.update(overrides)
+    return parameters

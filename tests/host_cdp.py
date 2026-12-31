@@ -13,6 +13,7 @@ sys.path.insert(0, str(_REPO))
 
 def check(out: Path) -> None:
     import FreeCAD
+    import vtk
     from suanpan_fem.adapters.freecad.hostrun import run_blocking
 
     path = _REPO / "examples" / "cdp_double_edge_notched_specimen.FCStd"
@@ -29,6 +30,26 @@ def check(out: Path) -> None:
         result = outcome.published
         if result.Mesh.FemMesh.FaceCount != 1024 or len(result.NodeNumbers) != 1097:
             raise AssertionError("incomplete CDP result mesh")
+
+        pipeline = document.getObject(result.Name + "_Fields")
+        grid = pipeline.Data
+        damage = grid.GetPointData().GetArray("DT")
+        if damage.GetNumberOfComponents() != 1 or damage.GetNumberOfTuples() != 1097:
+            raise AssertionError("DT must be a scalar on every result point")
+        for node, value in zip(result.NodeNumbers, result.DT, strict=True):
+            if not math.isfinite(value) or value != damage.GetValue(node - 1):
+                raise AssertionError(f"misaligned tensile damage at node {node}")
+        for node in (9, 2):
+            if not math.isclose(damage.GetValue(node - 1), 0.48807172, rel_tol=1e-5):
+                raise AssertionError(f"unexpected notch damage at node {node}")
+        mapper = vtk.vtkDataSetMapper()
+        mapper.SetInputData(grid)
+        mapper.SetScalarModeToUsePointFieldData()
+        mapper.SelectColorArray("DT")
+        mapper.SetScalarRange(damage.GetRange())
+        colors = mapper.MapScalars(1.0)
+        if colors.GetNumberOfTuples() != 1097 or colors.GetTuple(8) == colors.GetTuple(12):
+            raise AssertionError("DT must color the notch and undamaged corner differently")
 
         # suanPan 4.4.1 dens_f.supan without element deletion, in mm and MPa.
         # Check the free response at both notch tips as well as the driven corner.

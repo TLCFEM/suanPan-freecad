@@ -85,8 +85,8 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
 - **Output fields.** In **Execution and output**, check the fields to record at the final
   step. The solver stores the selected tokens in `Output` (default `U,S`). FreeCAD requires
   displacement `U`. All formulations support stress `S`. Strain `E` is available except on
-  `CP3` and `CP4`. Membranes and solids also support the [scalar fields](#scalar-fields)
-  below. Frequency analyses use modal output and disable the table.
+  `CP3` and `CP4`. See [record fields](#record-fields) for the full selection. Frequency analyses
+  use modal output and disable the table.
 - **Alternative membranes.** `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, and `QE2` are available as
   non-default formulations for planar face meshes; the default remains `CP3`/`CP4`. Select one with
   the solver's `MembraneFormulation` property, which defaults to `default`; the drilling
@@ -361,7 +361,7 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   1e-9 and 20 iterations per increment. At 2 s the vertical displacements at the left and right
   notch tips should be about 0.001126 mm and 0.098874 mm, respectively. The saved selection
   `U,S,DT` also records tensile damage. Both notch tips should have `DT` near 0.4881.
-  Select `DT` on the [result pipeline](#scalar-fields) to view the damage pattern.
+  Select `DT` on the [result pipeline](#record-fields) to view the damage pattern.
 - `examples/space_frame_beam_elastic.FCStd`: an L-shaped 500 + 600 + 400 mm spatial frame, meshed
   from the CAD wire with Gmsh line elements. The solver stores `ModelSpace = "3D"` and
   `LineBehavior = "beam"`, uses a 20 × 30 mm rectangular section and the default
@@ -451,28 +451,39 @@ dataset. Its array name, component order and recovery rule must match the instal
 The importer checks recorded units, coordinate frame and storage width when present. A mismatch
 stops publication so an older or edited manifest cannot silently change the meaning of a field.
 
-### Scalar fields
+### Record fields
 
-| Token | Nodal quantity | Material laws |
+The table groups final-state outputs by quantity. Hover over a description to see any
+material restrictions. Velocity and acceleration appear only for dynamic analyses.
+
+| Group | Tokens | Quantities |
 | --- | --- | --- |
-| `DT` | Tensile damage | CDP |
-| `DC` | Compressive damage | CDP |
-| `PEEQ` | Equivalent plastic strain | Bilinear J2, CDP |
-| `EEQ` | Equivalent total strain | All membrane and solid laws |
-| `EEEQ` | Equivalent elastic strain | Linear elastic, bilinear J2, CDP |
-| `MISES` | Von Mises stress (MPa) | All membrane and solid laws |
-| `HYDRO` | Mean normal stress (MPa) | All membrane and solid laws |
+| Motion | `U`, `V`, `A` | Displacement (mm), velocity (mm/s), acceleration (mm/s²) |
+| Stress | `S`, `SP`, `MISES`, `HYDRO` | Stress tensor, principal stresses, von Mises stress, mean normal stress (MPa) |
+| Total strain | `E`, `EP`, `EEQ` | Total strain tensor, principal strains, equivalent strain |
+| Elastic strain | `EE`, `EEP`, `EEEQ` | Elastic strain tensor, principal elastic strains, equivalent elastic strain |
+| Plasticity | `PE`, `PEP`, `PEEQ`, `YF` | Plastic strain tensor, principal plastic strains, equivalent plastic strain, yield flag |
+| Damage | `DT`, `DC` | Tensile and compressive damage |
 
-When you request a scalar, the analysis also gets a FreeCAD post-processing pipeline named
-`suanPan_results_Fields` on the first run. Select the pipeline and choose the token in
-**View → Field**. The first requested scalar is selected by default. The native mechanical
-result stores these values under **NodeData**, using FreeCAD's `Peeq` for `PEEQ`.
+All formulations support motion and stress tensor output. All except `CP3` and `CP4` support
+the total strain tensor. The remaining fields require membrane or solid elements. Elastic
+strain outputs require linear elastic, bilinear J2 or CDP materials. Plasticity outputs require
+bilinear J2 or CDP. Damage requires CDP. Every contributing material and formulation must
+support the selection.
 
-suanPan computes these scalars at material points before extrapolating them to nodes.
-Consequently, `MISES` can differ from FreeCAD's von Mises stress computed from nodal stress.
-Damage values can slightly exceed the material-point bounds during extrapolation. The importer
-preserves the solver values without clipping. Every contributing material and formulation
-must support the selected fields.
+When you request fields beyond `U`, `S` and `E`, the analysis also gets a FreeCAD post-processing
+pipeline named `suanPan_results_Fields` on the first run. Select the pipeline and choose
+**View → Field**. Velocity and acceleration are vectors. Elastic and plastic strain components
+are separate fields such as `EEXX` and `PEXZ`. Principal values use suffixes 1, 2 and 3 in
+ascending order at the material point, so `SP3` represents the largest principal stress.
+The native mechanical result also stores these values under **NodeData**, using FreeCAD's
+`Peeq` for `PEEQ`.
+
+suanPan computes material quantities before extrapolating them to nodes. Consequently,
+`MISES` can differ from FreeCAD's von Mises stress computed from nodal stress. The solver
+sets `YF` to one when any material history value is nonzero and zero otherwise. Extrapolation
+and nodal averaging can produce fractional flags and damage values slightly outside the
+material-point bounds. The importer preserves these values without clipping.
 
 ### Run directories
 
@@ -644,8 +655,8 @@ Current limitations:
 - stress and strain use a shared block for one material region and material-grouped blocks for
   several material regions; when blocks disagree, `RecoveredField.block_values[node_id]` retains
   the values by block ID and `values` omits that node. FreeCAD skips the whole discontinuous
-  stress or strain field and reports a warning. Conflicting displacements or scalar values
-  prevent publication;
+  stress or strain field and reports a warning. Conflicting values in motion or
+  additional material fields prevent publication;
 - a model that constrains every active degree of freedom while carrying load or nonzero prescribed
   displacements is reported with a warning; leave at least one free degree of freedom and verify
   the exported field;

@@ -19,7 +19,7 @@ from ...framework.diagnostics import DiagnosticBag
 from ...framework.execution.protocol import read_manifest
 from ...framework.model import source_mesh_fingerprint
 from ...framework.results.model import ModalMode, ModalResult, RecoveredResult
-from ...framework.units import PRESSURE
+from ...framework.units import LENGTH, PRESSURE, TIME
 from .extract import extract_snapshot
 
 __all__ = ["FreeCADPublisher", "PublicationError"]
@@ -53,7 +53,6 @@ class FreeCADPublisher:
         """Validate the mesh fingerprint and create the result objects."""
         fem_mesh, node_index = self._publication_mesh(workspace, recovered.fingerprint)
         result_set = _result_set(recovered, node_index)
-        scalars = _scalar_fields(recovered, node_index)
         base = self._unique_name()
         created: list[object] = []
         try:
@@ -71,23 +70,13 @@ class FreeCADPublisher:
             if result_obj.NodeStressXX:
                 result_obj = resulttools.add_von_mises(result_obj)
                 result_obj = resulttools.add_principal_stress_std(result_obj)
-            for key, values in scalars.items():
-                prop = "Peeq" if key == "PEEQ" else key
-                if prop not in result_obj.PropertiesList:
-                    result_obj.addProperty(
-                        "App::PropertyFloatList",
-                        prop,
-                        "NodeData",
-                        CATALOG.output(key).description,
-                        True,
-                    )
-                setattr(result_obj, prop, [values[node] for node in result_obj.NodeNumbers])
+            arrays = _publish_fields(result_obj, recovered, node_index)
             resulttools.fill_femresult_stats(result_obj)
             result_obj.recompute()
-            if scalars:
+            if arrays:
                 pipeline = self.document.addObject("Fem::FemPostPipeline", f"{base}_Fields")
                 created.append(pipeline)
-                _populate_pipeline(pipeline, result_obj, scalars)
+                _populate_pipeline(pipeline, result_obj, arrays)
                 self.analysis.addObject(pipeline)
         except Exception:
             self._discard(created)
@@ -287,49 +276,75 @@ def _result_set(
     return result
 
 
-def _scalar_fields(
-    recovered: RecoveredResult, node_index: Sequence[tuple[str, int]]
-) -> dict[str, dict[int, float]]:
-    """Convert scalar snapshots to FreeCAD units and index them by mesh node number."""
-    scalars = {}
+def _publish_fields(
+    result: object, recovered: RecoveredResult, node_index: Sequence[tuple[str, int]]
+) -> dict[str, str]:
+    """Store additional fields in node order and map pipeline names to result properties."""
+    nodes = {host: node for node, host in node_index}
+    ordered = [nodes[host] for host in result.NodeNumbers]
+    arrays = {}
     for key, field in recovered.fields.items():
-        declaration = CATALOG.output(key)
-        if declaration.component_count != 1:
+        if key in {"U", "S", "E"}:
             continue
-        scale = _MPA_PER_PA if declaration.dimension == PRESSURE else 1.0
-        values = {}
-        for node, host in node_index:
+        declaration = CATALOG.output(key)
+        values = []
+        for node in ordered:
             value = field.values.get(node)
-            if value is None or len(value) != 1 or not math.isfinite(value[0]):
+            if (
+                value is None
+                or len(value) != declaration.component_count
+                or not all(map(math.isfinite, value))
+            ):
                 raise PublicationError(f"missing or invalid {key} at node {node!r}")
-            values[host] = value[0] * scale
-        scalars[key] = values
-    return scalars
+            values.append(value)
+        if declaration.dimension in (LENGTH / TIME, LENGTH / TIME**2):
+            result.addProperty(
+                "App::PropertyVectorList", key, "NodeData", declaration.description, True
+            )
+            setattr(result, key, [FreeCAD.Vector(*(x * _MM_PER_M for x in v)) for v in values])
+            arrays[key] = key
+            continue
+        # Expose tensor components and principal values separately so that FreeCAD
+        # does not interpret three principal values as a spatial vector.
+        scale = _MPA_PER_PA if declaration.dimension == PRESSURE else 1.0
+        for index, name in enumerate(declaration.components):
+            prop = "Peeq" if name == "PEEQ" else name
+            if prop not in result.PropertiesList:
+                result.addProperty(
+                    "App::PropertyFloatList", prop, "NodeData", declaration.description, True
+                )
+            setattr(result, prop, [value[index] * scale for value in values])
+            arrays[name] = prop
+    return arrays
 
 
-def _populate_pipeline(
-    pipeline: object, result: object, scalars: Mapping[str, Mapping[int, float]]
-) -> None:
+def _populate_pipeline(pipeline: object, result: object, arrays: Mapping[str, str]) -> None:
     """Expose extra point arrays that FreeCAD's mechanical result loader omits."""
     pipeline.load(result)
     grid = pipeline.Data
     points = grid.GetPointData()
     # FreeCAD's FEM loader addresses points by node number minus one, including gaps.
-    for key, values in scalars.items():
+    nodes = result.NodeNumbers
+    for key, prop in arrays.items():
+        vector = result.getTypeIdOfProperty(prop) == "App::PropertyVectorList"
         array = points.GetArray("Displacement").NewInstance()
         array.SetName(key)
+        array.SetNumberOfComponents(3 if vector else 1)
         array.SetNumberOfTuples(grid.GetNumberOfPoints())
         array.Fill(math.nan)
-        for node, value in values.items():
+        for node, value in zip(nodes, getattr(result, prop), strict=True):
             if not 1 <= node <= grid.GetNumberOfPoints():
                 raise PublicationError(f"invalid pipeline node number {node}")
-            array.SetValue(node - 1, value)
+            if vector:
+                array.SetTuple3(node - 1, value.x, value.y, value.z)
+            else:
+                array.SetValue(node - 1, value)
         points.AddArray(array)
     pipeline.Data = grid
     if FreeCAD.GuiUp:
         view = pipeline.ViewObject
         view.DisplayMode = "Surface"
-        default = next(iter(scalars))
+        default = next(iter(arrays))
         if default in view.getEnumerationsOfProperty("Field"):
             view.Field = default
 

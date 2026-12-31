@@ -264,13 +264,16 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def _add_page(self, key: str, title: str) -> tuple[QtWidgets.QWidget, QtWidgets.QFormLayout]:
+    def _add_page(
+        self, key: str, title: str, *, expand: bool = False
+    ) -> tuple[QtWidgets.QWidget, QtWidgets.QFormLayout]:
         page = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(page)
         form = QtWidgets.QFormLayout()
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         layout.addLayout(form)
-        layout.addStretch(1)
+        if not expand:
+            layout.addStretch(1)
         self._tabs[key] = page
         self.tabs.addTab(page, title)
         return page, form
@@ -445,7 +448,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         form.addRow(hint)
 
     def _build_output_page(self) -> None:
-        _page, form = self._add_page("output", "Execution and output")
+        _page, form = self._add_page("output", "Execution and output", expand=True)
         executable = QtWidgets.QWidget()
         executable_layout = QtWidgets.QHBoxLayout(executable)
         executable_layout.setContentsMargins(0, 0, 0, 0)
@@ -472,7 +475,8 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
             font = header.font()
             font.setBold(True)
             header.setFont(font)
-            header.setBackground(self.output.palette().alternateBase())
+            header.setBackground(self.output.palette().button())
+            header.setForeground(self.output.palette().buttonText())
             header.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
             self.output.setSpan(row, 0, 1, 3)
             self.output.setItem(row, 0, header)

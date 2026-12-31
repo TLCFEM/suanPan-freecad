@@ -2822,12 +2822,42 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
                 )
                 for token, scale in (("PEEQ", 0.001), ("MISES", 1e6), ("DC", 0.1))
             }
-            enriched = replace(recovered, fields={**fields, **scalars})
+            from suanpan_fem.catalog.registry import CATALOG
+
+            components = {
+                "SP": (-2e6, 0.0, 3e6),
+                "EE": (0.01, 0.02, 0.03, 0.04, 0.05, 0.06),
+                "PEP": (-0.1, 0.0, 0.1),
+                "V": (0.001, -0.002, 0.003),
+                "A": (0.004, 0.005, -0.006),
+            }
+            extra = {
+                key: replace(
+                    fields["U"],
+                    key=key,
+                    components=CATALOG.output(key).components,
+                    values={str(node): value for node in tags},
+                )
+                for key, value in components.items()
+            }
+            enriched = replace(recovered, fields={**fields, **scalars, **extra})
             first = publisher.publish(enriched, _Workspace(manifest_path))
             _check(list(first.Peeq) == [node * 0.001 for node in tags], "native Peeq mismatch")
             _check(list(first.MISES) == tags, "scalar stress must be in MPa")
             pipeline = document.getObject(first.Name + "_Fields")
             name = pipeline.Name
+            data = pipeline.Data.GetPointData()
+            for key, expected_value in (
+                ("SP1", -2.0),
+                ("SP3", 3.0),
+                ("EEXZ", 0.05),
+                ("EEYZ", 0.06),
+                ("PEP1", -0.1),
+            ):
+                _check(getattr(first, key)[0] == expected_value, f"invalid {key} property")
+                _check(data.GetArray(key).GetTuple1(0) == expected_value, f"invalid {key} scalar")
+            for key, vector in (("V", (1.0, -2.0, 3.0)), ("A", (4.0, 5.0, -6.0))):
+                _check(data.GetArray(key).GetTuple3(0) == vector, f"invalid {key} vector")
             for token in scalars:
                 array = pipeline.Data.GetPointData().GetArray(token)
                 prop = "Peeq" if token == "PEEQ" else token

@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6 import QtWidgets
 
 from ..catalog.analysis import ANALYSIS_TYPES
+from ..catalog.convergers import CONVERGER_TYPES, CONVERGERS, DEFAULT_CONVERGER
 from ..catalog.formulations import FORMULATIONS
 from ..catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES, INTEGRATORS
 from ..framework.fields import ValueType
@@ -39,6 +40,7 @@ _DEFAULTS: dict[str, object] = {
     "MaxSubsteps": 1000,
     "SparseMatrix": False,
     "SymmetricMatrix": False,
+    "ConvergerType": DEFAULT_CONVERGER,
     "ConvergenceTolerance": 1.0e-10,
     "MaxIterations": 20,
     "ConvergerPrint": True,
@@ -377,9 +379,18 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
 
     def _build_convergence_page(self) -> None:
         _page, form = self._add_page("convergence", "Convergence")
+        self.converger_type = _choice(CONVERGER_TYPES)
+        self.converger_type.setToolTip("Scalar convergence test used between iterations")
+        self.converger_type.currentIndexChanged.connect(self._converger_changed)
+        form.addRow("Converger type", self.converger_type)
+
+        self.converger_description = QtWidgets.QLabel()
+        self.converger_description.setWordWrap(True)
+        form.addRow(self.converger_description)
+
         self.convergence_tolerance = _text_field(
             _DEFAULTS["ConvergenceTolerance"],
-            "Relative incremental displacement convergence tolerance",
+            "Convergence test tolerance",
         )
         form.addRow("Tolerance", self.convergence_tolerance)
         self.max_iterations = _text_field(
@@ -390,6 +401,12 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         self.converger_print = QtWidgets.QCheckBox("Print convergence for every iteration")
         self.converger_print.setToolTip("Print convergence information for every iteration")
         form.addRow("Print iterations", self.converger_print)
+
+        hint = QtWidgets.QLabel(
+            "Logic convergers that combine several converger tags are not supported here."
+        )
+        hint.setWordWrap(True)
+        form.addRow(hint)
 
     def _build_dynamic_page(self) -> None:
         _page, form = self._add_page("dynamic", "Dynamic")
@@ -475,6 +492,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         self.fixed_step_size.setChecked(bool(value("FixedStepSize")))
         self.sparse_matrix.setChecked(bool(value("SparseMatrix")))
         self.symmetric_matrix.setChecked(bool(value("SymmetricMatrix")))
+        _set_choice(self.converger_type, value("ConvergerType"))
         self.converger_print.setChecked(bool(value("ConvergerPrint")))
         _set_choice(self.integrator, value("Integrator"))
         self.integrator_parameters_editor.set_parameters(value("IntegratorParameters"))
@@ -482,6 +500,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         self.executable.setText(str(value("Executable") or ""))
         _set_choice(self.output, value("Output"))
         self.keep_results.setChecked(bool(value("KeepResults")))
+        self._converger_changed()
         self._integrator_changed()
 
     def _browse_executable(self) -> None:
@@ -512,6 +531,22 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
                 self.tabs.setTabVisible(index, visible[key])
             else:
                 self.tabs.setTabEnabled(index, visible[key])
+
+    def _converger_changed(self, _index: int = -1) -> None:
+        key = str(self.converger_type.currentData() or self.converger_type.currentText())
+        definition = CONVERGERS.get(key)
+        if definition is None:
+            self.converger_description.setText(f"Unknown converger type {key!r}.")
+            self.convergence_tolerance.setEnabled(False)
+            return
+        uses_tolerance = definition.has_tolerance
+        self.converger_description.setText(definition.description)
+        self.convergence_tolerance.setEnabled(uses_tolerance)
+        self.convergence_tolerance.setToolTip(
+            "Convergence test tolerance"
+            if uses_tolerance
+            else "FixedNumber converges by iteration count and does not use a tolerance"
+        )
 
     def _integrator_changed(self, _index: int = -1) -> None:
         key = str(self.integrator.currentData() or self.integrator.currentText())
@@ -582,6 +617,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
             "MaxSubsteps": max_substeps,
             "SparseMatrix": self.sparse_matrix.isChecked(),
             "SymmetricMatrix": self.symmetric_matrix.isChecked(),
+            "ConvergerType": str(self.converger_type.currentData()),
             "ConvergenceTolerance": tolerance,
             "MaxIterations": max_iterations,
             "ConvergerPrint": self.converger_print.isChecked(),

@@ -249,6 +249,10 @@ def _check_solver_properties() -> None:
         _check(solver.MaxSubsteps == 1000, "unexpected default MaxSubsteps")
         _check(solver.SparseMatrix is False, "SparseMatrix must default to dense storage")
         _check(solver.SymmetricMatrix is False, "SymmetricMatrix must default to asymmetric")
+        _check(
+            solver.ConvergerType == "RelIncreDisp",
+            "ConvergerType must default to RelIncreDisp",
+        )
         _check(solver.ConvergenceTolerance == 1.0e-10, "unexpected convergence tolerance")
         _check(solver.MaxIterations == 20, "unexpected default MaxIterations")
         _check(solver.EigenModeCount == 4, "EigenModeCount must default to four modes")
@@ -273,6 +277,7 @@ def _check_solver_properties() -> None:
             "MaxSubsteps": "Step control",
             "SparseMatrix": "Linear solver",
             "SymmetricMatrix": "Linear solver",
+            "ConvergerType": "Convergence",
             "ConvergenceTolerance": "Convergence",
             "MaxIterations": "Convergence",
             "ConvergerPrint": "Convergence",
@@ -326,6 +331,7 @@ def _check_solver_properties() -> None:
         step_and_convergence = (
             "StepTime",
             "FixedStepSize",
+            "ConvergerType",
             "ConvergenceTolerance",
             "MaxIterations",
         )
@@ -339,6 +345,16 @@ def _check_solver_properties() -> None:
             hidden(*procedure_only) == set(procedure_only),
             "returning to static must hide procedure-specific settings again",
         )
+        solver.ConvergerType = "FixedNumber"
+        _check(
+            hidden("ConvergenceTolerance") == {"ConvergenceTolerance"},
+            "FixedNumber must hide the unused convergence tolerance",
+        )
+        solver.ConvergerType = "RelIncreDisp"
+        _check(
+            hidden("ConvergenceTolerance") == set(),
+            "scalar convergers must expose the convergence tolerance",
+        )
 
     finally:
         FreeCAD.closeDocument(document.Name)
@@ -347,6 +363,8 @@ def _check_solver_properties() -> None:
 def _check_analysis_configuration() -> None:
     import FreeCAD
     from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
     from suanpan_fem.framework.units import TIME
 
     document, analysis = _volume_document("hexa20")
@@ -360,6 +378,7 @@ def _check_analysis_configuration() -> None:
         solver.MaxSubsteps = 250
         solver.SparseMatrix = False
         solver.SymmetricMatrix = True
+        solver.ConvergerType = "AbsIncreEnergy"
         solver.ConvergenceTolerance = 1.0e-8
         solver.MaxIterations = 12
         solver.ConvergerPrint = False
@@ -388,11 +407,38 @@ def _check_analysis_configuration() -> None:
         _check(controls["band_mat"] is True, "dense storage must assume banded storage")
         _check(controls["symm_mat"] is True, "symmetric storage was not selected")
         _check(
+            controls["converger"]["type"] == "AbsIncreEnergy",
+            "ConvergerType was not extracted",
+        )
+        _check(
             controls["converger"]["tolerance"] == 1.0e-8,
             "convergence tolerance was not extracted",
         )
         _check(controls["converger"]["iteration"] == 12, "MaxIterations was not extracted")
         _check(controls["converger"]["print_flag"] == 0, "ConvergerPrint was not extracted")
+        compilation = compile_snapshot(snapshot, CATALOG)
+        _check(
+            "converger AbsIncreEnergy 1 1e-08 12 0" in compilation.deck.splitlines(),
+            "selected converger type was not emitted",
+        )
+
+        solver.ConvergerType = "FixedNumber"
+        solver.MaxIterations = 7
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            not any(item.severity == "error" for item in diagnostics),
+            "fixed-number converger extraction raised errors",
+        )
+        converger = snapshot.analysis.controls["converger"]
+        _check(converger["type"] == "FixedNumber", "FixedNumber type was not extracted")
+        _check("tolerance" not in converger, "FixedNumber must not extract a tolerance")
+        _check(converger["iteration"] == 7, "FixedNumber iteration limit was not extracted")
+        compilation = compile_snapshot(snapshot, CATALOG)
+        _check(
+            "converger FixedNumber 1 7 0" in compilation.deck.splitlines(),
+            "FixedNumber command was not emitted without a tolerance",
+        )
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -2558,6 +2604,20 @@ def _check_analysis_settings_dialog() -> None:
         )
         _check(dialog.step_time.text() == "1", "dialog did not load the step time")
         _check(
+            dialog.converger_type.currentData() == "RelIncreDisp",
+            "dialog did not load the default converger type",
+        )
+        dialog.converger_type.setCurrentIndex(dialog.converger_type.findData("FixedNumber"))
+        _check(
+            not dialog.convergence_tolerance.isEnabled(),
+            "FixedNumber must disable the tolerance field",
+        )
+        dialog.converger_type.setCurrentIndex(dialog.converger_type.findData("AbsDisp"))
+        _check(
+            dialog.convergence_tolerance.isEnabled(),
+            "scalar convergers must enable the tolerance field",
+        )
+        _check(
             not dialog.tabs.isTabVisible(dialog.tabs.indexOf(dialog._tabs["dynamic"])),
             "static analysis exposed the dynamic tab",
         )
@@ -2605,6 +2665,7 @@ def _check_analysis_settings_dialog() -> None:
         _check(solver.MaxSubsteps == 50, "dialog did not store MaxSubsteps")
         _check(solver.SparseMatrix is True, "dialog did not store SparseMatrix")
         _check(solver.SymmetricMatrix is True, "dialog did not store SymmetricMatrix")
+        _check(solver.ConvergerType == "AbsDisp", "dialog did not store ConvergerType")
         _check(
             dict(solver.IntegratorParameters) == {"alpha": "0.3", "beta": "0.6"},
             "dialog did not store IntegratorParameters",

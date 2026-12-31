@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from suanpan_fem.catalog.convergers import CONVERGERS
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.framework.compiler import compile_snapshot
 from suanpan_fem.framework.diagnostics import DiagnosticError
@@ -218,6 +219,65 @@ def test_analysis_configuration_rejects_unknown_control_fields() -> None:
     )
     with pytest.raises(DiagnosticError) as info:
         compile_snapshot(snapshot, CATALOG)
+    assert "lower.control.value" in {item.code for item in info.value.diagnostics}
+
+
+def test_analysis_configuration_converger_type_variants() -> None:
+    base = hexa8_snapshot()
+    for key, definition in CONVERGERS.items():
+        values: dict[str, object] = {"type": key, "iteration": 15, "print_flag": 0}
+        if definition.has_tolerance:
+            values["tolerance"] = 1.0e-8
+        snapshot = replace(
+            base,
+            analysis=replace(base.analysis, controls={"converger": values}),
+        )
+        result = compile_snapshot(snapshot, CATALOG)
+        expected = (
+            f"converger {key} 1 1e-08 15 0"
+            if definition.has_tolerance
+            else f"converger {key} 1 15 0"
+        )
+        assert expected in result.deck.splitlines()
+        manifest_control = result.manifest["analysis"]["controls"]["converger"]
+        assert manifest_control["type"] == key
+        assert manifest_control["iteration"] == 15
+        assert manifest_control["print_flag"] == 0
+        if definition.has_tolerance:
+            assert manifest_control["tolerance"] == 1.0e-8
+        else:
+            assert "tolerance" not in manifest_control
+
+
+def test_analysis_configuration_rejects_unknown_or_mismatched_converger() -> None:
+    base = hexa8_snapshot()
+    unknown = replace(
+        base,
+        analysis=replace(
+            base.analysis,
+            controls={"converger": {"type": "LogicAND", "iteration": 15, "print_flag": 0}},
+        ),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(unknown, CATALOG)
+    assert "lower.control.invalid" in {item.code for item in info.value.diagnostics}
+
+    mismatched = replace(
+        base,
+        analysis=replace(
+            base.analysis,
+            controls={
+                "converger": {
+                    "type": "FixedNumber",
+                    "tolerance": 1.0e-8,
+                    "iteration": 15,
+                    "print_flag": 0,
+                }
+            },
+        ),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(mismatched, CATALOG)
     assert "lower.control.value" in {item.code for item in info.value.diagnostics}
 
 

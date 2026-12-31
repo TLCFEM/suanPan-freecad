@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from ..framework.fields import CommandDefinition, FieldDefinition, ValueType, non_negative, positive
+from ..framework.fields import CommandDefinition, FieldDefinition, ValueType, positive
 from ..framework.units import TIME, Quantity
 from .commands import (
     RECORDER_MODAL_COMMAND,
@@ -22,6 +22,7 @@ from .commands import (
     STEP_FREQUENCY_COMMAND,
     STEP_STATIC_COMMAND,
 )
+from .convergers import CONVERGERS, DEFAULT_CONVERGER
 from .integrators import DEFAULT_INTEGRATOR
 
 __all__ = [
@@ -93,11 +94,21 @@ class ControlDefinition:
     group: ControlGroup = ControlGroup.STEP
     value_field: str | None = None
     description: str = ""
+    variants: Mapping[str, CommandDefinition] = field(default_factory=dict)
+    variant_field: str | None = None
 
     @property
     def field_names(self) -> tuple[str, ...]:
-        """Return the solver fields controlled by this definition, excluding the tag."""
+        """Return the default command fields controlled by this definition, excluding the tag."""
         return tuple(name for name in self.command.field_names if name != "tag")
+
+    def command_for(self, selector: object) -> CommandDefinition | None:
+        """Return the command selected by *selector*, or the fixed command without variants."""
+        if self.variant_field is None:
+            return self.command
+        if not isinstance(selector, str):
+            return None
+        return self.variants.get(selector)
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,20 +266,17 @@ SYMMETRIC_STORAGE = _storage_control(
 
 CONVERGER = ControlDefinition(
     key="converger",
-    command=CommandDefinition(
-        key="analysis.converger",
-        tokens=("converger", "RelIncreDisp"),
-        tag_namespace="converger",
-        fields=(
-            FieldDefinition("tag", ValueType.INTEGER),
-            FieldDefinition("tolerance", ValueType.REAL, validators=(positive,)),
-            FieldDefinition("iteration", ValueType.INTEGER, validators=(positive,)),
-            FieldDefinition("print_flag", ValueType.INTEGER, validators=(non_negative,)),
-        ),
-    ),
-    default={"tolerance": 1.0e-10, "iteration": 20, "print_flag": 1},
+    command=CONVERGERS[DEFAULT_CONVERGER].command,
+    default={
+        "type": DEFAULT_CONVERGER,
+        "tolerance": 1.0e-10,
+        "iteration": 20,
+        "print_flag": 1,
+    },
     group=ControlGroup.CONVERGENCE,
-    description="Relative incremental displacement convergence test",
+    description="Scalar convergence test selected by converger type",
+    variants={key: definition.command for key, definition in CONVERGERS.items()},
+    variant_field="type",
 )
 
 STORAGE_FORMATS = ("sparse", "dense")

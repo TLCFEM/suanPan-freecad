@@ -174,9 +174,16 @@ analysis. The same values are persisted as solver properties grouped by workflow
 | `MaxSubsteps` | `set max_iteration` | `1000` |
 | `SparseMatrix` | `set sparse_mat` / `set band_mat` | off (dense banded) |
 | `SymmetricMatrix` | `set symm_mat` | off (asymmetric) |
-| `ConvergenceTolerance` | `converger RelIncreDisp` tolerance | `1e-10` |
-| `MaxIterations` | `converger RelIncreDisp` iteration limit | `20` |
-| `ConvergerPrint` | `converger RelIncreDisp` print flag | on |
+| `ConvergerType` | `converger <type>` scalar convergence test | `RelIncreDisp` |
+| `ConvergenceTolerance` | `converger <type>` tolerance (not used by `FixedNumber`) | `1e-10` |
+| `MaxIterations` | `converger <type>` iteration limit | `20` |
+| `ConvergerPrint` | `converger <type>` print flag | on |
+
+The `ConvergerType` property selects one scalar suanPan convergence test: `AbsResidual`,
+`RelResidual`, `AbsIncreDisp`, `RelIncreDisp`, `AbsIncreAcc`, `RelIncreAcc`, `AbsDisp`,
+`RelDisp`, `AbsError`, `RelError`, `AbsIncreEnergy`, `RelIncreEnergy`, or `FixedNumber`.
+`FixedNumber` takes only the iteration limit and print flag, so its emitted command has no
+tolerance argument. Logic convergers that combine several converger tags are not supported.
 
 Step time and step sizes are time quantities in seconds. An initial or maximum step size of zero
 follows `StepTime`, so changing the step period keeps the step a single increment until smaller

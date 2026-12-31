@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from ..framework.diagnostics import Diagnostic, DiagnosticBag
 from ..framework.fields import CommandDefinition, ValueType
 from ..framework.units import TIME
-from .analysis import ANALYSES, AnalysisDefinition, AnalysisKind
+from .analysis import ANALYSES, AnalysisDefinition, AnalysisKind, ControlDefinition
 from .commands import AMPLITUDE_TABULAR, NODE_COMMAND, PLOT_SAVE_COMMAND
 from .conditions import CONDITIONS, ConditionDefinition, dof_name, dof_token
 from .constraints import CONSTRAINTS, ConstraintDefinition
+from .convergers import CONVERGERS, ConvergerDefinition
 from .formulations import FORMULATIONS, FormulationDefinition, default_formulation
 from .integrators import INTEGRATORS, IntegratorDefinition
 from .materials import MATERIALS, MaterialLawDefinition
@@ -50,6 +51,7 @@ class CapabilityCatalog:
     orientations: Mapping[str, OrientationDefinition]
     conditions: Mapping[str, ConditionDefinition]
     constraints: Mapping[str, ConstraintDefinition]
+    convergers: Mapping[str, ConvergerDefinition]
     integrators: Mapping[str, IntegratorDefinition]
     analyses: Mapping[str, AnalysisDefinition]
     outputs: Mapping[str, OutputDefinition]
@@ -85,6 +87,10 @@ class CapabilityCatalog:
     def constraint(self, key: str) -> ConstraintDefinition:
         """Return a generic constraint declaration."""
         return self.constraints[key]
+
+    def converger(self, key: str) -> ConvergerDefinition:
+        """Return a scalar converger declaration."""
+        return self.convergers[key]
 
     def integrator(self, key: str) -> IntegratorDefinition:
         """Return an integrator declaration."""
@@ -137,6 +143,7 @@ class CapabilityCatalog:
         self._validate_orientations(bag)
         self._validate_conditions(bag)
         self._validate_constraints(bag)
+        self._validate_convergers(bag)
         self._validate_integrators(bag)
         self._validate_analyses(bag)
         self._validate_outputs(bag)
@@ -404,6 +411,39 @@ class CapabilityCatalog:
                         f"constraint {key!r} term field {field_key!r} is not a command field",
                     )
 
+    def _validate_convergers(self, bag: DiagnosticBag) -> None:
+        for key, converger in self.convergers.items():
+            if key != converger.key:
+                bag.error(
+                    "catalog.converger.key",
+                    f"converger registered as {key!r} declares {converger.key!r}",
+                )
+            if converger.command.tag_namespace != "converger":
+                bag.error(
+                    "catalog.converger.namespace",
+                    f"converger {key!r} command {converger.command.key!r} does not use the "
+                    "converger tag namespace",
+                )
+            if "tag" not in converger.command.field_names:
+                bag.error(
+                    "catalog.converger.tag",
+                    f"converger {key!r} command {converger.command.key!r} has no tag field",
+                )
+            if len(converger.command.tokens) < 2 or converger.command.tokens[0] != "converger":
+                bag.error(
+                    "catalog.converger.command",
+                    f"converger {key!r} command {converger.command.key!r} must start with "
+                    "'converger' and a solver type token",
+                )
+            seen: set[str] = set()
+            for declaration in converger.command.fields:
+                if declaration.key in seen:
+                    bag.error(
+                        "catalog.converger.field",
+                        f"converger {key!r} repeats field {declaration.key!r}",
+                    )
+                seen.add(declaration.key)
+
     def _validate_integrators(self, bag: DiagnosticBag) -> None:
         for key, integrator in self.integrators.items():
             if key != integrator.key:
@@ -470,26 +510,86 @@ class CapabilityCatalog:
                         f"analysis {key!r} repeats control {control.key!r}",
                     )
                 seen_controls.add(control.key)
-                field_names = set(control.command.field_names)
-                for default_key in control.default:
-                    if default_key not in field_names:
-                        bag.error(
-                            "catalog.analysis.control_field",
-                            f"analysis {key!r} control {control.key!r} declares default "
-                            f"field {default_key!r} that is not a command field",
-                        )
-                if control.value_field is not None and control.value_field not in field_names:
+                self._validate_analysis_control(key, control, bag)
+
+    def _validate_analysis_control(
+        self, key: str, control: ControlDefinition, bag: DiagnosticBag
+    ) -> None:
+        if control.variant_field is None:
+            if control.variants:
+                bag.error(
+                    "catalog.analysis.control_variant",
+                    f"analysis {key!r} control {control.key!r} declares variants without a "
+                    "variant selector field",
+                )
+            selected_command = control.command
+        else:
+            if not control.variants:
+                bag.error(
+                    "catalog.analysis.control_variant",
+                    f"analysis {key!r} control {control.key!r} declares a variant selector "
+                    "without variant commands",
+                )
+            selected_key = control.default.get(control.variant_field)
+            if selected_key is None:
+                bag.error(
+                    "catalog.analysis.control_variant",
+                    f"analysis {key!r} control {control.key!r} has no default "
+                    f"{control.variant_field!r} variant selector",
+                )
+                selected_command = control.command
+            elif selected_key not in control.variants:
+                bag.error(
+                    "catalog.analysis.control_variant",
+                    f"analysis {key!r} control {control.key!r} selects unknown default "
+                    f"variant {selected_key!r}",
+                )
+                selected_command = control.command
+            else:
+                selected_command = control.variants[selected_key]
+                if selected_command != control.command:
                     bag.error(
-                        "catalog.analysis.control_field",
-                        f"analysis {key!r} control {control.key!r} declares value field "
-                        f"{control.value_field!r} that is not a command field",
+                        "catalog.analysis.control_variant",
+                        f"analysis {key!r} control {control.key!r} default variant command "
+                        f"does not match its declared command {control.command.key!r}",
                     )
-                if control.command.tag_namespace is not None and "tag" not in field_names:
+            for variant_key, variant_command in control.variants.items():
+                if not isinstance(variant_key, str) or not variant_key:
                     bag.error(
-                        "catalog.analysis.control_tag",
-                        f"analysis {key!r} control {control.key!r} uses tag namespace "
-                        f"{control.command.tag_namespace!r} without a tag field",
+                        "catalog.analysis.control_variant",
+                        f"analysis {key!r} control {control.key!r} has an invalid variant key",
                     )
+                if variant_command.tag_namespace != control.command.tag_namespace:
+                    bag.error(
+                        "catalog.analysis.control_variant",
+                        f"analysis {key!r} control {control.key!r} variant {variant_key!r} "
+                        "uses a different tag namespace",
+                    )
+
+        field_names = set(selected_command.field_names)
+        for default_key in control.default:
+            if default_key == control.variant_field:
+                continue
+            if default_key not in field_names:
+                bag.error(
+                    "catalog.analysis.control_field",
+                    f"analysis {key!r} control {control.key!r} declares default "
+                    f"field {default_key!r} that is not a command field",
+                )
+        if control.value_field is not None and control.value_field not in field_names:
+            bag.error(
+                "catalog.analysis.control_field",
+                f"analysis {key!r} control {control.key!r} declares value field "
+                f"{control.value_field!r} that is not a command field",
+            )
+        commands = tuple(control.variants.values()) if control.variants else (control.command,)
+        for command in commands:
+            if command.tag_namespace is not None and "tag" not in command.field_names:
+                bag.error(
+                    "catalog.analysis.control_tag",
+                    f"analysis {key!r} control {control.key!r} uses tag namespace "
+                    f"{command.tag_namespace!r} without a tag field",
+                )
 
     def _validate_analysis_step(
         self, key: str, analysis: AnalysisDefinition, bag: DiagnosticBag
@@ -678,6 +778,15 @@ class CapabilityCatalog:
                     f"{parameters}\n"
                 ).encode()
             )
+        for key in sorted(self.convergers):
+            converger = self.convergers[key]
+            fields = ",".join(
+                f"{field.key}={field.value_type}:{field.required}"
+                for field in converger.command.fields
+            )
+            digest.update(
+                (f"V|{key}|{converger.solver_token}|{converger.command.key}|{fields}\n").encode()
+            )
         for key in sorted(self.integrators):
             integrator = self.integrators[key]
             parameters = ",".join(
@@ -702,7 +811,8 @@ class CapabilityCatalog:
         for key in sorted(self.analyses):
             analysis = self.analyses[key]
             control_keys = ",".join(
-                f"{control.key}={control.command.key}:{tuple(sorted(control.default))}"
+                f"{control.key}={control.command.key}:{tuple(sorted(control.default))}:"
+                f"{control.variant_field}:{tuple(sorted(control.variants))}"
                 for control in analysis.controls
             )
             digest.update(
@@ -723,6 +833,7 @@ CATALOG = CapabilityCatalog(
     orientations=ORIENTATIONS,
     conditions=CONDITIONS,
     constraints=CONSTRAINTS,
+    convergers=CONVERGERS,
     integrators=INTEGRATORS,
     analyses=ANALYSES,
     outputs=OUTPUT_DEFINITIONS,

@@ -9,6 +9,7 @@ from femmesh import meshsetsgetter
 from femtools import femutils, membertools
 
 from ...catalog.analysis import ANALYSIS_PROCEDURES, storage_controls
+from ...catalog.convergers import CONVERGERS, DEFAULT_CONVERGER
 from ...catalog.formulations import FORMULATIONS, FormulationDefinition
 from ...catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATORS
 from ...framework.diagnostics import DiagnosticBag
@@ -401,19 +402,35 @@ def _analysis_controls(solver: object | None, step_time: Quantity) -> Mapping[st
                 symmetric=False if symmetric is None else bool(symmetric),
             )
         )
-    converger: dict[str, object] = {}
-    tolerance = getattr(solver, "ConvergenceTolerance", None)
-    if tolerance is not None:
-        converger["tolerance"] = float(tolerance)
+    raw_converger = getattr(solver, "ConvergerType", None)
+    converger_type = (
+        DEFAULT_CONVERGER if raw_converger is None else _resolve_converger_type(raw_converger)
+    )
+    converger: dict[str, object] = {"type": converger_type}
+    definition = CONVERGERS.get(converger_type)
+    if definition is None or definition.has_tolerance:
+        tolerance = getattr(solver, "ConvergenceTolerance", None)
+        if tolerance is not None:
+            converger["tolerance"] = float(tolerance)
     iterations = getattr(solver, "MaxIterations", None)
     if iterations is not None:
         converger["iteration"] = int(iterations)
     print_flag = getattr(solver, "ConvergerPrint", None)
     if print_flag is not None:
         converger["print_flag"] = 1 if print_flag else 0
-    if converger:
-        controls["converger"] = converger
+    controls["converger"] = converger
     return controls
+
+
+def _resolve_converger_type(raw: object) -> str:
+    token = str(raw)
+    if token in CONVERGERS:
+        return token
+    lowered = token.lower()
+    for key, definition in CONVERGERS.items():
+        if lowered in (key.lower(), definition.solver_token.lower()):
+            return key
+    return token
 
 
 def _step_parameters(solver: object | None) -> Mapping[str, object]:

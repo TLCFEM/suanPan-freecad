@@ -12,6 +12,11 @@ from suanpan_fem.catalog.analysis import (
     AnalysisKind,
     storage_controls,
 )
+from suanpan_fem.catalog.convergers import (
+    CONVERGER_TYPES,
+    CONVERGERS,
+    DEFAULT_CONVERGER,
+)
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.catalog.topology import HEXA20, QUAD8, TETRA4, TRIA6
 from suanpan_fem.framework.fields import REQUIRED, ValueType
@@ -195,6 +200,40 @@ def test_line_formulation_traits() -> None:
     assert CATALOG.orientation("beam_3d").nonlinear_command.tokens == ("orientation", "B3DC")
 
 
+def test_converger_catalog_covers_scalar_solver_types() -> None:
+    assert DEFAULT_CONVERGER == "RelIncreDisp"
+    assert CONVERGER_TYPES == (
+        "AbsResidual",
+        "RelResidual",
+        "AbsIncreDisp",
+        "RelIncreDisp",
+        "AbsIncreAcc",
+        "RelIncreAcc",
+        "AbsDisp",
+        "RelDisp",
+        "AbsError",
+        "RelError",
+        "AbsIncreEnergy",
+        "RelIncreEnergy",
+        "FixedNumber",
+    )
+    assert not any("Logic" in key for key in CONVERGERS)
+    for key, definition in CONVERGERS.items():
+        assert CATALOG.converger(key) is definition
+        assert definition.solver_token == key
+        assert definition.command.tokens == ("converger", key)
+        assert definition.has_tolerance is (key != "FixedNumber")
+        if key == "FixedNumber":
+            assert definition.command.field_names == ("tag", "iteration", "print_flag")
+        else:
+            assert definition.command.field_names == (
+                "tag",
+                "tolerance",
+                "iteration",
+                "print_flag",
+            )
+
+
 def test_analysis_configuration_catalog() -> None:
     analysis = CATALOG.analysis("linear_static")
     assert analysis.kind is AnalysisKind.STATIC
@@ -218,6 +257,9 @@ def test_analysis_configuration_catalog() -> None:
     } <= set(controls)
     assert controls["ini_step_size"].default["value"] == Quantity(1.0, TIME)
     assert controls["converger"].default["iteration"] == 20
+    assert controls["converger"].default["type"] == "RelIncreDisp"
+    assert controls["converger"].variant_field == "type"
+    assert set(controls["converger"].variants) == set(CONVERGERS)
     assert controls["sparse_mat"].default["value"] is False
     assert controls["band_mat"].default["value"] is True
     assert controls["symm_mat"].default["value"] is False

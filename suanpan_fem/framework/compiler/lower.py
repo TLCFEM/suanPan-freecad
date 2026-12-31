@@ -1078,16 +1078,36 @@ def _emit_analysis_commands(
     for control in declaration.controls:
         values = dict(control.default)
         raw = supplied.get(control.key)
+        command = control.command
+        if control.variant_field is not None:
+            selector = values.get(control.variant_field)
+            if isinstance(raw, Mapping) and control.variant_field in raw:
+                selector = raw[control.variant_field]
+            selected = control.command_for(selector)
+            if selected is None:
+                bag.error(
+                    "lower.control.invalid",
+                    f"control {control.key!r} selects unknown variant {selector!r}",
+                )
+                continue
+            command = selected
+            fields = set(command.field_names)
+            values = {
+                key: value
+                for key, value in values.items()
+                if key == control.variant_field or key in fields
+            }
+            values[control.variant_field] = selector
         if raw is not None:
-            problem = _apply_supplied_control(control, values, raw)
+            problem = _apply_supplied_control(control, command, values, raw)
             if problem is not None:
                 bag.error("lower.control.value", problem)
-        values = _materialize_control(control, values)
-        for problem in _validate_control_values(control, values):
+        values = _materialize_control(control, command, values)
+        for problem in _validate_control_values(command, values):
             bag.error("lower.control.invalid", problem)
-        if "tag" in control.command.field_names:
-            values["tag"] = TagRef(control.command.tag_namespace or "control", control.key)
-        emit(control.command, values)
+        if "tag" in command.field_names:
+            values["tag"] = TagRef(command.tag_namespace or "control", control.key)
+        emit(command, values)
         controls[control.key] = {key: value for key, value in values.items() if key != "tag"}
 
     for validator in declaration.validators:
@@ -1233,10 +1253,16 @@ def _step_parameter_values(
 
 
 def _apply_supplied_control(
-    control: ControlDefinition, values: dict[str, object], raw: object
+    control: ControlDefinition,
+    command: CommandDefinition,
+    values: dict[str, object],
+    raw: object,
 ) -> str | None:
     if isinstance(raw, Mapping):
-        unknown = set(raw) - set(control.field_names) - {"tag"}
+        allowed = set(command.field_names) | {"tag"}
+        if control.variant_field is not None:
+            allowed.add(control.variant_field)
+        unknown = set(raw) - allowed
         if unknown:
             return (
                 f"control {control.key!r} has unknown fields "
@@ -1244,37 +1270,41 @@ def _apply_supplied_control(
             )
         values.update({key: value for key, value in raw.items() if key != "tag"})
         return None
-    field = control.value_field or _single_control_field(control)
+    field = control.value_field or _single_control_field(command)
     if field is None:
         return f"control {control.key!r} requires a mapping of field values"
     values[field] = raw
     return None
 
 
-def _single_control_field(control: ControlDefinition) -> str | None:
-    names = control.field_names
+def _single_control_field(command: CommandDefinition) -> str | None:
+    names = tuple(name for name in command.field_names if name != "tag")
     return names[0] if len(names) == 1 else None
 
 
 def _materialize_control(
-    control: ControlDefinition, values: dict[str, object]
+    control: ControlDefinition,
+    command: CommandDefinition,
+    values: dict[str, object],
 ) -> dict[str, object]:
     result: dict[str, object] = {}
-    for declaration in control.command.fields:
+    for declaration in command.fields:
         if declaration.key == "tag":
             continue
         if declaration.key in values:
             result[declaration.key] = values[declaration.key]
         elif declaration.default is not None:
             result[declaration.key] = declaration.default
+    if control.variant_field is not None and control.variant_field in values:
+        result[control.variant_field] = values[control.variant_field]
     return result
 
 
 def _validate_control_values(
-    control: ControlDefinition, values: Mapping[str, object]
+    command: CommandDefinition, values: Mapping[str, object]
 ) -> tuple[str, ...]:
     problems: list[str] = []
-    for declaration in control.command.fields:
+    for declaration in command.fields:
         if declaration.key not in values:
             continue
         problems.extend(declaration.validate(values[declaration.key]))

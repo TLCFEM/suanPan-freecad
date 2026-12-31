@@ -7,12 +7,14 @@ from pathlib import Path
 from femsolver import run, solverbase
 
 from ...catalog.analysis import ANALYSIS_TYPES
+from ...catalog.convergers import CONVERGER_TYPES, CONVERGERS, DEFAULT_CONVERGER
 from ...catalog.formulations import FORMULATIONS
 from ...catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES
 from . import tasks
 
 __all__ = [
     "ANALYSIS_TYPES",
+    "CONVERGER_TYPES",
     "EIGEN_MODE_TYPES",
     "INTEGRATOR_TYPES",
     "LINE_BEHAVIORS",
@@ -51,7 +53,12 @@ _STEP_PROPERTIES = (
     "MaximumStepSize",
     "MaxSubsteps",
 )
-_CONVERGENCE_PROPERTIES = ("ConvergenceTolerance", "MaxIterations", "ConvergerPrint")
+_CONVERGENCE_PROPERTIES = (
+    "ConvergerType",
+    "ConvergenceTolerance",
+    "MaxIterations",
+    "ConvergerPrint",
+)
 _DYNAMIC_PROPERTIES = ("Integrator", "IntegratorParameters")
 _EIGEN_PROPERTIES = ("EigenModeCount", "EigenModeType")
 
@@ -93,7 +100,13 @@ def _add(
     choices: tuple[str, ...] = (),
     locked: bool = False,
 ) -> None:
-    """Create one solver property in *group*."""
+    """Create one solver property in *group*, preserving restored values."""
+    if hasattr(obj, name):
+        if choices:
+            current = getattr(obj, name)
+            setattr(obj, name, list(choices))
+            setattr(obj, name, current if current in choices else value)
+        return
     obj.addProperty(_PROPERTY_TYPES[kind], name, group, description, locked=locked)
     if choices:
         setattr(obj, name, list(choices))
@@ -112,12 +125,16 @@ def _update_visibility(obj: object) -> None:
     procedure = str(getattr(obj, "AnalysisType", "static"))
     dynamic = procedure == "dynamic"
     eigen = procedure == "frequency"
+    converger_key = str(getattr(obj, "ConvergerType", DEFAULT_CONVERGER))
+    converger = CONVERGERS.get(converger_key)
+    uses_tolerance = converger is None or converger.has_tolerance
 
     # Dynamic integration is only meaningful for a dynamic step.
     _set_hidden(obj, _DYNAMIC_PROPERTIES, not dynamic)
     # Mode count and target only apply to an eigen step; eigen steps also skip time stepping.
     _set_hidden(obj, _EIGEN_PROPERTIES, not eigen)
     _set_hidden(obj, (*_STEP_PROPERTIES, *_CONVERGENCE_PROPERTIES), eigen)
+    _set_hidden(obj, ("ConvergenceTolerance",), eigen or not uses_tolerance)
 
 
 class Proxy(solverbase.Proxy):
@@ -244,9 +261,18 @@ class Proxy(solverbase.Proxy):
         )
         _add(
             obj,
+            "enum",
+            "ConvergerType",
+            "Scalar convergence test used between iterations",
+            DEFAULT_CONVERGER,
+            GROUP_CONVERGENCE,
+            choices=CONVERGER_TYPES,
+        )
+        _add(
+            obj,
             "float",
             "ConvergenceTolerance",
-            "Relative incremental displacement convergence tolerance",
+            "Convergence test tolerance; unused by FixedNumber",
             _DEFAULT_TOLERANCE,
             GROUP_CONVERGENCE,
         )
@@ -328,9 +354,13 @@ class Proxy(solverbase.Proxy):
         _update_visibility(obj)
 
     def onChanged(self, obj: object, prop: str) -> None:
-        """Adjust the visible property tiers when the analysis procedure changes."""
-        if prop == "AnalysisType":
+        """Adjust the visible property tiers when the procedure or converger changes."""
+        if prop in ("AnalysisType", "ConvergerType"):
             _update_visibility(obj)
+
+    def onDocumentRestored(self, obj: object) -> None:
+        """Restore properties introduced after the solver object was saved."""
+        self._add_properties(obj)
 
     def createMachine(self, obj: object, directory: str, testmode: bool = False) -> run.Machine:
         """Return the solver-framework machine executing the run tasks."""

@@ -654,7 +654,14 @@ class CapabilityCatalog:
                     )
 
     def _validate_outputs(self, bag: DiagnosticBag) -> None:
+        kinds = {analysis.kind for analysis in self.analyses.values()}
         for key, output in self.outputs.items():
+            for kind in output.analysis_kinds:
+                if kind not in kinds:
+                    bag.error(
+                        "catalog.output.analysis",
+                        f"output {key!r} references unknown analysis kind {kind!r}",
+                    )
             for law in output.material_laws:
                 if law not in self.materials:
                     bag.error(
@@ -811,7 +818,7 @@ class CapabilityCatalog:
                 (
                     f"O|{key}|{output.result_contract()}|{output.grouping}|"
                     f"{output.adaptive_grouping}|{output.strategy}|{output.material_laws}|"
-                    f"{output.supported_kinematics}\n"
+                    f"{output.supported_kinematics}|{output.analysis_kinds}\n"
                 ).encode()
             )
         for key in sorted(self.analyses):

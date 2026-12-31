@@ -562,7 +562,7 @@ def _dynamic_hexa(
     )
     analysis = AnalysisSettings(
         "dynamic",
-        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
+        tuple(OutputRequest(key) for key in ("U", "V", "A", "S", "E")),
         3,
         controls={
             "fixed_step_size": True,
@@ -623,7 +623,10 @@ def test_dynamic_analysis_runs_with_declared_integrators(
     )
     assert outcome.recovered is not None
     fields = outcome.recovered.fields
-    assert set(fields) == {"U", "S", "E"}
+    assert set(fields) == {"U", "V", "A", "S", "E"}
+    for key in ("V", "A"):
+        assert fields[key].components == tuple(key + axis for axis in "XYZ")
+        assert any(abs(value[2]) > 0 for value in fields[key].values.values())
     assert max(abs(value[i]) for value in fields["U"].values.values() for i in range(3)) > 0.0
     assert max(abs(value[0]) for value in fields["S"].values.values()) > 0.0
     assert max(abs(value[0]) for value in fields["E"].values.values()) > 0.0
@@ -652,13 +655,37 @@ def test_bilinear_j2_yields_and_reports_all_fields(tmp_path: Path) -> None:
         },
         nlgeom=False,
     )
-    tokens = ("U", "S", "E", "PEEQ", "EEQ", "EEEQ", "MISES", "HYDRO")
+    tokens = (
+        "U",
+        "S",
+        "E",
+        "PEEQ",
+        "EEQ",
+        "EEEQ",
+        "MISES",
+        "HYDRO",
+        "SP",
+        "EP",
+        "EE",
+        "EEP",
+        "PE",
+        "PEP",
+        "YF",
+    )
     analysis = replace(snapshot.analysis, outputs=tuple(OutputRequest(key) for key in tokens))
     outcome = _run(replace(snapshot, analysis=analysis), tmp_path)
     assert outcome.recovered is not None
     fields = outcome.recovered.fields
     assert set(fields) == set(tokens)
     for node, stress in fields["S"].values.items():
+        assert fields["YF"].values[node] == pytest.approx((1.0,))
+        assert fields["SP"].values[node] == pytest.approx(sorted(stress[:3]), abs=1.0)
+        for tensor, principal in (("E", "EP"), ("EE", "EEP"), ("PE", "PEP")):
+            assert fields[principal].values[node] == pytest.approx(
+                sorted(fields[tensor].values[node][:3]), abs=1e-9
+            )
+        assert fields["EE"].values[node][0] == pytest.approx(stress[0] / 210e9)
+        assert fields["PE"].values[node][0] == pytest.approx(0.001 - stress[0] / 210e9, rel=1e-4)
         assert fields["PEEQ"].values[node] == pytest.approx((0.001 - stress[0] / 210e9,), rel=1e-4)
         assert fields["MISES"].values[node] == pytest.approx((stress[0],), rel=1e-4)
         assert fields["HYDRO"].values[node] == pytest.approx((stress[0] / 3,), rel=1e-4)

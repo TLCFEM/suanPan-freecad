@@ -108,7 +108,22 @@ def test_default_formulations() -> None:
     assert CATALOG.default_formulation("hexa8", None, 2) is None
 
 
-_SCALARS = ("DT", "DC", "PEEQ", "EEQ", "EEEQ", "MISES", "HYDRO")
+_MATERIAL = (
+    "SP",
+    "MISES",
+    "HYDRO",
+    "EP",
+    "EEQ",
+    "EE",
+    "EEP",
+    "EEEQ",
+    "PE",
+    "PEP",
+    "PEEQ",
+    "YF",
+    "DT",
+    "DC",
+)
 
 
 def test_quadratic_and_shell_formulation_traits() -> None:
@@ -116,7 +131,9 @@ def test_quadratic_and_shell_formulation_traits() -> None:
     cp8 = CATALOG.formulation("membrane.cp8").traits
     assert (cp6.topology_key, cp8.topology_key) == ("tria6", "quad8")
     assert cp6.nodal_dofs == cp8.nodal_dofs == ("UX", "UY")
-    assert cp6.output_capabilities == cp8.output_capabilities == ("U", "S", "E", *_SCALARS)
+    assert (
+        cp6.output_capabilities == cp8.output_capabilities == ("U", "S", "E", "V", "A", *_MATERIAL)
+    )
     assert cp6.material_dimension == cp8.material_dimension == 2
     for key, topology, thickness_required in (
         ("shell.dkts3", "tria3", True),
@@ -127,7 +144,7 @@ def test_quadratic_and_shell_formulation_traits() -> None:
         assert traits.topology_key == topology
         assert traits.analysis_dimension == 3
         assert traits.nodal_dofs == ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
-        assert traits.output_capabilities == ("U", "S", "E")
+        assert traits.output_capabilities == ("U", "S", "E", "V", "A")
         assert traits.supports_pressure is True
         thickness = CATALOG.formulation(key).command.field("thickness")
         assert thickness.required is thickness_required
@@ -139,7 +156,9 @@ def test_quadratic_and_shell_formulation_traits() -> None:
         "U",
         "S",
         "E",
-        *_SCALARS,
+        "V",
+        "A",
+        *_MATERIAL,
     )
 
 
@@ -167,7 +186,7 @@ def test_drilling_and_mixed_membrane_formulation_traits() -> None:
         traits = CATALOG.formulation(key).traits
         assert traits.analysis_dimension == traits.material_dimension == 2
         assert traits.kinematic_family == "membrane"
-        assert traits.output_capabilities == ("U", "S", "E", *_SCALARS)
+        assert traits.output_capabilities == ("U", "S", "E", "V", "A", *_MATERIAL)
         assert traits.supports_nlgeom is False
         assert traits.supports_pressure is False
         assert traits.section_requirements == ("thickness",)
@@ -197,7 +216,7 @@ def test_line_formulation_traits() -> None:
     assert beam.material_dimension == 1
     assert beam.nodal_dofs == ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
     assert beam.section_families == ("rectangle_3d", "circle_3d")
-    assert beam.output_capabilities == ("U", "S", "E")
+    assert beam.output_capabilities == ("U", "S", "E", "V", "A")
 
     planar_beam = CATALOG.formulation("beam.b21").traits
     assert planar_beam.analysis_dimension == 2
@@ -371,8 +390,9 @@ def test_declared_output_support_matches_kinematics() -> None:
         "beam.b31": ("U", "S", "E"),
     }
     for key, capabilities in expected.items():
+        capabilities += ("V", "A")
         if key.startswith(("membrane.", "solid.")):
-            capabilities += _SCALARS
+            capabilities += _MATERIAL
         assert CATALOG.formulation(key).traits.output_capabilities == capabilities
 
 

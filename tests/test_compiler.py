@@ -1739,3 +1739,9 @@ def test_cdp_scalar_snapshots():
 def test_elastic_rejects_damage_and_plastic_fields(token):
     with pytest.raises(DiagnosticError, match="material laws"):
         compile_snapshot(hexa8_snapshot(outputs=(token,)), CATALOG)
+
+
+@pytest.mark.parametrize("token", ["V", "A"])
+def test_static_analysis_rejects_dynamic_outputs(token):
+    with pytest.raises(DiagnosticError, match="dynamic"):
+        compile_snapshot(hexa8_snapshot(outputs=(token,)), CATALOG)

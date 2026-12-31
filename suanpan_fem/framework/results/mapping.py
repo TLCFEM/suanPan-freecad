@@ -117,6 +117,14 @@ def map_datasets(
         if unsupported:
             bag.error("map.output.unsupported", f"{key!r} unsupported by {unsupported}")
             continue
+        if output.analysis_kinds:
+            analysis = manifest.get("analysis")
+            if (
+                not isinstance(analysis, Mapping)
+                or analysis.get("kind") not in output.analysis_kinds
+            ):
+                bag.error("map.output.unsupported", f"{key!r} incompatible with analysis kind")
+                continue
         if output.material_laws:
             laws = {str(item.get("law")) for item in _list_of_dicts(manifest.get("materials"))}
             if not laws or not laws.issubset(output.material_laws):

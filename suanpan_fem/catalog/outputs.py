@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..framework.units import DIMENSIONLESS, LENGTH, PRESSURE, Dimension
+from ..framework.units import DIMENSIONLESS, LENGTH, PRESSURE, TIME, Dimension
 
 __all__ = [
     "ADAPTIVE_GROUPING_OUTPUTS",
+    "DYNAMIC_OUTPUTS",
+    "MATERIAL_OUTPUTS",
     "OUTPUT_DEFINITIONS",
+    "OUTPUT_GROUPS",
     "SCALAR_OUTPUTS",
     "OutputDefinition",
     "OutputGrouping",
@@ -53,6 +56,7 @@ class OutputDefinition:
     description: str = ""
     requires_continuity: bool = False
     material_laws: tuple[str, ...] = ()
+    analysis_kinds: tuple[str, ...] = ()
 
     def result_contract(self) -> dict[str, object]:
         """Describe the stored and recovered components shared by export and import."""
@@ -76,100 +80,119 @@ class OutputDefinition:
         return len(self.components)
 
 
-def _scalar(
-    token: str,
-    description: str,
-    dimension: Dimension = DIMENSIONLESS,
-    laws: tuple[str, ...] = (),
-) -> OutputDefinition:
-    # suanPan pads even scalar point arrays to six components.
+_ALL = ("line", "membrane", "solid", "shell")
+_CONTINUUM = ("membrane", "solid")
+_PLASTIC = ("bilinear_j2", "cdp")
+_ELASTIC = ("linear_elastic", *_PLASTIC)
+
+
+def _motion(token: str, description: str, dimension: Dimension) -> OutputDefinition:
     return OutputDefinition(
         key=token,
         solver_token=token,
         vtk_array_name=token,
         association="PointData",
         storage_components=6,
-        components=(token,),
-        source_component_indices=(0,),
+        components=tuple(token + axis for axis in "XYZ"),
+        source_component_indices=(0, 1, 2),
         dimension=dimension,
         frame="global",
         recovery="point_direct",
-        supported_kinematics=("membrane", "solid"),
+        supported_kinematics=_ALL,
+        strategy=OutputStrategyKey.FINAL_SNAPSHOT,
+        grouping=OutputGrouping.SHARED,
+        description=description,
+        requires_continuity=True,
+        analysis_kinds=() if token == "U" else ("dynamic",),
+    )
+
+
+def _material(
+    token: str,
+    description: str,
+    dimension: Dimension = DIMENSIONLESS,
+    *,
+    laws: tuple[str, ...] = (),
+    principal: bool = False,
+    tensor: bool = False,
+) -> OutputDefinition:
+    # suanPan pads all point arrays to six components. Principal values are
+    # eigenvalues in ascending order, not Cartesian vector components.
+    if tensor:
+        suffixes = ("XX", "YY", "ZZ", "XY", "XZ", "YZ")
+        indices = (0, 1, 2, 3, 5, 4)
+    elif principal:
+        suffixes = ("1", "2", "3")
+        indices = (0, 1, 2)
+    else:
+        suffixes = ("",)
+        indices = (0,)
+    native = token in ("S", "E")
+    return OutputDefinition(
+        key=token,
+        solver_token=token,
+        vtk_array_name=token,
+        association="PointData",
+        storage_components=6,
+        components=tuple(token + suffix for suffix in suffixes),
+        source_component_indices=indices,
+        dimension=dimension,
+        frame="principal" if principal else "global",
+        recovery="point_reorder" if tensor else "point_direct",
+        supported_kinematics=_ALL if native else _CONTINUUM,
         strategy=OutputStrategyKey.FINAL_SNAPSHOT,
         grouping=OutputGrouping.SHARED,
         adaptive_grouping=True,
-        requires_continuity=True,
+        requires_continuity=not native,
         description=description,
         material_laws=laws,
     )
 
 
-_SCALARS = (
-    _scalar("DT", "Tensile damage (CDP)", laws=("cdp",)),
-    _scalar("DC", "Compressive damage (CDP)", laws=("cdp",)),
-    _scalar("PEEQ", "Equivalent plastic strain (J2, CDP)", laws=("bilinear_j2", "cdp")),
-    _scalar("EEQ", "Equivalent total strain"),
-    _scalar("EEEQ", "Equivalent elastic strain", laws=("linear_elastic", "bilinear_j2", "cdp")),
-    _scalar("MISES", "Von Mises stress", PRESSURE),
-    _scalar("HYDRO", "Mean normal stress", PRESSURE),
-)
-SCALAR_OUTPUTS = tuple(field.key for field in _SCALARS)
-
-
-OUTPUT_DEFINITIONS: dict[str, OutputDefinition] = {
-    "U": OutputDefinition(
-        key="U",
-        solver_token="U",
-        vtk_array_name="U",
-        association="PointData",
-        storage_components=6,
-        components=("UX", "UY", "UZ"),
-        source_component_indices=(0, 1, 2),
-        dimension=LENGTH,
-        frame="global",
-        recovery="point_direct",
-        supported_kinematics=("line", "membrane", "solid", "shell"),
-        strategy=OutputStrategyKey.FINAL_SNAPSHOT,
-        grouping=OutputGrouping.SHARED,
-        description="Nodal displacement",
-        requires_continuity=True,
+OUTPUT_GROUPS = {
+    "Motion": (
+        _motion("U", "Nodal displacement", LENGTH),
+        _motion("V", "Nodal velocity (dynamic)", LENGTH / TIME),
+        _motion("A", "Nodal acceleration (dynamic)", LENGTH / TIME**2),
     ),
-    "S": OutputDefinition(
-        key="S",
-        solver_token="S",
-        vtk_array_name="S",
-        association="PointData",
-        storage_components=6,
-        components=("SXX", "SYY", "SZZ", "SXY", "SXZ", "SYZ"),
-        source_component_indices=(0, 1, 2, 3, 5, 4),
-        dimension=PRESSURE,
-        frame="global",
-        recovery="point_reorder",
-        supported_kinematics=("line", "membrane", "solid", "shell"),
-        strategy=OutputStrategyKey.FINAL_SNAPSHOT,
-        grouping=OutputGrouping.SHARED,
-        adaptive_grouping=True,
-        description="Nodal stress in FreeCAD component order",
+    "Stress": (
+        _material("S", "Stress tensor", PRESSURE, tensor=True),
+        _material("SP", "Principal stresses", PRESSURE, principal=True),
+        _material("MISES", "Von Mises stress", PRESSURE),
+        _material("HYDRO", "Mean normal stress", PRESSURE),
     ),
-    "E": OutputDefinition(
-        key="E",
-        solver_token="E",
-        vtk_array_name="E",
-        association="PointData",
-        storage_components=6,
-        components=("EXX", "EYY", "EZZ", "EXY", "EXZ", "EYZ"),
-        source_component_indices=(0, 1, 2, 3, 5, 4),
-        dimension=DIMENSIONLESS,
-        frame="global",
-        recovery="point_reorder",
-        supported_kinematics=("line", "membrane", "solid", "shell"),
-        strategy=OutputStrategyKey.FINAL_SNAPSHOT,
-        grouping=OutputGrouping.SHARED,
-        adaptive_grouping=True,
-        description="Nodal strain in FreeCAD component order",
+    "Total strain": (
+        _material("E", "Total strain tensor", tensor=True),
+        _material("EP", "Principal total strains", principal=True),
+        _material("EEQ", "Equivalent total strain"),
     ),
-    **{field.key: field for field in _SCALARS},
+    "Elastic strain": (
+        _material("EE", "Elastic strain tensor", tensor=True, laws=_ELASTIC),
+        _material("EEP", "Principal elastic strains", principal=True, laws=_ELASTIC),
+        _material("EEEQ", "Equivalent elastic strain", laws=_ELASTIC),
+    ),
+    "Plasticity": (
+        _material("PE", "Plastic strain tensor", tensor=True, laws=_PLASTIC),
+        _material("PEP", "Principal plastic strains", principal=True, laws=_PLASTIC),
+        _material("PEEQ", "Equivalent plastic strain", laws=_PLASTIC),
+        _material("YF", "Yield flag (nonzero material history)", laws=_PLASTIC),
+    ),
+    "Damage": (
+        _material("DT", "Tensile damage (CDP)", laws=("cdp",)),
+        _material("DC", "Compressive damage (CDP)", laws=("cdp",)),
+    ),
 }
 
-# Outputs whose continuity must be preserved across material or formulation boundaries.
-ADAPTIVE_GROUPING_OUTPUTS: tuple[str, ...] = ("S", "E", *SCALAR_OUTPUTS)
+OUTPUT_DEFINITIONS = {field.key: field for group in OUTPUT_GROUPS.values() for field in group}
+DYNAMIC_OUTPUTS = tuple(
+    key for key, field in OUTPUT_DEFINITIONS.items() if "dynamic" in field.analysis_kinds
+)
+MATERIAL_OUTPUTS = tuple(
+    key for key, field in OUTPUT_DEFINITIONS.items() if field.supported_kinematics == _CONTINUUM
+)
+SCALAR_OUTPUTS = tuple(
+    key for key, field in OUTPUT_DEFINITIONS.items() if field.component_count == 1
+)
+ADAPTIVE_GROUPING_OUTPUTS = tuple(
+    key for key, field in OUTPUT_DEFINITIONS.items() if field.adaptive_grouping
+)

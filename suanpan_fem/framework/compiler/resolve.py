@@ -583,6 +583,7 @@ def _resolve_outputs(
     bag: DiagnosticBag,
 ) -> tuple[OutputRequest, ...]:
     contributing = {catalog.formulation(key) for key in formulations.values()}
+    analysis = catalog.analyses.get(snapshot.analysis.procedure)
     laws = {item.law_key for item in snapshot.materials if item.cell_ids}
     supported: list[OutputRequest] = []
     seen: set[str] = set()
@@ -612,6 +613,17 @@ def _resolve_outputs(
         incompatible = (
             sorted(laws.difference(declaration.material_laws)) if declaration.material_laws else []
         )
+        if (
+            declaration.analysis_kinds
+            and analysis
+            and analysis.kind not in declaration.analysis_kinds
+        ):
+            report = bag.error if request.required else bag.warning
+            report(
+                "resolve.output.unsupported",
+                f"output {request.key!r} requires analysis kind {declaration.analysis_kinds}",
+            )
+            continue
         if missing or incompatible:
             reason = f"formulations {missing}" if missing else f"material laws {incompatible}"
             message = (

@@ -30,6 +30,7 @@ __all__ = ["COMMANDS", "register"]
 
 COMMANDS = (
     "SuanPan_CreateSolver",
+    "SuanPan_AnalysisSettings",
     "SuanPan_Run",
     "SuanPan_DefineConstraint",
     "SuanPan_EditAmplitude",
@@ -249,6 +250,52 @@ class CreateSolverCommand:
             document.recompute()
         FreeCADGui.Selection.clearSelection()
         FreeCADGui.Selection.addSelection(existing)
+
+
+class EditAnalysisSettingsCommand:
+    """Open the modal analysis settings dialog for the active analysis."""
+
+    def GetResources(self) -> dict[str, str]:
+        """Return command presentation metadata."""
+        return _resources(
+            "Analysis settings",
+            "Edit the suanPan analysis procedure, step, storage, and solver settings",
+        )
+
+    def IsActive(self) -> bool:
+        """Return whether a document with an analysis is open."""
+        return _active_analysis()[1] is not None
+
+    def Activated(self) -> None:
+        """Create the solver object if needed and edit its settings in a modal dialog."""
+        from .settings import AnalysisSettingsDialog
+
+        document, analysis = _active_analysis()
+        if document is None or analysis is None:
+            return
+        solver = solver_object(analysis)
+        if solver is None:
+            solver = create_solver(document)
+            analysis.addObject(solver)
+            document.recompute()
+        dialog = AnalysisSettingsDialog(solver, FreeCADGui.getMainWindow())
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return
+        transaction = hasattr(document, "openTransaction")
+        if transaction:
+            document.openTransaction("Edit suanPan analysis settings")
+        try:
+            dialog.apply(solver)
+            document.recompute()
+        finally:
+            if transaction:
+                document.commitTransaction()
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(solver)
+
+
+# Keep a descriptive alias for callers that name the command after the lone dialog.
+AnalysisSettingsCommand = EditAnalysisSettingsCommand
 
 
 class RunCommand:
@@ -508,6 +555,7 @@ def register() -> None:
     existing = set(FreeCADGui.listCommands())
     commands = {
         "SuanPan_CreateSolver": CreateSolverCommand(),
+        "SuanPan_AnalysisSettings": EditAnalysisSettingsCommand(),
         "SuanPan_Run": RunCommand(),
         "SuanPan_DefineConstraint": DefineConstraintCommand(),
         "SuanPan_EditAmplitude": EditAmplitudeCommand(),

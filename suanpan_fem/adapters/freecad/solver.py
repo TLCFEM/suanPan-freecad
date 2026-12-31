@@ -343,3 +343,17 @@ class ViewProxy(solverbase.ViewProxy):
     def getIcon(self) -> str:
         """Return the solver icon path."""
         return ICON
+
+    def doubleClicked(self, vobj: object) -> bool:
+        """Open the analysis settings dialog when the GUI is available."""
+        _ = vobj
+        try:
+            import FreeCADGui
+        except ImportError:
+            return False
+        if not getattr(FreeCADGui, "GuiUp", False):
+            return False
+        if "SuanPan_AnalysisSettings" not in FreeCADGui.listCommands():
+            return False
+        FreeCADGui.runCommand("SuanPan_AnalysisSettings")
+        return True

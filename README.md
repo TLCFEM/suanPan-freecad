@@ -149,12 +149,15 @@ Parameters are unit-aware FreeCAD quantities (`210000 MPa`, `1e-8 1/Pa`, `1000 k
 ## Analysis configuration
 
 The solver object exposes the step and solver controls that are lowered into the suanPan step
-command and the `set`/`converger` commands that follow it. The properties are grouped in the
-editor by workflow tier: `Analysis` for the procedure and model space, `Step control`, `Linear
-solver`, `Convergence`, `Dynamic`, `Eigen`, and `Execution and output`. Only the settings that
-apply to the selected `AnalysisType` are shown: dynamic integrator settings appear for `dynamic`,
-eigen settings appear for `frequency`, and the unused step and convergence controls are hidden for
-an eigen analysis. Changing the analysis procedure updates the visible tiers immediately.
+command and the `set`/`converger` commands that follow it. Edit them in the modal **suanPan →
+Analysis settings** dialog (or by double-clicking the solver object). The dialog lays out the
+settings as tabs for the `Analysis` procedure and model setup, `Step control`, `Storage`,
+`Convergence`, `Dynamic`, `Eigen`, and `Execution and output`. Only the tabs that apply to the
+selected `AnalysisType` are shown: dynamic integrator settings appear for `dynamic`, eigen
+settings appear for `frequency`, and the unused step and convergence tabs are hidden for an eigen
+analysis. The same values are persisted as solver properties grouped by workflow tier
+(`Analysis`, `Step control`, `Linear solver`, `Convergence`, `Dynamic`, `Eigen`, and
+`Execution and output`) so saved documents keep their settings.
 
 | Solver property | suanPan command | Default |
 | --- | --- | --- |
@@ -397,10 +400,10 @@ CalculiX writer cannot express.
    described under [Materials](#materials). Line analyses also accept an `ElementRotation1D` for
    spatial beam orientation.
 2. Add the solver with **suanPan → Create suanPan solver**.
-3. Choose `AnalysisType`, `ModelSpace` (`3D`, `plane stress`, or `plane strain`), `LineBehavior`
-   (`beam` or `truss`), `MembraneFormulation` (default or an alternative catalog membrane),
-   `nlgeom` (off by default), the step and solver controls, and the exported fields in the
-   solver's `Output` property.
+3. Open **suanPan → Analysis settings** and choose `AnalysisType`, `ModelSpace` (`3D`, `plane
+   stress`, or `plane strain`), `LineBehavior` (`beam` or `truss`), `MembraneFormulation`
+   (default or an alternative catalog membrane), `nlgeom` (off by default), the step, storage,
+   convergence, dynamic/eigen controls, and the exported fields in the `Execution and output` tab.
 4. Run **suanPan → Run suanPan analysis**. The status panel shows the resolved executable, the run
    directory, live solver output, elapsed time, and diagnostics. To inspect or share the generated
    model without solving, use **suanPan → Export suanPan model input**. FreeCAD's standard

@@ -2532,6 +2532,105 @@ def _check_constraint_dialog() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_analysis_settings_dialog() -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import FreeCAD
+    import ObjectsFem
+    from PySide6 import QtWidgets
+    from suanpan_fem.adapters.freecad.solver import create as create_solver
+    from suanpan_fem.gui.settings import AnalysisSettingsDialog
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    document = FreeCAD.newDocument("AnalysisSettingsDialog")
+    try:
+        analysis = ObjectsFem.makeAnalysis(document, "Analysis")
+        solver = create_solver(document, "SolverSuanPan")
+        analysis.addObject(solver)
+        document.recompute()
+
+        dialog = AnalysisSettingsDialog(solver)
+        _check(dialog.isModal(), "analysis settings dialog must be modal")
+        _check(
+            dialog.analysis_type.currentData() == "static",
+            "dialog did not load the solver analysis type",
+        )
+        _check(dialog.step_time.text() == "1", "dialog did not load the step time")
+        _check(
+            not dialog.tabs.isTabVisible(dialog.tabs.indexOf(dialog._tabs["dynamic"])),
+            "static analysis exposed the dynamic tab",
+        )
+        dialog.analysis_type.setCurrentIndex(dialog.analysis_type.findData("dynamic"))
+        _check(
+            dialog.tabs.isTabVisible(dialog.tabs.indexOf(dialog._tabs["dynamic"])),
+            "dynamic analysis did not expose the dynamic tab",
+        )
+        _check(
+            not dialog.tabs.isTabVisible(dialog.tabs.indexOf(dialog._tabs["eigen"])),
+            "dynamic analysis exposed the eigen tab",
+        )
+        dialog.analysis_type.setCurrentIndex(dialog.analysis_type.findData("frequency"))
+        _check(
+            dialog.tabs.isTabVisible(dialog.tabs.indexOf(dialog._tabs["eigen"])),
+            "frequency analysis did not expose the eigen tab",
+        )
+        _check(
+            not dialog.tabs.isTabVisible(dialog.tabs.indexOf(dialog._tabs["step"])),
+            "frequency analysis exposed the step tab",
+        )
+
+        dialog.analysis_type.setCurrentIndex(dialog.analysis_type.findData("dynamic"))
+        dialog.step_time.setText("2.5")
+        dialog.initial_step_size.setText("0.25")
+        dialog.minimum_step_size.setText("1e-6")
+        dialog.maximum_step_size.setText("0.5")
+        dialog.max_substeps.setText("50")
+        dialog.sparse_matrix.setChecked(True)
+        dialog.symmetric_matrix.setChecked(True)
+        dialog.integrator_parameters_editor._append_row("alpha", "0.3")
+        dialog.integrator_parameters_editor._append_row("beta", "0.6")
+        dialog._accept()
+        _check(
+            dialog.result() == QtWidgets.QDialog.DialogCode.Accepted,
+            "valid analysis settings dialog was not accepted",
+        )
+        dialog.apply(solver)
+        document.recompute()
+        _check(solver.AnalysisType == "dynamic", "dialog did not store AnalysisType")
+        _check(solver.StepTime == 2.5, "dialog did not store StepTime")
+        _check(solver.InitialStepSize == 0.25, "dialog did not store InitialStepSize")
+        _check(solver.MinimumStepSize == 1.0e-6, "dialog did not store MinimumStepSize")
+        _check(solver.MaximumStepSize == 0.5, "dialog did not store MaximumStepSize")
+        _check(solver.MaxSubsteps == 50, "dialog did not store MaxSubsteps")
+        _check(solver.SparseMatrix is True, "dialog did not store SparseMatrix")
+        _check(solver.SymmetricMatrix is True, "dialog did not store SymmetricMatrix")
+        _check(
+            dict(solver.IntegratorParameters) == {"alpha": "0.3", "beta": "0.6"},
+            "dialog did not store IntegratorParameters",
+        )
+
+        warnings: list[str] = []
+        original = QtWidgets.QMessageBox.warning
+        QtWidgets.QMessageBox.warning = staticmethod(
+            lambda _parent, _title, text: warnings.append(text)
+        )
+        try:
+            invalid = AnalysisSettingsDialog(solver)
+            invalid.initial_step_size.setText("-1")
+            invalid._accept()
+        finally:
+            QtWidgets.QMessageBox.warning = original
+        _check(bool(warnings), "invalid analysis settings dialog was accepted")
+        _check(
+            invalid.result() != QtWidgets.QDialog.DialogCode.Accepted,
+            "invalid analysis settings dialog was accepted",
+        )
+    finally:
+        del app
+        FreeCAD.closeDocument(document.Name)
+
+
 class _Workspace:
     def __init__(self, manifest_path: Path) -> None:
         self.manifest_path = manifest_path
@@ -2808,6 +2907,7 @@ def main() -> int:
         _check_amplitude_extraction()
         _check_generic_constraints()
         _check_constraint_dialog()
+        _check_analysis_settings_dialog()
         _check_publication(
             "tetra4", [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (0.0, 0.0, 10.0)]
         )

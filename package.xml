@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+
+  <name>suanPan FEM</name>
+
+  <description>suanPan solver integration for FreeCAD FEM</description>
+
+  <version>0.1.0</version>
+
+  <date>2026-12-31</date>
+
+  <maintainer>TLCFEM</maintainer>
+
+  <license file="LICENSE">GPL-3.0-or-later</license>
+
+  <freecadmin>26.3.0</freecadmin>
+
+  <freecadmax>26.3.99</freecadmax>
+
+  <pythonmin>3.13.0</pythonmin>
+
+  <url branch="main" type="repository">https://github.com/TLCFEM/suanPan-freecad</url>
+
+  <url type="readme">https://github.com/TLCFEM/suanPan-freecad/blob/main/README.md</url>
+
+  <url type="bugtracker">https://github.com/TLCFEM/suanPan-freecad/issues</url>
+
+  <author>TLCFEM</author>
+
+  <tag>FEM</tag>
+
+  <tag>solver</tag>
+
+  <tag>suanPan</tag>
+
+  <icon>suanpan_fem/resources/icons/suanpan.svg</icon>
+
+  <content>
+    <workbench>
+      <name>suanPan</name>
+      <description>suanPan finite-element analysis workbench</description>
+      <freecadmin>26.3.0</freecadmin>
+      <freecadmax>26.3.99</freecadmax>
+      <pythonmin>3.13.0</pythonmin>
+      <icon>suanpan_fem/resources/icons/suanpan.svg</icon>
+      <classname>SuanPanWorkbench</classname>
+      <subdirectory>./</subdirectory>
+    </workbench>
+  </content>
+
+</package>

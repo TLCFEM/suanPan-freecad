@@ -462,7 +462,7 @@ A cancelled or failed run keeps its directory for diagnosis. `WorkspacePolicy` c
 The same services are available from `freecadcmd`:
 
 ```python
-from suanpan_fem.adapters.freecad.hostrun import (
+from suanpan_fem.application.freecad import (
     export_model_input,
     import_run_directory,
     run_blocking,
@@ -483,7 +483,9 @@ imported = import_run_directory(document, analysis, "/path/to/run-directory")
 
 ## Architecture
 
-The package is split into strict layers:
+The [architecture audit](docs/architecture-audit.md) covers compiler performance, FreeCAD entry points, and remaining coupling.
+
+The package is split into the following layers.
 
 | Layer | Responsibility | May import |
 | --- | --- | --- |
@@ -492,12 +494,17 @@ The package is split into strict layers:
 | `suanpan_fem.adapters.freecad` | document extraction, solver object, result publication | `framework`, `catalog`, FreeCAD |
 | `suanpan_fem.adapters.suanpan` | executable discovery, input syntax, backend | `framework`, `catalog` |
 | `suanpan_fem.adapters.vtk` | VTK readers and normalization | `framework`, VTK |
+| `suanpan_fem.adapters.hdf5` | modal recorder decoding | `framework`, catalog types |
 | `suanpan_fem.application` | use-case orchestration, workspaces, process lifecycle | all of the above |
 | `suanpan_fem.gui` | workbench, commands, status panel | `application`, FreeCAD GUI |
 
 `framework` and `catalog` never import FreeCAD, Qt, or VTK. Extraction captures every value needed
 for a run in an immutable snapshot, so compilation, execution, mapping, and validation are
 FreeCAD-free and directly testable.
+
+The GUI and FreeCAD solver tasks both call `application.freecad.compile_live_run` to configure
+the backend, result readers and live publisher. Existing scripts can still import the public
+run functions from `adapters.freecad.hostrun`.
 
 ### Units and conventions
 

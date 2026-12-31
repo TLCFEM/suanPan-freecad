@@ -7,7 +7,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ...catalog.analysis import MODAL_RESULT_NAME
 from ..amplitude import amplitude_relative_path, render_amplitude_file
 from ..diagnostics import Diagnostic, DiagnosticBag
 from ..fields import REQUIRED, CommandDefinition, CommandEntity, TagRef
@@ -1317,7 +1316,7 @@ def _emit_modal_artifact(model: ResolvedModel, declaration: AnalysisDefinition) 
     num_mode = model.snapshot.analysis.step_parameters.get("num_mode", 1)
     eigen_type = str(model.snapshot.analysis.step_parameters.get("type", "S"))
     return CompiledModal(
-        relative_path=MODAL_RESULT_NAME,
+        relative_path=declaration.modal_result_name,
         num_modes=int(num_mode),
         eigen_type=eigen_type,
         dofs=tuple(str(item) for item in declaration.recorder_values.get("dofs", ())),

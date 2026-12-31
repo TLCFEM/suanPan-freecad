@@ -1666,3 +1666,18 @@ def test_unknown_cell_references_are_reported_for_all_assignment_types() -> None
         "resolve.orientation.cell",
         "resolve.section.cell",
     }
+
+
+def test_modal_artifact_follows_catalog_recorder_tag() -> None:
+    eigen = CATALOG.analysis("eigen")
+    changed = replace(eigen, recorder_values={**eigen.recorder_values, "tag": 7})
+    catalog = replace(CATALOG, analyses={**CATALOG.analyses, "eigen": changed})
+    assert "catalog.analysis.recorder" in {item.code for item in catalog.validate()}
+
+    changed = replace(changed, save_values={"tag": 7})
+    catalog = replace(CATALOG, analyses={**CATALOG.analyses, "eigen": changed})
+    assert not catalog.validate()
+    result = compile_snapshot(_eigen_snapshot(), catalog)
+    assert "recorder 7 hdf5 Modal" in result.deck
+    assert "save recorder 7" in result.deck
+    assert result.manifest["artifacts"]["expected"] == ["R7-Modal.h5"]

@@ -519,6 +519,21 @@ class CapabilityCatalog:
     def _validate_analysis_recorder(
         self, key: str, analysis: AnalysisDefinition, bag: DiagnosticBag
     ) -> None:
+        if analysis.kind is AnalysisKind.EIGEN:
+            tag = analysis.recorder_values.get("tag")
+            save_tag = analysis.save_values.get("tag")
+            if (
+                analysis.recorder_command is None
+                or analysis.save_command is None
+                or type(tag) is not int
+                or tag <= 0
+                or type(save_tag) is not int
+                or save_tag != tag
+            ):
+                bag.error(
+                    "catalog.analysis.recorder",
+                    f"analysis {key!r} requires matching positive modal recorder and save tags",
+                )
         for label, command, values in (
             ("recorder", analysis.recorder_command, analysis.recorder_values),
             ("save", analysis.save_command, analysis.save_values),

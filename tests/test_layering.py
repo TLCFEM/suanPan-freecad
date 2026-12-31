@@ -47,3 +47,28 @@ def test_framework_and_catalog_do_not_import_adapters_or_gui() -> None:
                 if module == "gui" or module.startswith("gui."):
                     problems.append(f"{path.relative_to(PACKAGE)} imports {module}")
     assert problems == []
+
+
+def test_framework_imports_without_loading_catalog() -> None:
+    # Use a fresh interpreter since other tests import the default catalog at collection.
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import importlib
+import pkgutil
+import sys
+import suanpan_fem.framework as framework
+
+for module in pkgutil.walk_packages(framework.__path__, framework.__name__ + "."):
+    importlib.import_module(module.name)
+assert "suanpan_fem.catalog" not in sys.modules
+""",
+        ],
+        cwd=PACKAGE.parent,
+        check=True,
+    )

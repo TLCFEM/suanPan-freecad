@@ -290,11 +290,11 @@ as generic suanPan constraints.
 
 ### Zero displacement restraints
 
-Enable `PenaltyZeroDisplacements` on the solver to use `penaltybc` for FreeCAD displacement
-constraints whose active components are all zero and have no amplitude. This keeps those
-restraints out of suanPan's displacement control equations. A constraint with any nonzero
-component or a tabular amplitude still uses `displacement`. Fixed constraints still use `fix`.
-The option defaults to off. Penalty enforcement permits small numerical residuals.
+FreeCAD displacement constraints whose active components are all zero and have no amplitude are
+treated as boundary conditions and emitted with `penaltybc`, keeping those restraints out of
+suanPan's displacement control equations. A constraint with any nonzero component or a tabular
+amplitude still uses `displacement`. Fixed constraints still use `fix`. Penalty enforcement
+permits small numerical residuals.
 
 ### Tabular amplitudes
 
@@ -344,7 +344,7 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   original 1,097 nodes and 1,024 SGCMQI plane-stress elements. Keep the saved mesh to reproduce
   the reference. The concrete damage model uses E = 32.8 GPa, ν = 0.2, tensile and compressive
   strengths of 3 and 38.4 MPa, and crack and crush energies of 0.008 and 0.8 MPa.
-  `PenaltyZeroDisplacements` restrains drilling rotation on the four boundary segments,
+  Zero-valued displacement constraints restrain drilling rotation on the four boundary segments,
   vertical motion on the bottom and horizontal motion on the lower right. The upper left moves
   −0.0165 mm horizontally in the first second and holds while the top moves 0.1 mm vertically
   in the second. The step uses 1,000 fixed increments of 0.002 s with `RelIncreDisp` tolerance

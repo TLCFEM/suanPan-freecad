@@ -244,14 +244,6 @@ class Proxy(solverbase.Proxy):
         )
         _add(
             obj,
-            "bool",
-            "PenaltyZeroDisplacements",
-            "Enforce constant zero displacement and rotation supports with penalty constraints",
-            False,
-            GROUP_SOLVER,
-        )
-        _add(
-            obj,
             "float",
             "ConvergenceTolerance",
             "Relative incremental displacement convergence tolerance",

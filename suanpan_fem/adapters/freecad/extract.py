@@ -171,7 +171,6 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         snapshot_mesh,
         active_dofs,
         document_id,
-        penalty_zero=bool(getattr(solver, "PenaltyZeroDisplacements", False)),
     )
     bag.extend(support_diagnostics)
     loads, load_amplitudes, load_diagnostics = conditions.extract_loads(

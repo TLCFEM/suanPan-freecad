@@ -241,7 +241,6 @@ def _check_solver_properties() -> None:
             "MembraneFormulation must default to the catalog default",
         )
         _check(solver.nlgeom is False, "nlgeom must default to False")
-        _check(not solver.PenaltyZeroDisplacements, "penalty restraints must be opt-in")
         _check(solver.StepTime == 1.0, "StepTime must default to one second")
         _check(solver.FixedStepSize is False, "FixedStepSize must default to False")
         _check(solver.InitialStepSize == 0.0, "InitialStepSize must default to the step time")
@@ -274,7 +273,6 @@ def _check_solver_properties() -> None:
             "MaxSubsteps": "Step control",
             "SparseMatrix": "Linear solver",
             "SymmetricMatrix": "Linear solver",
-            "PenaltyZeroDisplacements": "Linear solver",
             "ConvergenceTolerance": "Convergence",
             "MaxIterations": "Convergence",
             "ConvergerPrint": "Convergence",
@@ -318,7 +316,8 @@ def _check_solver_properties() -> None:
 
         solver.AnalysisType = "frequency"
         _check(
-            hidden(*procedure_only) == {
+            hidden(*procedure_only)
+            == {
                 "Integrator",
                 "IntegratorParameters",
             },
@@ -1256,7 +1255,6 @@ def _check_cdp_example() -> None:
         _check(solver.MaxIterations == 20, "CDP example maximum iterations must be 20")
         mesh = document.getObject("Mesh")
         _check(mesh is not None, "CDP example has no mesh")
-        _check(solver.PenaltyZeroDisplacements, "CDP example requires penalty supports")
         _check(mesh.FemMesh.NodeCount == 1097, "CDP reference mesh node count")
         _check(mesh.FemMesh.FaceCount == 1024, "CDP reference mesh face count")
         _check(mesh.FemMesh.VolumeCount == 0, "CDP example mesh must be planar")
@@ -1550,15 +1548,7 @@ def _check_cdp_example() -> None:
         top = next(item for item in changed.supports if item.amplitude == "TopVertical")
         _check(
             top.kind == "prescribed_displacement" and top.dofs[0].value == 0.0,
-            "the penalty option changed a tabular motion",
-        )
-        solver.PenaltyZeroDisplacements = False
-        legacy, diagnostics = extract_snapshot(document, document.Analysis)
-        _check(
-            not diagnostics
-            and len(legacy.supports) == 5
-            and all(item.kind == "prescribed_displacement" for item in legacy.supports),
-            "disabling penalty enforcement changed the default displacement behavior",
+            "an amplitude changed a tabular motion into a boundary condition",
         )
     finally:
         FreeCAD.closeDocument(document.Name)

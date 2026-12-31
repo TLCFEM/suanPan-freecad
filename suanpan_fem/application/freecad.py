@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..adapters.freecad.extract import extract_snapshot
-from ..adapters.freecad.preferences import executable_preference
 from ..adapters.freecad.publish import FreeCADPublisher
 from ..adapters.hdf5.modal import Hdf5ModalReader
 from ..adapters.suanpan.backend import SuanPanBackend
@@ -17,6 +16,7 @@ from ..framework.compiler import compile_snapshot
 from ..framework.diagnostics import Diagnostic, DiagnosticBag, Severity
 from ..framework.model import CompilationResult, DocumentSnapshot
 from .importing import ImportOutcome, import_completed_run
+from .installation import configured_executable
 from .runner import AnalysisRunner, RunSession
 from .service import AnalysisService, RunOutcome
 from .workspace import WorkspacePolicy, default_root
@@ -111,17 +111,6 @@ def _contains(analysis: object, obj: object) -> bool:
     return False
 
 
-def _executable(analysis: object, explicit: str | None) -> str | None:
-    if explicit:
-        return explicit
-    solver = solver_object(analysis)
-    if solver is not None:
-        value = str(getattr(solver, "Executable", "") or "").strip()
-        if value:
-            return value
-    return executable_preference()
-
-
 def _extract_checked(
     document: object, analysis: object
 ) -> tuple[DocumentSnapshot, tuple[Diagnostic, ...]]:
@@ -171,7 +160,7 @@ def start_run(
     """
     snapshot, diagnostics = _extract_checked(document, analysis)
     compilation, service = compile_live_run(
-        document, analysis, snapshot, _executable(analysis, executable)
+        document, analysis, snapshot, executable or configured_executable(solver_object(analysis))
     )
     parent = Path(parent_directory) if parent_directory is not None else default_root()
     runner = AnalysisRunner(service, WorkspacePolicy(parent))

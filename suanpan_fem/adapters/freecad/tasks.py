@@ -10,6 +10,7 @@ from pathlib import Path
 from femsolver import run
 
 from ...application.freecad import compile_live_run
+from ...application.installation import configured_executable
 from ...application.service import ActiveRun, AnalysisService
 from ...framework.diagnostics import Diagnostic, DiagnosticError, Severity
 from ...framework.execution.protocol import PreparedRun, RunCallbacks, RunHandle
@@ -17,7 +18,6 @@ from ...framework.model import CompilationResult, DocumentSnapshot
 from ..suanpan.backend import BackendError, SuanPanBackend
 from .extract import ExtractionError, extract_snapshot
 from .hostthread import HostThread
-from .preferences import executable_preference
 
 __all__ = ["Check", "Prepare", "Results", "Solve", "create_machine"]
 
@@ -42,11 +42,6 @@ class _SessionTask:
     def __init__(self, session: _Session, *args: object) -> None:
         super().__init__(*args)
         self._session = session
-
-
-def _executable(solver: object) -> str | None:
-    value = str(getattr(solver, "Executable", "") or "").strip()
-    return value or executable_preference()
 
 
 def _report_diagnostics(task: run.BaseTask, diagnostics: tuple[Diagnostic, ...]) -> None:
@@ -127,7 +122,7 @@ class Check(_HostTask, run.Check):
         if not self.check_material_exists():
             return
         try:
-            backend = SuanPanBackend(_executable(self.solver))
+            backend = SuanPanBackend(configured_executable(self.solver))
             capabilities = backend.inspect()
         except BackendError as error:
             self.report.error(str(error))
@@ -163,7 +158,7 @@ class Prepare(_SessionTask, _HostTask, run.Prepare):
 
         try:
             compilation, service = compile_live_run(
-                document, self.analysis, snapshot, _executable(self.solver)
+                document, self.analysis, snapshot, configured_executable(self.solver)
             )
         except DiagnosticError as error:
             _report_diagnostics(self, error.diagnostics)

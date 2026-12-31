@@ -9,14 +9,18 @@ import FreeCADGui
 from PySide6 import QtCore, QtWidgets
 
 from ..adapters.freecad.constraints import create_constraint, is_generic_constraint
-from ..adapters.freecad.preferences import executable_preference, set_executable_preference
 from ..adapters.freecad.solver import create as create_solver
-from ..adapters.suanpan.discovery import ProbeError, find_executable, probe_executable
 from ..application.freecad import (
     analysis_of,
     export_model_input,
     import_run_directory,
     solver_object,
+)
+from ..application.installation import (
+    check_installation,
+    discover_executable,
+    is_usable_executable,
+    select_executable,
 )
 from ..application.workspace import default_root
 from ..framework.diagnostics import Diagnostic, DiagnosticError, Severity
@@ -59,25 +63,6 @@ def _panel(create: bool = False) -> StatusPanel | None:
     return panel
 
 
-def _configured_executable(analysis: object) -> str | None:
-    solver = solver_object(analysis)
-    if solver is not None:
-        value = str(getattr(solver, "Executable", "") or "").strip()
-        if value:
-            return value
-    return executable_preference()
-
-
-def _is_usable_executable(path: str | None) -> bool:
-    if not path:
-        return False
-    try:
-        capabilities = probe_executable(path)
-    except ProbeError:
-        return False
-    return capabilities.vtk
-
-
 def _prompt_executable(parent: QtWidgets.QWidget, initial: str | None) -> str | None:
     directory = str(Path.home())
     if initial:
@@ -92,7 +77,7 @@ def _prompt_executable(parent: QtWidgets.QWidget, initial: str | None) -> str | 
         )
         if not selected:
             return None
-        if _is_usable_executable(selected):
+        if is_usable_executable(selected):
             return selected
         QtWidgets.QMessageBox.warning(
             parent,
@@ -102,25 +87,7 @@ def _prompt_executable(parent: QtWidgets.QWidget, initial: str | None) -> str | 
         directory = str(Path(selected).parent)
 
 
-def _resolve_executable(parent: QtWidgets.QWidget, analysis: object) -> str | None:
-    configured = _configured_executable(analysis)
-    candidate = find_executable(configured)
-    if _is_usable_executable(candidate):
-        return candidate
-    selected = _prompt_executable(parent, candidate or configured)
-    if selected is None:
-        return None
-    solver = solver_object(analysis)
-    if solver is not None:
-        solver.Executable = selected
-    else:
-        set_executable_preference(selected)
-    return selected
-
-
 def _supports_amplitude(obj: object) -> bool:
-    from ..adapters.freecad.constraints import is_generic_constraint
-
     return (
         (
             getattr(obj, "TypeId", "") in ("Fem::ConstraintForce", "Fem::ConstraintDisplacement")
@@ -309,7 +276,9 @@ class RunCommand:
                 panel, "suanPan", "A suanPan run is already in progress."
             )
             return
-        executable = _resolve_executable(panel, analysis)
+        executable = select_executable(
+            solver_object(analysis), lambda initial: _prompt_executable(panel, initial)
+        )
         if executable is None:
             panel.show()
             panel.raise_()
@@ -501,15 +470,8 @@ class CheckInstallationCommand:
 
     def Activated(self) -> None:
         """Run the smoke test and report the result."""
-        import tempfile
-
-        from ..adapters.suanpan.smoke import verify_executable
-        from ..adapters.vtk.reader import VtkXmlReader
-
         _document, analysis = _active_analysis()
-        executable = find_executable(
-            _configured_executable(analysis) if analysis is not None else executable_preference()
-        )
+        executable = discover_executable(solver_object(analysis) if analysis is not None else None)
         if executable is None:
             QtWidgets.QMessageBox.warning(
                 FreeCADGui.getMainWindow(),
@@ -521,9 +483,7 @@ class CheckInstallationCommand:
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
         failed = False
         try:
-            diagnostics = verify_executable(
-                executable, VtkXmlReader(), tempfile.mkdtemp(prefix="suanpan-smoke-")
-            )
+            diagnostics = check_installation(executable)
             message = "\n".join(item.render() for item in diagnostics)
             failed = any(item.severity is Severity.ERROR for item in diagnostics)
         except Exception as error:

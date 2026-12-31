@@ -20,6 +20,7 @@ from ..model import (
     CompiledOutput,
     ConstraintTerm,
     LoadCondition,
+    NodeRecord,
     ResolvedCell,
     ResolvedModel,
     SupportCondition,
@@ -54,6 +55,30 @@ class LoweredModel:
     constraints: tuple[CompiledConstraint, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _LoweringMesh:
+    """Per-compilation lookups shared by elements, supports, constraints and loads."""
+
+    nodes: Mapping[str, NodeRecord]
+    records: Mapping[str, CellRecord]
+    cells: Mapping[str, ResolvedCell]
+    active_dofs: Mapping[str, set[str]]
+
+    @classmethod
+    def build(cls, model: ResolvedModel, catalog: CapabilityCatalog) -> _LoweringMesh:
+        """Build the connectivity and degree-of-freedom maps only when needed."""
+        snapshot = model.snapshot
+        records = {cell.key: cell for cell in snapshot.mesh.cells}
+        needs_dofs = snapshot.constraints or snapshot.loads
+        needs_cells = any(load.surface_loads for load in snapshot.loads)
+        return cls(
+            nodes={node.key: node for node in snapshot.mesh.nodes},
+            records=records,
+            cells={cell.cell_id: cell for cell in model.cells} if needs_cells else {},
+            active_dofs=_node_active_dofs(model, catalog, records) if needs_dofs else {},
+        )
+
+
 def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
     """Lower the resolved model into deterministic command entities."""
     bag = DiagnosticBag()
@@ -78,11 +103,12 @@ def lower(model: ResolvedModel, catalog: CapabilityCatalog) -> LoweredModel:
     _emit_material_commands(model, catalog, emit, bag)
     _emit_section_commands(model, catalog, emit, bag)
     _emit_orientation_commands(model, catalog, emit, bag)
-    _emit_element_commands(model, catalog, emit, bag)
+    mesh = _LoweringMesh.build(model, catalog)
+    _emit_element_commands(model, mesh, catalog, emit, bag)
     auxiliary_files = _emit_amplitude_commands(model, catalog, emit)
-    _emit_support_commands(model, catalog, emit, bag)
-    constraints = _emit_constraint_commands(model, catalog, emit, bag)
-    _emit_load_commands(model, catalog, emit, bag)
+    _emit_support_commands(model, mesh, catalog, emit, bag)
+    constraints = _emit_constraint_commands(model, mesh, catalog, emit, bag)
+    _emit_load_commands(model, mesh, catalog, emit, bag)
     declaration = catalog.analyses.get(model.snapshot.analysis.procedure)
     controls, integrator = _emit_analysis_commands(model, catalog, emit, bag)
     outputs, modal = _emit_output_commands(model, catalog, emit, declaration)
@@ -236,16 +262,16 @@ def _emit_orientation_commands(
 
 def _emit_element_commands(
     model: ResolvedModel,
+    mesh: _LoweringMesh,
     catalog: CapabilityCatalog,
     emit: Emit,
     bag: DiagnosticBag,
 ) -> None:
-    mesh_cells = {cell.key: cell for cell in model.snapshot.mesh.cells}
     for cell in model.cells:
         formulation = catalog.formulation(cell.formulation_key)
         topology = catalog.topology(cell.topology_key)
         command = formulation.command
-        record = mesh_cells.get(cell.cell_id)
+        record = mesh.records.get(cell.cell_id)
         if record is None:
             bag.error(
                 "lower.element.unknown",
@@ -405,6 +431,7 @@ class _ConstraintLedger:
 
 def _emit_support_commands(
     model: ResolvedModel,
+    mesh: _LoweringMesh,
     catalog: CapabilityCatalog,
     emit: Emit,
     bag: DiagnosticBag,
@@ -422,9 +449,11 @@ def _emit_support_commands(
                     support.origin,
                 )
                 continue
-            _emit_dirichlet(model, catalog, support, dirichlet_definition, ledger, emit, bag)
+            _emit_dirichlet(mesh.nodes, catalog, support, dirichlet_definition, ledger, emit, bag)
         elif support.kind == "prescribed_displacement":
-            _emit_prescribed(model, catalog, support, displacement_definition, ledger, emit, bag)
+            _emit_prescribed(
+                mesh.nodes, catalog, support, displacement_definition, ledger, emit, bag
+            )
         else:
             bag.error(
                 "lower.support.unsupported",
@@ -434,7 +463,7 @@ def _emit_support_commands(
 
 
 def _emit_dirichlet(
-    model: ResolvedModel,
+    nodes: Mapping[str, NodeRecord],
     catalog: CapabilityCatalog,
     support: SupportCondition,
     definition: CommandDefinition,
@@ -443,7 +472,7 @@ def _emit_dirichlet(
     bag: DiagnosticBag,
 ) -> None:
     constrained = {dof.dof for dof in support.dofs}
-    existing_nodes = _existing_nodes(model, support.node_ids, support.origin, bag)
+    existing_nodes = _existing_nodes(nodes, support.node_ids, support.origin, bag)
     if not existing_nodes:
         return
 
@@ -495,7 +524,7 @@ def _is_complete(support: SupportCondition, constrained: set[str]) -> bool:
 
 
 def _emit_prescribed(
-    model: ResolvedModel,
+    nodes: Mapping[str, NodeRecord],
     catalog: CapabilityCatalog,
     support: SupportCondition,
     definition: CommandDefinition,
@@ -503,7 +532,7 @@ def _emit_prescribed(
     emit: Emit,
     bag: DiagnosticBag,
 ) -> None:
-    existing_nodes = _existing_nodes(model, support.node_ids, support.origin, bag)
+    existing_nodes = _existing_nodes(nodes, support.node_ids, support.origin, bag)
     for dof in support.dofs:
         try:
             token = catalog.dof_token(dof.dof)
@@ -537,12 +566,11 @@ def _emit_prescribed(
 
 
 def _existing_nodes(
-    model: ResolvedModel,
+    known: Mapping[str, NodeRecord],
     node_ids: tuple[str, ...],
     origin: OriginRef,
     bag: DiagnosticBag,
 ) -> list[str]:
-    known = {node.key for node in model.snapshot.mesh.nodes}
     existing: list[str] = []
     seen: set[str] = set()
     for node in node_ids:
@@ -565,13 +593,12 @@ def _existing_nodes(
 
 def _emit_constraint_commands(
     model: ResolvedModel,
+    mesh: _LoweringMesh,
     catalog: CapabilityCatalog,
     emit: Emit,
     bag: DiagnosticBag,
 ) -> tuple[CompiledConstraint, ...]:
     compiled: list[CompiledConstraint] = []
-    node_records = {node.key: node for node in model.snapshot.mesh.nodes}
-    active_dofs = _node_active_dofs(model, catalog)
 
     for constraint in model.snapshot.constraints:
         definition = catalog.constraints.get(constraint.kind)
@@ -620,7 +647,7 @@ def _emit_constraint_commands(
                 continue
             if declaration.key in definition.term_fields:
                 terms, problems = _normalize_constraint_terms(
-                    raw, node_records, active_dofs, catalog
+                    raw, mesh.nodes, mesh.active_dofs, catalog
                 )
                 for code, message in problems:
                     bag.error(code, message, constraint.origin)
@@ -705,9 +732,9 @@ def _emit_constraint_commands(
 def _node_active_dofs(
     model: ResolvedModel,
     catalog: CapabilityCatalog,
+    records: Mapping[str, CellRecord],
 ) -> dict[str, set[str]]:
     active: dict[str, set[str]] = {}
-    records = {cell.key: cell for cell in model.snapshot.mesh.cells}
     for cell in model.cells:
         record = records.get(cell.cell_id)
         if record is None:
@@ -820,6 +847,7 @@ def _normalize_constraint_terms(
 
 def _emit_load_commands(
     model: ResolvedModel,
+    mesh: _LoweringMesh,
     catalog: CapabilityCatalog,
     emit: Emit,
     bag: DiagnosticBag,
@@ -827,25 +855,17 @@ def _emit_load_commands(
     forces: dict[tuple[str, int, str], float] = {}
     if not model.snapshot.loads:
         return
-    mesh = model.snapshot.mesh
-    node_lookup = {node.key: node for node in mesh.nodes}
-    active = _node_active_dofs(model, catalog)
-    load_mesh = _LoadMesh(
-        {cell.cell_id: cell for cell in model.cells},
-        {record.key: record for record in mesh.cells},
-        {node.key: node.coordinates for node in mesh.nodes},
-    )
     for condition in model.snapshot.loads:
-        _accumulate_condition(load_mesh, catalog, condition, forces, bag)
+        _accumulate_condition(mesh, catalog, condition, forces, bag)
 
     definition = catalog.condition("nodal_force").command
     for node_key, dof, amplitude_key in sorted(forces):
         magnitude = forces[(node_key, dof, amplitude_key)]
         if magnitude == 0.0:
             continue
-        node = node_lookup[node_key]
+        node = mesh.nodes[node_key]
         dof_name = ("UX", "UY", "UZ")[dof - 1]
-        if dof_name not in active.get(node_key, ()):
+        if dof_name not in mesh.active_dofs.get(node_key, ()):
             bag.error(
                 "lower.load.dof",
                 f"force acts on inactive {dof_name} at node {node_key!r}",
@@ -868,17 +888,8 @@ def _emit_load_commands(
         )
 
 
-@dataclass(frozen=True, slots=True)
-class _LoadMesh:
-    """Shared mesh indices for all load regions in a solve."""
-
-    cells: Mapping[str, ResolvedCell]
-    records: Mapping[str, CellRecord]
-    coordinates: Mapping[str, tuple[float, float, float]]
-
-
 def _accumulate_condition(
-    mesh: _LoadMesh,
+    mesh: _LoweringMesh,
     catalog: CapabilityCatalog,
     condition: LoadCondition,
     forces: dict[tuple[str, int, str], float],
@@ -886,7 +897,7 @@ def _accumulate_condition(
 ) -> None:
     amplitude = condition.amplitude or ""
     for load in condition.loads:
-        if load.node_id not in mesh.coordinates:
+        if load.node_id not in mesh.nodes:
             bag.error(
                 "lower.load.node",
                 f"nodal load references unknown node {load.node_id!r}",
@@ -902,7 +913,7 @@ def _accumulate_condition(
 
 
 def _accumulate_surface(
-    mesh: _LoadMesh,
+    mesh: _LoweringMesh,
     catalog: CapabilityCatalog,
     surface: SurfaceLoad,
     amplitude: str,
@@ -928,7 +939,7 @@ def _accumulate_surface(
     topology = catalog.topology(cell.topology_key)
     # Invalid source cells are diagnosed by element lowering and validation.
     if len(record.node_ids) != topology.node_count or any(
-        key not in mesh.coordinates for key in record.node_ids
+        key not in mesh.nodes for key in record.node_ids
     ):
         return
     facet = _match_facet(topology, record.node_ids, surface.node_ids)
@@ -939,13 +950,12 @@ def _accumulate_surface(
             surface.origin,
         )
         return
-    node_coordinates = mesh.coordinates
     facet_nodes = [record.node_ids[index] for index in facet.node_indices]
-    coordinates = [Vector3(*node_coordinates[key]) for key in facet_nodes]
+    coordinates = [Vector3(*mesh.nodes[key].coordinates) for key in facet_nodes]
     formulation = catalog.formulation(cell.formulation_key)
     reference = None
     if formulation.traits.kinematic_family == "solid":
-        reference = _centroid([Vector3(*node_coordinates[key]) for key in record.node_ids])
+        reference = _centroid([Vector3(*mesh.nodes[key].coordinates) for key in record.node_ids])
     try:
         loads = facet_nodal_forces(facet, coordinates, surface.pressure, reference)
     except ValueError as error:

@@ -43,17 +43,40 @@ avoids invalidation rules when a user edits a FreeCAD document.
   The decks, auxiliary amplitude files and compiled manifests serialized with sorted keys
   matched byte for byte. Export metadata containing destination paths was excluded.
 
+## Solver output and installation review
+
+The second review used `d1cca91` as its baseline.
+
+- Inventory discovery obtains block names and file links in one pass per top-level VTM.
+  It preserves document order, tracks repeated paths and rejects links outside the artifact
+  directory. The VTK reader still checks the files independently on live and detached import.
+  A failed leaf can otherwise be masked when VTK reuses the preceding grid.
+- The suanPan adapter owns terminal escape handling and log parsing. Completed runs stream
+  their logs through the same parser used for live output. An empty `[ERROR]` or `[FATAL]`
+  marker now blocks publication. A lock keeps the GUI's log tail, sequence number,
+  diagnostics and analysis time consistent while the output thread appends lines.
+- `DiagnosticBag` uses frozen diagnostic records as dictionary keys. Identical messages from
+  different source objects remain distinct and iteration preserves the first occurrence.
+- `application.installation` coordinates discovery, prompts and verification. The GUI supplies
+  the file dialog. A temporary directory owns the smoke deck and results for the duration of
+  verification. Normal solve workspaces retain their existing lifecycle.
+- Layer tests resolve relative imports and check dependencies in the compiler, catalog and
+  host-independent adapters. They also guard against direct solver, VTK and HDF5 adapter
+  imports in the GUI.
+
+For a local memory check, the input contained 100,000 identical analysis-time lines.
+Starting `tracemalloc` after writing the file, peak Python allocations during `scan_log` fell
+from 11.8 MB to 23 KB. Memory still scales with the longest line and the number of distinct
+diagnostics. A separate loop adding 4,000 distinct errors to a fresh bag took 868 ms before
+and 4 ms after the change. These figures isolate diagnostics and log handling.
+
 ## Remaining opportunities
 
-1. Profile large grouped outputs before changing VTK reads. The solver's
-   `Element/Visualisation/vtkParser.cpp` writes multiblock datasets. Inventory discovery
-   parses the VTM twice for block names and leaf paths. A single traversal could collect both.
-   Keep the reader's independent validation for detached imports and the per-grid checks
-   that catch a failed leaf when VTK reuses an earlier grid.
-2. The GUI still imports adapter helpers directly, and FreeCAD's task entry point calls
-   application services. The layer table describes the target boundaries. Move the remaining
-   executable selection and smoke-test coordination into application functions before enforcing
-   stricter import checks. Keep FreeCAD proxy module names stable for saved documents.
+1. The GUI still uses FreeCAD adapter helpers for document operations and preferences.
+   FreeCAD's task entry point calls application services. Keep proxy module names stable for
+   saved documents when refining these boundaries.
+2. Profile grouped VTK datasets before changing per-grid checks. The solver's
+   `Element/Visualisation/vtkParser.cpp` writes multiblock datasets, and the reader may need
+   to open each grid separately to detect partial failures.
 3. Separate pressure integration from command emission if additional facet types are added.
    Preserve the public `facet_nodal_forces` entry point and the existing load conservation tests.
-   Moving code solely to reduce file length would leave the same coupling in place.

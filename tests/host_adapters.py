@@ -2599,11 +2599,23 @@ def _check_analysis_settings_dialog() -> None:
         dialog = AnalysisSettingsDialog(solver)
         table = dialog.output
         _check(table.columnCount() == 3, "record fields need three columns")
+        headings = []
+        rows = {}
         for row in range(table.rowCount()):
+            if table.columnSpan(row, 0) == 3:
+                headings.append(table.item(row, 0).text())
+                continue
             token = table.item(row, 1).text()
+            rows[token] = row
             _check(bool(table.item(row, 2).text()), f"missing description for {token}")
-            if token in {"DT", "DC", "PEEQ"}:
+            if token in {"DT", "DC", "PEEQ", "SP", "EE"}:
                 table.item(row, 0).setCheckState(QtCore.Qt.CheckState.Checked)
+        _check(
+            headings
+            == ["Motion", "Stress", "Total strain", "Elastic strain", "Plasticity", "Damage"],
+            "unexpected output groups",
+        )
+        _check(table.isRowHidden(rows["V"]), "static procedure exposed velocity")
         _check(dialog.isModal(), "analysis settings dialog must be modal")
         _check(
             dialog.analysis_type.currentData() == "static",
@@ -2648,6 +2660,8 @@ def _check_analysis_settings_dialog() -> None:
         )
 
         dialog.analysis_type.setCurrentIndex(dialog.analysis_type.findData("dynamic"))
+        _check(not table.isRowHidden(rows["V"]), "dynamic procedure hid velocity")
+        table.item(rows["V"], 0).setCheckState(QtCore.Qt.CheckState.Checked)
         dialog.step_time.setText("2.5")
         dialog.initial_step_size.setText("0.25")
         dialog.minimum_step_size.setText("1e-6")
@@ -2664,7 +2678,7 @@ def _check_analysis_settings_dialog() -> None:
         )
         dialog.apply(solver)
         document.recompute()
-        _check(solver.Output == "U,S,DT,DC,PEEQ", "dialog lost scalar outputs")
+        _check(solver.Output == "U,V,S,SP,EE,PEEQ,DT,DC", "dialog lost scalar outputs")
         _check(solver.AnalysisType == "dynamic", "dialog did not store AnalysisType")
         _check(solver.StepTime == 2.5, "dialog did not store StepTime")
         _check(solver.InitialStepSize == 0.25, "dialog did not store InitialStepSize")

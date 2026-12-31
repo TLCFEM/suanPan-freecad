@@ -12,7 +12,7 @@ from ..catalog.analysis import ANALYSIS_TYPES
 from ..catalog.convergers import CONVERGER_TYPES, CONVERGERS, DEFAULT_CONVERGER
 from ..catalog.formulations import FORMULATIONS
 from ..catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES, INTEGRATORS
-from ..catalog.outputs import OUTPUT_DEFINITIONS
+from ..catalog.outputs import OUTPUT_DEFINITIONS, OUTPUT_GROUPS
 from ..framework.fields import ValueType
 from ..framework.units import format_number
 
@@ -459,20 +459,39 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         executable_layout.addWidget(browse)
         form.addRow("Executable", executable)
 
-        self.output = QtWidgets.QTableWidget(len(OUTPUT_DEFINITIONS), 3)
+        self.output = QtWidgets.QTableWidget(len(OUTPUT_DEFINITIONS) + len(OUTPUT_GROUPS), 3)
+        self._output_rows: dict[str, int] = {}
         self.output.setHorizontalHeaderLabels(["Record", "Token", "Description"])
         self.output.verticalHeader().hide()
         self.output.horizontalHeader().setStretchLastSection(True)
         self.output.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.output.setAlternatingRowColors(True)
-        for row, (token, field) in enumerate(OUTPUT_DEFINITIONS.items()):
-            toggle = QtWidgets.QTableWidgetItem()
-            if token == "U":
-                toggle.setFlags(toggle.flags() & ~QtCore.Qt.ItemFlag.ItemIsEnabled)
-                toggle.setToolTip("Required for FreeCAD mechanical results")
-            self.output.setItem(row, 0, toggle)
-            self.output.setItem(row, 1, QtWidgets.QTableWidgetItem(token))
-            self.output.setItem(row, 2, QtWidgets.QTableWidgetItem(field.description))
+        row = 0
+        for title, fields in OUTPUT_GROUPS.items():
+            header = QtWidgets.QTableWidgetItem(title)
+            font = header.font()
+            font.setBold(True)
+            header.setFont(font)
+            header.setBackground(self.output.palette().alternateBase())
+            header.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
+            self.output.setSpan(row, 0, 1, 3)
+            self.output.setItem(row, 0, header)
+            row += 1
+            for field in fields:
+                self._output_rows[field.key] = row
+                toggle = QtWidgets.QTableWidgetItem()
+                if field.key == "U":
+                    toggle.setFlags(toggle.flags() & ~QtCore.Qt.ItemFlag.ItemIsEnabled)
+                    toggle.setToolTip("Required for FreeCAD mechanical results")
+                description = QtWidgets.QTableWidgetItem(field.description)
+                if field.material_laws:
+                    description.setToolTip(
+                        "Supported material laws: " + ", ".join(field.material_laws)
+                    )
+                self.output.setItem(row, 0, toggle)
+                self.output.setItem(row, 1, QtWidgets.QTableWidgetItem(field.key))
+                self.output.setItem(row, 2, description)
+                row += 1
         self.output.resizeColumnsToContents()
         self.output.resizeRowsToContents()
         self.output.setMinimumHeight(260)
@@ -516,7 +535,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         selected = {
             key.strip().upper() for key in str(value("Output")).replace(";", ",").split(",")
         }
-        for row, token in enumerate(OUTPUT_DEFINITIONS):
+        for token, row in self._output_rows.items():
             checked = token == "U" or token in selected
             self.output.item(row, 0).setCheckState(
                 QtCore.Qt.CheckState.Checked if checked else QtCore.Qt.CheckState.Unchecked
@@ -539,6 +558,9 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
     def _analysis_type_changed(self, _index: int = -1) -> None:
         procedure = str(self.analysis_type.currentData() or self.analysis_type.currentText())
         self.output.setEnabled(procedure != "frequency")
+        for token, row in self._output_rows.items():
+            kinds = OUTPUT_DEFINITIONS[token].analysis_kinds
+            self.output.setRowHidden(row, bool(kinds) and procedure not in kinds)
         visible = {
             "analysis": True,
             "step": procedure != "frequency",
@@ -647,8 +669,9 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
             "Executable": self.executable.text().strip(),
             "Output": ",".join(
                 token
-                for row, token in enumerate(OUTPUT_DEFINITIONS)
-                if self.output.item(row, 0).checkState() == QtCore.Qt.CheckState.Checked
+                for token, row in self._output_rows.items()
+                if not self.output.isRowHidden(row)
+                and self.output.item(row, 0).checkState() == QtCore.Qt.CheckState.Checked
             ),
             "KeepResults": self.keep_results.isChecked(),
             "EigenModeCount": eigen_count,

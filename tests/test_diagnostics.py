@@ -49,3 +49,14 @@ def test_diagnostic_render_and_dict() -> None:
 def test_origin_describe_without_subelement() -> None:
     origin = OriginRef("doc", 1, "Material", "App::MaterialObjectPython")
     assert origin.describe() == "Material (App::MaterialObjectPython)"
+
+
+def test_bag_preserves_first_occurrence_and_distinct_provenance() -> None:
+    first = Diagnostic(Severity.ERROR, "load", "missing", ORIGIN)
+    other = Diagnostic(Severity.ERROR, "load", "missing", OriginRef("doc", 8, "Load", "Force"))
+    warning = Diagnostic(Severity.WARNING, "load", "missing", ORIGIN)
+    bag = DiagnosticBag([first, other, first])
+    bag.extend([warning, other])
+    assert bag.items == (first, other, warning)
+    assert bag.errors == (first, other)
+    assert bag.warnings == (warning,)

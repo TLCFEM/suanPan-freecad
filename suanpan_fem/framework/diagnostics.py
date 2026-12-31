@@ -60,20 +60,15 @@ class DiagnosticError(Exception):
         super().__init__(message)
 
 
-@dataclass
 class DiagnosticBag:
     """An ordered, de-duplicated collection of diagnostics."""
 
-    _items: list[Diagnostic] | None = None
-
-    def __post_init__(self) -> None:
-        if self._items is None:
-            self._items = []
+    def __init__(self, diagnostics: Iterable[Diagnostic] = ()) -> None:
+        self._items: dict[Diagnostic, None] = dict.fromkeys(diagnostics)
 
     def add(self, diagnostic: Diagnostic) -> None:
         """Add a diagnostic unless an identical one is already present."""
-        if diagnostic not in self._items:
-            self._items.append(diagnostic)
+        self._items[diagnostic] = None
 
     def error(
         self,

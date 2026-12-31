@@ -386,3 +386,43 @@ def test_callback_failure_does_not_truncate_solver_log(tmp_path):
     assert "panel closed" in handle.output_error
     assert workspace.log_path.read_text() == output
     assert process.stdout.closed
+
+
+def test_inventory_reads_each_multiblock_once_and_preserves_order(tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    workspace = RunWorkspace.create(tmp_path, "nested")
+    results = workspace.results_directory
+    root = results / "U.vtm"
+    nested = results / "part.vtm"
+    root.write_text(
+        '<R><Block name="outer"><DataSet file="part.vtm"/>'
+        '<DataSet name="override" file="b.vtu"/></Block><DataSet file="a.vtu"/></R>'
+    )
+    nested.write_text('<R><DataSet file="a.vtu"/><DataSet file="U.vtm"/></R>')
+    for filename in ("a.vtu", "b.vtu"):
+        (results / filename).touch()
+    parsed = []
+    parse = ET.parse
+
+    def record(path):
+        parsed.append(path)
+        return parse(path)
+
+    monkeypatch.setattr(ET, "parse", record)
+    inventory = collect_outputs(workspace, _compilation("results/U.vtm"), 0)
+    assert parsed == [root, nested]
+    assert [block.name for block in inventory.blocks] == ["outer", "override", ""]
+    assert inventory.leaf_files == (nested, results / "a.vtu", results / "b.vtu")
+    assert not inventory.missing
+    assert not inventory.unclaimed
+
+
+def test_inventory_rejects_reference_outside_artifact_directory(tmp_path):
+    workspace = RunWorkspace.create(tmp_path, "sibling")
+    other = workspace.directory / "other.vtu"
+    other.touch()
+    (workspace.results_directory / "U.vtm").write_text('<R><DataSet file="../other.vtu"/></R>')
+    inventory = collect_outputs(workspace, _compilation("results/U.vtm"), 0)
+    assert inventory.missing == (other,)
+    assert not inventory.leaf_files

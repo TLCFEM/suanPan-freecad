@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from pathlib import Path
 
 from ...framework.execution.protocol import BlockReference, OutputInventory, RunWorkspace
@@ -11,65 +12,61 @@ from ...framework.model import CompilationResult
 __all__ = ["block_references", "collect_outputs", "referenced_datasets"]
 
 
+def _read_vtm(path: Path) -> tuple[tuple[BlockReference, ...], list[Path]]:
+    """Read block metadata and direct file links together, in document order."""
+    if path.suffix.lower() != ".vtm" or not path.is_file():
+        return (), []
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError:
+        # Inventory is best effort. The VTK reader diagnoses invalid XML before import.
+        return (), []
+
+    blocks: list[BlockReference] = []
+    links: list[Path] = []
+    pending = [(root, "")]
+    while pending:
+        element, inherited = pending.pop()
+        name = element.get("name") or inherited
+        reference = element.get("file")
+        dataset = None
+        if reference:
+            dataset = (path.parent / reference).resolve()
+            links.append(dataset)
+        if element.tag == "DataSet":
+            blocks.append(BlockReference(path, name, dataset))
+        if element.tag == "Block":
+            inherited = name
+        pending.extend((child, inherited) for child in reversed(element))
+    return tuple(blocks), links
+
+
 def block_references(path: Path) -> tuple[BlockReference, ...]:
     """Return every named multiblock entry and its referenced leaf dataset."""
-    root = _parse_vtm(path)
-    if root is None:
-        return ()
-    artifact = path.resolve()
-    references: list[BlockReference] = []
-
-    def walk(element: ET.Element, inherited: str) -> None:
-        for child in element:
-            if child.tag == "Block":
-                name = child.get("name") or inherited
-                walk(child, name)
-            elif child.tag == "DataSet":
-                reference = child.get("file")
-                dataset = (path.parent / reference).resolve() if reference else None
-                references.append(BlockReference(artifact, child.get("name") or inherited, dataset))
-            else:
-                walk(child, inherited)
-
-    walk(root, "")
-    return tuple(references)
+    blocks, _ = _read_vtm(path.resolve())
+    return blocks
 
 
-def referenced_datasets(path: Path) -> tuple[Path, ...]:
-    """Return every dataset referenced by a VTK XML file, recursively."""
-    base = path.parent.resolve()
-    found: list[Path] = []
-    seen: set[Path] = set()
-    path = path.resolve()
-    pending = [path]
+def _walk_links(path: Path, links: list[Path]) -> Iterator[Path]:
+    """Visit descendants once without following links outside the artifact directory."""
+    seen = {path}
+    pending = list(reversed(links))
     while pending:
         candidate = pending.pop()
         if candidate in seen:
             continue
         seen.add(candidate)
-        if candidate != path:
-            found.append(candidate)
-        if not candidate.is_relative_to(base):
-            continue
-        root = _parse_vtm(candidate)
-        if root is None:
-            continue
-        for element in reversed(list(root.iter())):
-            reference = element.get("file")
-            if reference:
-                child = (candidate.parent / reference).resolve()
-                if child not in seen:
-                    pending.append(child)
-    return tuple(found)
+        yield candidate
+        if candidate.is_relative_to(path.parent) and candidate.suffix.lower() == ".vtm":
+            _, children = _read_vtm(candidate)
+            pending.extend(reversed(children))
 
 
-def _parse_vtm(path: Path) -> ET.Element | None:
-    if path.suffix.lower() != ".vtm" or not path.is_file():
-        return None
-    try:
-        return ET.parse(path).getroot()
-    except ET.ParseError:
-        return None
+def referenced_datasets(path: Path) -> tuple[Path, ...]:
+    """Return every dataset referenced by a VTK XML file, recursively."""
+    path = path.resolve()
+    _, links = _read_vtm(path)
+    return tuple(_walk_links(path, links))
 
 
 def collect_outputs(
@@ -80,8 +77,8 @@ def collect_outputs(
     """Inventory expected artifacts, referenced leaves, and unclaimed files."""
     root = workspace.directory.resolve()
     artifacts: list[Path] = []
-    missing: list[Path] = []
-    leaves: list[Path] = []
+    missing: dict[Path, None] = {}
+    leaves: dict[Path, None] = {}
     blocks: list[BlockReference] = []
     expected_paths = [output.relative_path for output in compilation.compiled.outputs]
     modal = compilation.compiled.modal
@@ -91,15 +88,15 @@ def collect_outputs(
         candidate = (workspace.directory / relative_path).resolve()
         if candidate.is_relative_to(root) and candidate.is_file():
             artifacts.append(candidate)
-            blocks.extend(block_references(candidate))
-            for leaf in referenced_datasets(candidate):
-                if not leaf.is_relative_to(root) or not leaf.is_file():
-                    if leaf not in missing:
-                        missing.append(leaf)
-                elif leaf not in leaves:
-                    leaves.append(leaf)
+            references, links = _read_vtm(candidate)
+            blocks.extend(references)
+            for leaf in _walk_links(candidate, links):
+                if not leaf.is_relative_to(candidate.parent) or not leaf.is_file():
+                    missing[leaf] = None
+                else:
+                    leaves[leaf] = None
         else:
-            missing.append(candidate)
+            missing[candidate] = None
 
     claimed = set(artifacts) | set(leaves)
     unclaimed: list[Path] = []

@@ -19,10 +19,6 @@ __all__ = [
 ]
 
 
-def _reverse(count: int) -> tuple[int, ...]:
-    return tuple(reversed(range(count)))
-
-
 _TRI_QUADRATURE_3 = (
     ((1.0 / 6.0, 1.0 / 6.0), 1.0 / 6.0),
     ((2.0 / 3.0, 1.0 / 6.0), 1.0 / 6.0),
@@ -275,7 +271,7 @@ LINE2 = TopologyDefinition(
     vtk_cell_types=(3,),
     host_to_canonical=_IDENTITY_2,
     solver_to_canonical=_IDENTITY_2,
-    vtk_to_canonical=_reverse(2),
+    vtk_to_canonical=_IDENTITY_2,
 )
 
 TRIA3 = TopologyDefinition(
@@ -285,7 +281,7 @@ TRIA3 = TopologyDefinition(
     vtk_cell_types=(5,),
     host_to_canonical=_IDENTITY_3,
     solver_to_canonical=_IDENTITY_3,
-    vtk_to_canonical=_reverse(3),
+    vtk_to_canonical=_IDENTITY_3,
     facets=(FacetDefinition("face", _IDENTITY_3, 5),),
 )
 
@@ -296,7 +292,7 @@ TRIA6 = TopologyDefinition(
     vtk_cell_types=(22,),
     host_to_canonical=_IDENTITY_6,
     solver_to_canonical=_IDENTITY_6,
-    vtk_to_canonical=_reverse(6),
+    vtk_to_canonical=_IDENTITY_6,
     facets=(FacetDefinition("face", _IDENTITY_6, 22),),
 )
 
@@ -307,7 +303,7 @@ QUAD4 = TopologyDefinition(
     vtk_cell_types=(9,),
     host_to_canonical=_IDENTITY_4,
     solver_to_canonical=_IDENTITY_4,
-    vtk_to_canonical=_reverse(4),
+    vtk_to_canonical=_IDENTITY_4,
     facets=(FacetDefinition("face", _IDENTITY_4, 9),),
 )
 
@@ -318,7 +314,7 @@ QUAD8 = TopologyDefinition(
     vtk_cell_types=(23,),
     host_to_canonical=_IDENTITY_8,
     solver_to_canonical=_IDENTITY_8,
-    vtk_to_canonical=_reverse(8),
+    vtk_to_canonical=_IDENTITY_8,
     facets=(FacetDefinition("face", _IDENTITY_8, 23),),
 )
 
@@ -329,7 +325,7 @@ TETRA4 = TopologyDefinition(
     vtk_cell_types=(10,),
     host_to_canonical=(0, 2, 1, 3),
     solver_to_canonical=_IDENTITY_4,
-    vtk_to_canonical=_reverse(4),
+    vtk_to_canonical=_IDENTITY_4,
     facets=(
         FacetDefinition("face0", (0, 2, 1), 5),
         FacetDefinition("face1", (0, 1, 3), 5),
@@ -345,7 +341,7 @@ HEXA8 = TopologyDefinition(
     vtk_cell_types=(12,),
     host_to_canonical=_IDENTITY_8,
     solver_to_canonical=_IDENTITY_8,
-    vtk_to_canonical=_reverse(8),
+    vtk_to_canonical=_IDENTITY_8,
     facets=(
         FacetDefinition("face0", (0, 3, 2, 1), 9),
         FacetDefinition("face1", (4, 5, 6, 7), 9),
@@ -363,7 +359,7 @@ HEXA20 = TopologyDefinition(
     vtk_cell_types=(25,),
     host_to_canonical=_IDENTITY_20,
     solver_to_canonical=_IDENTITY_20,
-    vtk_to_canonical=_reverse(20),
+    vtk_to_canonical=_IDENTITY_20,
     facets=(
         FacetDefinition("face0", (0, 3, 2, 1, 11, 10, 9, 8), 23),
         FacetDefinition("face1", (4, 5, 6, 7, 12, 13, 14, 15), 23),

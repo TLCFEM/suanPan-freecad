@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 
 import FreeCAD
@@ -214,25 +215,42 @@ def _extract_forces(
         obj = femobj.get("Object")
         if obj is None:
             continue
+        origin = _origin(document, obj)
         direction = _direction(obj)
+        length = direction.norm()
+        if not math.isfinite(length) or length == 0:
+            bag.error("freecad.force.direction", "force has no valid direction", origin)
+            continue
         nodal: list[NodalLoad] = []
         table = femobj.get("NodeLoadTable") or ()
         for entry in table:
-            if not isinstance(entry, tuple | list) or len(entry) < 2:
+            if (
+                not isinstance(entry, tuple | list)
+                or len(entry) < 2
+                or not isinstance(entry[1], Mapping)
+                or not entry[1]
+            ):
+                bag.error("freecad.force.table", "invalid or empty nodal force table", origin)
                 continue
-            for node_id, magnitude in (entry[1] or {}).items():
-                key = _node_key(node_id)
-                if key not in known:
+            for node_id, magnitude in entry[1].items():
+                try:
+                    key = _node_key(node_id)
+                except (TypeError, ValueError, OverflowError):
+                    bag.error("freecad.force.node", f"invalid force node {node_id!r}", origin)
                     continue
-                value = float(magnitude)
-                nodal.append(
-                    NodalLoad(
-                        key,
-                        direction * value,
-                        _origin(document, obj),
-                    )
-                )
+                if key not in known:
+                    bag.error("freecad.force.node", f"force references unknown node {key}", origin)
+                    continue
+                try:
+                    value = float(magnitude)
+                except (TypeError, ValueError, OverflowError):
+                    value = math.nan
+                if not math.isfinite(value):
+                    bag.error("freecad.force.value", f"invalid force at node {key}", origin)
+                    continue
+                nodal.append(NodalLoad(key, direction * value, origin))
         if not nodal:
+            bag.error("freecad.force.empty", "force resolves to no mesh nodes", origin)
             continue
         amplitude = _extract_amplitude(obj, document, bag, amplitudes)
         conditions.append(
@@ -333,7 +351,9 @@ def _extract_pressures(
                         "boundary facet",
                         _origin(document, obj, name),
                     )
-        if surface_loads:
+        if not surface_loads:
+            bag.error("freecad.pressure.empty", "pressure resolves to no mesh facets", origin)
+        else:
             conditions.append(
                 LoadCondition(
                     EntityRef("load", str(getattr(obj, "Name", index)), origin),

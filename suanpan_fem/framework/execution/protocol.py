@@ -166,6 +166,7 @@ class RunHandle:
     exit_code: int | None = None
     cancelled: bool = False
     cancel_requested: float | None = None
+    output_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,6 +241,9 @@ class SolverBackend(Protocol):
 
     def collect_outputs(self, handle: RunHandle) -> OutputInventory:
         """Collect the artifacts produced by the completed run."""
+
+    def finish(self, handle: RunHandle, state: RunState) -> None:
+        """Persist the terminal state after application validation."""
 
 
 class DatasetReader(Protocol):

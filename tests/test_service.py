@@ -30,6 +30,9 @@ class _Backend:
         handle.exit_code = 0
         return 0
 
+    def finish(self, handle, state):
+        self.terminal_state = state
+
     def collect_outputs(self, handle: RunHandle) -> OutputInventory:
         return self.inventory
 
@@ -85,6 +88,8 @@ def test_solver_probe_notes_are_reported(tmp_path: Path) -> None:
         ("reader", "run.reader"),
         ("mapping", "run.mapping"),
         ("corrupt", "run.manifest"),
+        ("modified", "run.manifest"),
+        ("output", "run.output"),
         ("collection", "run.inventory"),
         ("exit", "run.exit"),
         ("cancel", "run.cancelled"),
@@ -99,6 +104,9 @@ def test_failure_finishes_callback_sequence(tmp_path, stage, expected):
         manifest["analysis"] = {"kind": "eigen"}
     if stage == "mapping":
         manifest["outputs"] = [{}]
+    compilation = replace(compilation, manifest=dict(manifest))
+    if stage == "modified":
+        manifest["outputs"] = []
     workspace.manifest_path.write_text("{" if stage == "corrupt" else json.dumps(manifest))
 
     class Backend(_Backend):
@@ -121,11 +129,14 @@ def test_failure_finishes_callback_sequence(tmp_path, stage, expected):
         _active(workspace, compilation), callbacks=RunCallbacks(on_state=states.append)
     )
     active.handle.cancelled = stage == "cancel"
+    if stage == "output":
+        active.handle.output_error = "disk full"
     service = AnalysisService(CATALOG, Backend(_inventory(workspace)), Reader())
     outcome = service.complete(active)
     assert not outcome.succeeded
     assert expected in {item.code for item in outcome.diagnostics}
     terminal = RunState.CANCELLED if stage == "cancel" else RunState.FAILED
+    assert service.backend.terminal_state == terminal
     assert states[-1] == terminal
     assert states.count(terminal) == 1
     assert RunState.COMPLETED not in states

@@ -5,7 +5,6 @@ from __future__ import annotations
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 from ...framework.execution.protocol import (
     BackendCapabilities,
@@ -19,7 +18,7 @@ from ...framework.execution.protocol import (
 from ...framework.model import CompilationResult
 from .discovery import ProbeError, find_executable, probe_executable, strip_terminal_sequences
 from .inventory import collect_outputs
-from .writer import mark_inventory, write_prepared_run
+from .writer import mark_inventory, update_manifest, write_prepared_run
 
 __all__ = ["BackendError", "SuanPanBackend"]
 
@@ -99,7 +98,7 @@ class SuanPanBackend:
         handle.process = process
         reader = threading.Thread(
             target=_pump_output,
-            args=(process, prepared.workspace.log_path, callbacks),
+            args=(process, handle, callbacks),
             name="suanpan-output",
             daemon=True,
         )
@@ -117,6 +116,8 @@ class SuanPanBackend:
         reader = handle.reader
         if isinstance(reader, threading.Thread):
             reader.join(timeout=5.0)
+            if reader.is_alive():
+                handle.output_error = "solver output stream did not close"
         handle.exit_code = code
         return code
 
@@ -190,11 +191,11 @@ class SuanPanBackend:
             str(path.relative_to(root)) for path in inventory.unclaimed if path.is_relative_to(root)
         ]
         if handle.cancelled:
-            status = "cancelled"
-        elif inventory.exit_code == 0 and not inventory.missing:
-            status = "completed"
+            status = RunState.CANCELLED
+        elif inventory.exit_code == 0 and not inventory.missing and not handle.output_error:
+            status = RunState.COLLECTING
         else:
-            status = "failed"
+            status = RunState.FAILED
         mark_inventory(
             handle.workspace,
             files,
@@ -205,6 +206,13 @@ class SuanPanBackend:
         )
         return inventory
 
+    def finish(self, handle: RunHandle, state: RunState) -> None:
+        """Commit the application outcome after log, result and publication checks."""
+        update_manifest(
+            handle.workspace,
+            completion={"status": state.value, "exit_code": handle.exit_code},
+        )
+
     # ---------------------------------------------------------------------------------------------
     # headless convenience
 
@@ -214,7 +222,7 @@ class SuanPanBackend:
         workspace: RunWorkspace,
         callbacks: RunCallbacks | None = None,
     ) -> tuple[RunHandle, OutputInventory]:
-        """Prepare, execute, and collect one run synchronously."""
+        """Collect raw artifacts synchronously. AnalysisService validates and closes the run."""
         hooks = callbacks or RunCallbacks()
         prepared = self.prepare(compilation, workspace)
         handle = self.start(prepared, hooks)
@@ -227,19 +235,34 @@ class SuanPanBackend:
 
 def _pump_output(
     process: subprocess.Popen[str],
-    log_path: Path,
+    handle: RunHandle,
     callbacks: RunCallbacks,
 ) -> None:
     stream = process.stdout
     if stream is None:
+        handle.output_error = "missing solver output stream"
         return
-    with log_path.open("w", encoding="utf-8", newline="\n") as log:
-        for raw in stream:
-            line = strip_terminal_sequences(raw)
-            log.write(line)
-            log.flush()
-            callbacks.output(line)
-    stream.close()
+    with stream:
+        try:
+            with handle.workspace.log_path.open("x", encoding="utf-8", newline="\n") as log:
+                for raw in stream:
+                    line = strip_terminal_sequences(raw)
+                    log.write(line)
+                    log.flush()
+                    if handle.output_error is None:
+                        try:
+                            callbacks.output(line)
+                        except Exception as error:
+                            handle.output_error = f"output callback failed: {error}"
+        except OSError as error:
+            handle.output_error = f"could not capture solver output: {error}"
+            # Keep draining the pipe even when the filesystem fails. Otherwise
+            # the solver can block forever on a full stdout pipe.
+            try:
+                for _ in stream:
+                    pass
+            except OSError:
+                return
 
 
 def elapsed_seconds(started: float) -> float:

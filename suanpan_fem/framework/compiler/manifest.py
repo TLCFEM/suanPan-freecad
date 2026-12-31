@@ -20,12 +20,20 @@ from ..model import (
 )
 from ..units import AREA, DENSITY, DIMENSIONLESS, LENGTH, PRESSURE, TIME, Quantity
 
-__all__ = ["MANIFEST_SCHEMA_VERSION", "build_manifest"]
+__all__ = ["MANIFEST_SCHEMA_VERSION", "MANIFEST_UNITS", "build_manifest"]
 
 if TYPE_CHECKING:
     from ...catalog.registry import CapabilityCatalog
 
 MANIFEST_SCHEMA_VERSION = 1
+MANIFEST_UNITS = {
+    "system": "SI",
+    "length": "m",
+    "force": "N",
+    "stress": "Pa",
+    "density": "kg/m^3",
+    "time": "s",
+}
 PLUGIN_VERSION = "0.1.0"
 
 
@@ -223,14 +231,7 @@ def build_manifest(
                 "dofs": list(modal.dofs),
             },
         },
-        "units": {
-            "system": "SI",
-            "length": "m",
-            "force": "N",
-            "stress": "Pa",
-            "density": "kg/m^3",
-            "time": "s",
-        },
+        "units": dict(MANIFEST_UNITS),
         "source_mesh": {
             "fingerprint": source_mesh_fingerprint(model),
             "nodes": len(mesh.nodes),

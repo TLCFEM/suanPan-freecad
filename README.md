@@ -414,9 +414,11 @@ CalculiX writer cannot express.
    `KeepResults` property to remove earlier suanPan result objects after a newer run is published
    successfully.
 
-The GUI run is asynchronous: the solver executes in a separate process, and the document is only
-touched on the host thread after the process has exited. **Cancel** terminates the process and
-never publishes a partial result. **Open log** opens `solver.log` from the run directory.
+The GUI runs the solver in a separate process. Each solver machine owns its prepared model and
+process handle. Before publishing, the plugin reads the current analysis on the FreeCAD host
+thread and checks its mesh geometry, connectivity and resolved region assignments against the
+prepared model. If they changed during the solve, publication stops and existing results remain
+in the document. **Cancel** stops the process. **Open log** opens `solver.log` in the run directory.
 
 **suanPan → Export suanPan model input** runs the active analysis through the same extraction,
 resolution, lowering, validation, and compilation pipeline as a solver run, then writes the
@@ -427,8 +429,9 @@ instead of a file receives `model.supan` and a `manifest.json` recording the com
 **suanPan → Import suanPan results** attaches a finished run directory to the active analysis
 without re-running the solver. This detached import rebuilds the result mesh from the run manifest
 and deliberately skips the source-mesh fingerprint check, so persisted results can be reviewed in
-another document or after the analysis mesh changed. Only runs whose manifest records a completed
-status are accepted. A fatal error in a retained solver log also blocks publication.
+another document or after the analysis mesh changed. Import requires a manifest with status
+`completed` and integer exit code zero. A fatal error in a retained solver log also blocks
+publication.
 
 Live runs and detached imports use the same result checks. Each VTK output must resolve to one
 dataset. Its array name, component order and recovery rule must match the installed catalog.
@@ -448,8 +451,11 @@ run-<timestamp>/
   results/         VTM snapshots and referenced VTU leaf datasets
 ```
 
-A cancelled or failed run keeps its directory for diagnosis. Workspace retention is controlled by
-`WorkspacePolicy`.
+A successful process exit with all expected files moves the manifest to `collecting`.
+`AnalysisService` calls the backend’s `finish(handle, state)` after checking the log, reading and
+mapping results, and attempting any requested publication. Only a successful outcome sets
+`completed`. Direct use of `SuanPanBackend.run_blocking` stops at raw artifact collection.
+A cancelled or failed run keeps its directory for diagnosis. `WorkspacePolicy` controls retention.
 
 ### Headless use
 
@@ -498,18 +504,23 @@ FreeCAD-free and directly testable.
 Framework values are SI (`m`, `N`, `Pa`, `kg/m³`) and are converted at the FreeCAD boundary
 (`mm`, `MPa`). Extraction converts the FreeCAD host mesh into the canonical node order used by the
 solver; volume elements are stored with positive orientation, so tension produces tensile stress
-and strain. Solver decks preserve that order and VTK output is mapped back by node set and cell
-topology. Stress and strain use suanPan's `[xx, yy, zz, xy, yz, xz]` storage order, which is
+and strain. Each VTK cell must match the declared type and ordered local connectivity, even if
+the file lists points or cells in a different order. For meshes far from the origin, the mapper
+also checks the exact single-precision representation of each source point. Ambiguous matches
+stop import. Stress and strain use suanPan's `[xx, yy, zz, xy, yz, xz]` storage order, which is
 reordered to FreeCAD's `[xx, yy, zz, xy, xz, yz]` during recovery. Compiled decks contain no
 timestamps or absolute temporary paths.
 
 ### Validation
 
-A zero exit code is necessary but not sufficient. A run is only published when the process was not
-cancelled, the log contains no fatal solver error, every requested VTM and referenced leaf dataset
-exists and is readable, required arrays and VTK cell types validate, and every point and cell maps
-uniquely to the source mesh. Incomplete output is retained in the run directory but never attached
-to the document.
+Before solving, the plugin reports unresolved forces and pressures, degenerate pressure facets,
+duplicate output requests and forces acting on inactive degrees of freedom. For example, a
+membrane with only in-plane translations cannot carry a transverse pressure.
+
+For snapshot results, the plugin checks each requested VTM and its referenced grids, required
+arrays, cell types and mesh correspondence. When a VTM references several grids, the reader
+also opens each grid independently to detect errors that VTK can omit from the composite
+reader’s status. Incomplete results stay in the run directory for diagnosis.
 
 ## Development
 

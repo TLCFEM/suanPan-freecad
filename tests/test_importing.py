@@ -261,3 +261,30 @@ def test_duplicate_declaration_cannot_overwrite_field(tmp_path):
     result = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)))
     assert not result.succeeded
     assert "map.output.duplicate" in {item.code for item in result.diagnostics}
+
+
+@pytest.mark.parametrize("code", [None, False, 0.0, "0", 1])
+def test_completion_requires_a_successful_process_exit(tmp_path, code):
+    manifest = dict(_MANIFEST, completion={"status": "completed", "exit_code": code})
+    directory = _run_directory(tmp_path, manifest)
+    result = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)))
+    assert [item.code for item in result.diagnostics] == ["import.incomplete"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"manifest_schema_version": 999},
+        {"units": {"length": "mm"}},
+        {"nodes": [*_MANIFEST["nodes"], _MANIFEST["nodes"][0]]},
+        {"cells": [_MANIFEST["cells"][0]] * 2},
+        {"vtk": {"geometry": "deformed", "geometry_scale": 1.0}},
+        {"nodes": [{**_MANIFEST["nodes"][0], "tag": True}, *_MANIFEST["nodes"][1:]]},
+    ],
+)
+def test_inconsistent_mesh_metadata_prevents_publication(tmp_path, change):
+    directory = _run_directory(tmp_path, {**_MANIFEST, **change})
+    publisher = _Publisher()
+    result = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), publisher)
+    assert not result.succeeded
+    assert publisher.recovered is None

@@ -50,6 +50,7 @@ class OutputDefinition:
     grouping: str
     adaptive_grouping: bool = False
     description: str = ""
+    requires_continuity: bool = False
 
     def result_contract(self) -> dict[str, object]:
         """Describe the stored and recovered components shared by export and import."""
@@ -64,6 +65,7 @@ class OutputDefinition:
             "frame": self.frame,
             "dimension": str(self.dimension),
             "recovery": self.recovery,
+            "requires_continuity": self.requires_continuity,
         }
 
     @property
@@ -88,6 +90,7 @@ OUTPUT_DEFINITIONS: dict[str, OutputDefinition] = {
         strategy=OutputStrategyKey.FINAL_SNAPSHOT,
         grouping=OutputGrouping.SHARED,
         description="Nodal displacement",
+        requires_continuity=True,
     ),
     "S": OutputDefinition(
         key="S",

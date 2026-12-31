@@ -27,7 +27,7 @@ __all__ = ["Check", "Prepare", "Results", "Solve", "create_machine"]
 
 @dataclass(slots=True)
 class _Session:
-    """State shared between the solver-framework tasks of one directory."""
+    """State shared between the solver-framework tasks of one machine."""
 
     snapshot: DocumentSnapshot | None = None
     compilation: CompilationResult | None = None
@@ -36,13 +36,15 @@ class _Session:
     service: AnalysisService | None = None
 
 
-_sessions: dict[str, _Session] = {}
-
 _POLL_INTERVAL = 0.05
 
 
-def _state(directory: str) -> _Session:
-    return _sessions.setdefault(directory, _Session())
+class _SessionTask:
+    """Keep the prepared model and process private to one solver machine."""
+
+    def __init__(self, session: _Session, *args: object) -> None:
+        super().__init__(*args)
+        self._session = session
 
 
 def _executable(solver: object) -> str | None:
@@ -140,7 +142,7 @@ class Check(_HostTask, run.Check):
             self.fail()
 
 
-class Prepare(_HostTask, run.Prepare):
+class Prepare(_SessionTask, _HostTask, run.Prepare):
     """Extract the document snapshot and write the run workspace."""
 
     def run(self) -> None:
@@ -149,7 +151,7 @@ class Prepare(_HostTask, run.Prepare):
 
     def _execute(self) -> None:
         self.pushStatus("Extracting analysis and compiling suanPan input...\n")
-        state = _state(self.directory)
+        state = self._session
         document = self.analysis.Document
         try:
             snapshot, diagnostics = extract_snapshot(document, self.analysis)
@@ -205,12 +207,12 @@ class Prepare(_HostTask, run.Prepare):
         self.pushStatus(f"Input deck written to {prepared.workspace.input_path}\n")
 
 
-class Solve(run.Solve):
+class Solve(_SessionTask, run.Solve):
     """Start suanPan, stream its output, and wait for the process to exit."""
 
     def run(self) -> None:
         """Execute the prepared deck and wait for the solver process."""
-        state = _state(self.directory)
+        state = self._session
         if state.prepared is None or state.service is None:
             self.report.error("the run was not prepared")
             self.fail()
@@ -237,15 +239,19 @@ class Solve(run.Solve):
                 time.sleep(_POLL_INTERVAL)
         finally:
             state.service.backend.wait(handle)
+        if handle.cancelled or handle.exit_code not in (0, None):
+            # Failed solves skip Results, so close the run here. The service
+            # rejects these handles before invoking any host publication code.
+            outcome = state.service.complete(ActiveRun(state.prepared, handle))
+            _report_diagnostics(self, outcome.diagnostics)
         if handle.cancelled:
             self.abort()
             return
         if handle.exit_code not in (0, None):
-            self.report.error(f"suanPan exited with code {handle.exit_code}")
             self.fail()
 
 
-class Results(_HostTask, run.Results):
+class Results(_SessionTask, _HostTask, run.Results):
     """Collect, map, and publish the completed run."""
 
     def run(self) -> None:
@@ -253,7 +259,7 @@ class Results(_HostTask, run.Results):
         self._run_on_host(self._execute)
 
     def _execute(self) -> None:
-        state = _state(self.directory)
+        state = self._session
         if state.prepared is None or state.handle is None or state.service is None:
             self.report.error("the run did not produce a result to import")
             self.fail()
@@ -283,13 +289,14 @@ def create_machine(
 ) -> run.Machine:
     """Build the solver-framework machine for one suanPan run."""
     host = HostThread()
+    session = _Session()
     return Machine(
         host=host,
         solver=solver,
         directory=directory,
         check=Check(host),
-        prepare=Prepare(host),
-        solve=Solve(),
-        results=Results(host),
+        prepare=Prepare(session, host),
+        solve=Solve(session),
+        results=Results(session, host),
         testmode=testmode,
     )

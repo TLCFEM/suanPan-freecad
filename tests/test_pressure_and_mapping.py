@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import struct
+from dataclasses import replace
+
 import pytest
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.catalog.topology import HEXA20, QUAD4, QUAD8, TRIA3, TRIA6
@@ -515,7 +518,7 @@ def test_quadratic_vtk_mapping_matches_by_connectivity_and_recovers_fields(
                         cells=(
                             DatasetCell(
                                 vtk_cell_type=vtk_type,
-                                point_indices=tuple(range(len(node_ids))),
+                                point_indices=tuple(reversed(range(len(node_ids)))),
                             ),
                         ),
                         point_fields={
@@ -672,3 +675,36 @@ def test_wrong_directory_suffix_cannot_supply_a_result():
     dataset = NormalizedDataset("old-results/U.vtm", ())
     _, diagnostics = map_datasets((dataset,), manifest, CATALOG)
     assert "map.output.dataset" in {item.code for item in diagnostics}
+
+
+def test_matching_node_set_cannot_hide_scrambled_local_connectivity():
+    manifest = _compiled_hexa8("U").manifest
+    points = tuple(tuple(node["coordinates"]) for node in reversed(manifest["nodes"]))
+    block = _suanpan_style_block(points, "U", ((0.0,) * 6,) * 8)
+    scrambled = DatasetCell(12, (7, 6, 4, 5, 3, 2, 1, 0))
+    dataset = NormalizedDataset("results/U.vtm", (replace(block, cells=(scrambled,)),))
+    _, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    assert "map.cell.unmatched" in {item.code for item in diagnostics}
+
+
+@pytest.mark.parametrize("offset", [1000000.01, 100000000.01])
+def test_float32_rounding_allows_translation_but_rejects_collapsed_nodes(offset):
+    manifest = _compiled_hexa8("U").manifest
+    points = []
+    for node in reversed(manifest["nodes"]):
+        node["coordinates"][0] += offset
+        points.append(struct.unpack("3f", struct.pack("3f", *node["coordinates"])))
+    block = _suanpan_style_block(tuple(points), "U", ((0.0,) * 6,) * 8)
+    dataset = NormalizedDataset("results/U.vtm", (block,))
+    _, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    if len(set(points)) == len(points):
+        assert not diagnostics
+    else:
+        assert "map.point.unmatched" in {item.code for item in diagnostics}
+
+
+def test_one_material_cannot_be_split_across_projected_blocks():
+    bag = DiagnosticBag()
+    blocks = {"0": [_entry("1", "m")], "1": [_entry("2", "m")]}
+    _validate_grouping("results/S.vtm", "material", blocks, bag)
+    assert [item.code for item in bag.items] == ["map.grouping.material"]

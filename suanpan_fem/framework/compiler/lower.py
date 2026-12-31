@@ -14,12 +14,14 @@ from ..fields import REQUIRED, CommandDefinition, CommandEntity, TagRef
 from ..identity import OriginRef
 from ..model import (
     AuxiliaryFile,
+    CellRecord,
     CompiledConstraint,
     CompiledIntegrator,
     CompiledModal,
     CompiledOutput,
     ConstraintTerm,
     LoadCondition,
+    ResolvedCell,
     ResolvedModel,
     SupportCondition,
     SurfaceLoad,
@@ -824,16 +826,33 @@ def _emit_load_commands(
     bag: DiagnosticBag,
 ) -> None:
     forces: dict[tuple[str, int, str], float] = {}
+    if not model.snapshot.loads:
+        return
+    mesh = model.snapshot.mesh
+    node_lookup = {node.key: node for node in mesh.nodes}
+    active = _node_active_dofs(model, catalog)
+    load_mesh = _LoadMesh(
+        {cell.cell_id: cell for cell in model.cells},
+        {record.key: record for record in mesh.cells},
+        {node.key: node.coordinates for node in mesh.nodes},
+    )
     for condition in model.snapshot.loads:
-        _accumulate_condition(model, catalog, condition, forces, bag)
+        _accumulate_condition(load_mesh, catalog, condition, forces, bag)
 
     definition = catalog.condition("nodal_force").command
-    node_lookup = {node.key: node for node in model.snapshot.mesh.nodes}
     for node_key, dof, amplitude_key in sorted(forces):
         magnitude = forces[(node_key, dof, amplitude_key)]
         if magnitude == 0.0:
             continue
         node = node_lookup[node_key]
+        dof_name = ("UX", "UY", "UZ")[dof - 1]
+        if dof_name not in active.get(node_key, ()):
+            bag.error(
+                "lower.load.dof",
+                f"force acts on inactive {dof_name} at node {node_key!r}",
+                node.origin,
+            )
+            continue
         tag_key = f"{node_key}:{dof}"
         if amplitude_key:
             tag_key = f"{tag_key}:{amplitude_key}"
@@ -843,24 +862,32 @@ def _emit_load_commands(
                 "tag": TagRef("load", tag_key),
                 "amplitude": (TagRef("amplitude", amplitude_key) if amplitude_key else 0),
                 "magnitude": Quantity(magnitude, FORCE),
-                "dof": str(dof),
+                "dof": catalog.dof_token(dof_name),
                 "nodes": (TagRef("node", node_key),),
             },
             node.origin,
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _LoadMesh:
+    """Shared mesh indices for all load regions in a solve."""
+
+    cells: Mapping[str, ResolvedCell]
+    records: Mapping[str, CellRecord]
+    coordinates: Mapping[str, tuple[float, float, float]]
+
+
 def _accumulate_condition(
-    model: ResolvedModel,
+    mesh: _LoadMesh,
     catalog: CapabilityCatalog,
     condition: LoadCondition,
     forces: dict[tuple[str, int, str], float],
     bag: DiagnosticBag,
 ) -> None:
-    known = {node.key for node in model.snapshot.mesh.nodes}
     amplitude = condition.amplitude or ""
     for load in condition.loads:
-        if load.node_id not in known:
+        if load.node_id not in mesh.coordinates:
             bag.error(
                 "lower.load.node",
                 f"nodal load references unknown node {load.node_id!r}",
@@ -872,18 +899,18 @@ def _accumulate_condition(
             forces[key] = forces.get(key, 0.0) + value
 
     for surface in condition.surface_loads:
-        _accumulate_surface(model, catalog, surface, amplitude, forces, bag)
+        _accumulate_surface(mesh, catalog, surface, amplitude, forces, bag)
 
 
 def _accumulate_surface(
-    model: ResolvedModel,
+    mesh: _LoadMesh,
     catalog: CapabilityCatalog,
     surface: SurfaceLoad,
     amplitude: str,
     forces: dict[tuple[str, int, str], float],
     bag: DiagnosticBag,
 ) -> None:
-    cell = next((item for item in model.cells if item.cell_id == surface.cell_id), None)
+    cell = mesh.cells.get(surface.cell_id)
     if cell is None:
         bag.error(
             "lower.surface.cell",
@@ -891,7 +918,7 @@ def _accumulate_surface(
             surface.origin,
         )
         return
-    record = next((item for item in model.snapshot.mesh.cells if item.key == surface.cell_id), None)
+    record = mesh.records.get(surface.cell_id)
     if record is None:
         bag.error(
             "lower.surface.cell",
@@ -900,6 +927,11 @@ def _accumulate_surface(
         )
         return
     topology = catalog.topology(cell.topology_key)
+    # Invalid source cells are diagnosed by element lowering and validation.
+    if len(record.node_ids) != topology.node_count or any(
+        key not in mesh.coordinates for key in record.node_ids
+    ):
+        return
     facet = _match_facet(topology, record.node_ids, surface.node_ids)
     if facet is None:
         bag.error(
@@ -908,14 +940,18 @@ def _accumulate_surface(
             surface.origin,
         )
         return
-    node_coordinates = {node.key: node.coordinates for node in model.snapshot.mesh.nodes}
+    node_coordinates = mesh.coordinates
     facet_nodes = [record.node_ids[index] for index in facet.node_indices]
     coordinates = [Vector3(*node_coordinates[key]) for key in facet_nodes]
     formulation = catalog.formulation(cell.formulation_key)
     reference = None
     if formulation.traits.kinematic_family == "solid":
         reference = _centroid([Vector3(*node_coordinates[key]) for key in record.node_ids])
-    loads = facet_nodal_forces(facet, coordinates, surface.pressure, reference)
+    try:
+        loads = facet_nodal_forces(facet, coordinates, surface.pressure, reference)
+    except ValueError as error:
+        bag.error("lower.surface.invalid", f"cell {surface.cell_id!r}: {error}", surface.origin)
+        return
     for node_key, vector in zip(facet_nodes, loads, strict=True):
         for dof, value in enumerate(vector.components(), start=1):
             key = (node_key, dof, amplitude)
@@ -928,6 +964,8 @@ def _match_facet(
     facet_node_ids: tuple[str, ...],
 ) -> FacetDefinition | None:
     requested = set(facet_node_ids)
+    if len(requested) != len(facet_node_ids):
+        return None
     for facet in topology.facets:
         candidate = {cell_node_ids[index] for index in facet.node_indices}
         if candidate == requested:
@@ -959,6 +997,8 @@ def facet_nodal_forces(
         raise ValueError(
             f"facet {facet.key!r} expects {facet.node_count} coordinates, got {len(coordinates)}"
         )
+    if not math.isfinite(pressure):
+        raise ValueError("pressure must be finite")
     forces = [Vector3.zero() for _ in coordinates]
     for reference, weight in facet.integration_points():
         shape = facet.shape_values(reference)
@@ -971,8 +1011,9 @@ def facet_nodal_forces(
             tangent_r = tangent_r + coordinate * d_r
             tangent_s = tangent_s + coordinate * d_s
         cross = tangent_r.cross(tangent_s)
-        if cross.dot(cross) == 0.0:
-            continue
+        jacobian = cross.norm()
+        if not math.isfinite(jacobian) or jacobian == 0.0:
+            raise ValueError(f"degenerate pressure facet {facet.key!r} at {reference}")
         area_traction = cross * (pressure * weight)
         if outward_reference is not None and cross.dot(point - outward_reference) < 0.0:
             area_traction = area_traction * -1.0

@@ -71,9 +71,9 @@ def test_topology_permutations_are_bijections(key: str) -> None:
 
 
 @pytest.mark.parametrize("key", sorted(CATALOG.topologies))
-def test_vtk_order_is_reversed(key: str) -> None:
+def test_vtk_local_order_matches_solver_encoding(key: str) -> None:
     topology = CATALOG.topology(key)
-    assert topology.vtk_to_canonical == tuple(reversed(range(topology.node_count)))
+    assert topology.vtk_to_canonical == topology.solver_to_canonical
 
 
 @pytest.mark.parametrize("key", sorted(CATALOG.topologies))

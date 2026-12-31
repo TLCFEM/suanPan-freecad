@@ -140,10 +140,10 @@ class FieldDefinition:
                             f"field {self.key!r} item {index} must have dimension "
                             f"{self.dimension}, got {item.dimension}"
                         )
-        if self.value_type is ValueType.INTEGER and not isinstance(value, int):
+        if self.value_type is ValueType.INTEGER and type(value) is not int:
             problems.append(f"field {self.key!r} must be an integer")
         if self.value_type is ValueType.REAL and (
-            not isinstance(value, int | float) or not math.isfinite(value)
+            type(value) not in (int, float) or not math.isfinite(value)
         ):
             problems.append(f"field {self.key!r} must be a finite real number")
         if self.value_type is ValueType.FLAG and not isinstance(value, bool):

@@ -2732,8 +2732,64 @@ def _check_modal_publication() -> None:
         FreeCAD.closeDocument(document.Name)
 
 
+def _check_status_panel() -> None:
+    import FreeCAD
+    from PySide6 import QtWidgets
+    from suanpan_fem.framework.diagnostics import Diagnostic, Severity
+    from suanpan_fem.framework.identity import OriginRef
+    from suanpan_fem.gui.status_panel import StatusPanel
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    panel = StatusPanel()
+    document = FreeCAD.newDocument("EmptyAnalysis")
+    try:
+        panel._log_button.setEnabled(True)
+        _check(not panel.start(document, None), "invalid analysis started")
+        _check(panel._state_label.text() == "Failed", "failed start still shows Preparing")
+        _check(not panel._log_button.isEnabled(), "stale log action after failed start")
+        issues = [
+            Diagnostic(Severity.ERROR, "load", "missing force", OriginRef("doc", i, str(i), "F"))
+            for i in (1, 2)
+        ]
+        before = panel._diagnostics.count()
+        panel.report(issues + issues)
+        _check(panel._diagnostics.count() == before + 2, "diagnostic origins lost")
+    finally:
+        panel.close()
+        FreeCAD.closeDocument(document.Name)
+        app.processEvents()
+
+
+def _check_unresolved_loads() -> None:
+    from types import SimpleNamespace
+
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.conditions import extract_loads
+    from suanpan_fem.framework.model import MeshSnapshot
+
+    mesh = MeshSnapshot("empty", 3, (), ())
+    force = SimpleNamespace(DirectionVector=FreeCAD.Vector(1, 0, 0))
+    pressure = SimpleNamespace(Pressure=FreeCAD.Units.Quantity("1 MPa"), References=[])
+    member = SimpleNamespace(
+        cons_force=[
+            {"Object": force, "NodeLoadTable": [("face", {42: 1.0})]},
+            {"Object": SimpleNamespace(DirectionVector=FreeCAD.Vector())},
+        ],
+        cons_pressure=[{"Object": pressure}],
+    )
+    loads, _, diagnostics = extract_loads(member, mesh, None, "test")
+    _check(not loads, "unresolved load contributed to the model")
+    codes = {item.code for item in diagnostics}
+    _check(
+        {"freecad.force.node", "freecad.force.direction", "freecad.pressure.empty"} <= codes,
+        f"unresolved loads were silently dropped: {codes}",
+    )
+
+
 def main() -> int:
     try:
+        _check_status_panel()
+        _check_unresolved_loads()
         _check_solver_properties()
         _check_analysis_configuration()
         _check_eigen_configuration()

@@ -32,20 +32,21 @@ def normalize_dataset(
 def normalize_block(grid: object, block_id: str, block_name: str | None) -> NormalizedBlock:
     """Convert a ``vtkUnstructuredGrid`` into a normalized block.
 
-    The function uses only the public VTK Python methods, so VTK is imported by the caller rather
-    than by this module.
+    Read raw point IDs before asking VTK to dereference cell coordinates.
     """
+    from vtkmodules.vtkCommonCore import vtkIdList
+
     points = tuple(
         tuple(float(value) for value in grid.GetPoint(index))
         for index in range(grid.GetNumberOfPoints())
     )
     cells: list[DatasetCell] = []
+    point_ids = vtkIdList()
     for index in range(grid.GetNumberOfCells()):
-        cell = grid.GetCell(index)
-        point_ids = cell.GetPointIds()
+        grid.GetCellPoints(index, point_ids)
         cells.append(
             DatasetCell(
-                vtk_cell_type=int(cell.GetCellType()),
+                vtk_cell_type=int(grid.GetCellType(index)),
                 point_indices=tuple(
                     int(point_ids.GetId(position)) for position in range(point_ids.GetNumberOfIds())
                 ),

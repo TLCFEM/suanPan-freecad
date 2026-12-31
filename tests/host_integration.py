@@ -139,6 +139,33 @@ def _check_failed_publication_is_atomic(document: object, host_run: object) -> N
         raise RuntimeError(f"failed publication left objects behind: {sorted(after - before)}")
 
 
+def _check_changed_mesh(document: object, host_run: object, recovered: object) -> None:
+    """A valid result cannot be published again after an edit to the source mesh."""
+    import Fem
+    from suanpan_fem.adapters.freecad.publish import PublicationError
+
+    original = document.Mesh.FemMesh
+    changed = Fem.FemMesh()
+    for node, point in original.Nodes.items():
+        changed.addNode(point.x + (0.001 if node == 1 else 0.0), point.y, point.z, node)
+    for cell in original.Volumes:
+        changed.addVolume(list(original.getElementNodes(cell)), cell)
+    before = {obj.Name for obj in document.Objects}
+    document.Mesh.FemMesh = changed
+    try:
+        publisher = host_run.session.service.publisher
+        publisher.publish(recovered, host_run.session.prepared.workspace)
+    except PublicationError as error:
+        if "changed during the solve" not in str(error):
+            raise
+    else:
+        raise AssertionError("published a stale result")
+    finally:
+        document.Mesh.FemMesh = original
+    if before != {obj.Name for obj in document.Objects}:
+        raise AssertionError("stale publication changed the document")
+
+
 def _check_detached_import(host_run: object, out: Path) -> None:
     """A finished run can be imported into another document without its source mesh."""
     import FreeCAD
@@ -297,6 +324,7 @@ def check(out: Path) -> None:
         raise RuntimeError("KeepResults=False did not remove the earlier suanPan result")
 
     _check_failed_publication_is_atomic(document, host_run)
+    _check_changed_mesh(document, host_run, outcome.recovered)
     _check_unsupported_member(document, analysis, executable, out)
     _check_detached_import(host_run, out)
     eigen_names = _check_eigen_run(document, analysis, executable, out)

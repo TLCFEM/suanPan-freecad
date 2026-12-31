@@ -342,7 +342,7 @@ def test_relative_workspace_collects_absolute_inventory(tmp_path, monkeypatch):
     handle = RunHandle(workspace, prepared.command_line, prepared=prepared, exit_code=0)
     SuanPanBackend().collect_outputs(handle)
     manifest = read_manifest(workspace.manifest_path)
-    assert manifest["completion"]["status"] == "completed"
+    assert manifest["completion"]["status"] == "collecting"
     assert manifest["artifacts"]["inventory"] == ["results/U.vtm", "results/leaf.vtu"]
     assert manifest["artifacts"]["blocks"][0]["dataset"] == "results/leaf.vtu"
 
@@ -360,3 +360,29 @@ def test_failed_manifest_replace_preserves_prepared_state(tmp_path, monkeypatch)
         mark_inventory(workspace, [], exit_code=0, status="completed")
     assert workspace.manifest_path.read_text() == original
     assert not list(workspace.directory.glob("*.tmp"))
+
+
+def test_relative_solver_path_survives_workspace_change(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    program = tmp_path / "solver"
+    program.touch()
+    assert find_executable("solver") == str(program)
+
+
+def test_callback_failure_does_not_truncate_solver_log(tmp_path):
+    from io import StringIO
+
+    from suanpan_fem.adapters.suanpan.backend import _pump_output
+    from suanpan_fem.framework.execution.protocol import RunCallbacks, RunHandle
+
+    def broken_callback(line):
+        raise RuntimeError("panel closed")
+
+    workspace = RunWorkspace.create(tmp_path, "output")
+    handle = RunHandle(workspace, ("solver",))
+    output = "started\n[ERROR] cannot converge\n"
+    process = SimpleNamespace(stdout=StringIO(output))
+    _pump_output(process, handle, RunCallbacks(on_output=broken_callback))
+    assert "panel closed" in handle.output_error
+    assert workspace.log_path.read_text() == output
+    assert process.stdout.closed

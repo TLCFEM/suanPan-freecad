@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..framework.compiler.manifest import MANIFEST_SCHEMA_VERSION, MANIFEST_UNITS
 from ..framework.diagnostics import Diagnostic, DiagnosticBag, Severity
 from ..framework.execution.protocol import (
     DatasetReader,
@@ -67,6 +68,13 @@ def import_completed_run(
     bag = DiagnosticBag()
     try:
         manifest = read_manifest(manifest_path)
+        version = manifest.get("manifest_schema_version", MANIFEST_SCHEMA_VERSION)
+        if type(version) is not int or version != MANIFEST_SCHEMA_VERSION:
+            raise ValueError(f"unsupported manifest schema {version!r}")
+        if ("manifest_schema_version" in manifest or "units" in manifest) and manifest.get(
+            "units"
+        ) != MANIFEST_UNITS:
+            raise ValueError("the run does not declare the expected SI unit convention")
         inventory = _inventory(manifest, directory)
     except (OSError, ValueError, RecursionError) as error:
         bag.error("import.manifest", f"invalid run manifest at {manifest_path}: {error}")
@@ -171,7 +179,8 @@ def _is_completed(manifest: Mapping[str, object]) -> bool:
         return False
     if completion.get("status") != "completed":
         return False
-    return completion.get("exit_code") in (0, None)
+    code = completion.get("exit_code")
+    return type(code) is int and code == 0
 
 
 def _inventory(manifest: Mapping[str, object], directory: Path) -> OutputInventory:

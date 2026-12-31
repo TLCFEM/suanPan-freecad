@@ -22,6 +22,8 @@ TagLookup = Callable[[str, str], int]
 
 
 def _solver_number(value: float | int) -> str:
+    if isinstance(value, bool):
+        raise ValueError("expected a number, got a boolean")
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError(f"non-finite number {value!r}")
     return format_number(value)
@@ -52,9 +54,9 @@ def render_deck(
             if _is_present(value):
                 present_after = True
                 continue
-            if not present_after:
+            if declaration.required or not present_after:
                 continue
-            # A positional gap must be filled so later values keep their slots.
+            # An optional positional gap must be filled so later values keep their slots.
             values[declaration.key] = _placeholder(declaration)
 
         for declaration in definition.fields:
@@ -141,7 +143,7 @@ def _render_value(
         if isinstance(value, TagRef):
             return str(tag_lookup(value.namespace, value.key))
         if isinstance(value, bool):
-            return "1" if value else "0"
+            raise ValueError("expected an integer, got a boolean")
         if isinstance(value, int):
             return str(value)
         bag.error(
@@ -162,6 +164,8 @@ def _render_value(
         )
         return None
     if kind is ValueType.FLAG:
+        if not isinstance(value, bool):
+            raise ValueError("expected a boolean flag")
         return "true" if value else "false"
     if kind in (ValueType.KEYWORD, ValueType.CHOICE, ValueType.TEXT):
         return str(value)

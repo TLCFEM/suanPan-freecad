@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -136,10 +136,19 @@ class AnalysisService:
             outcome = RunOutcome(compilation, inventory, None, None, diagnostics=bag.items)
         else:
             outcome = self._finalize(compilation, active.handle, inventory, hooks, code)
+        state = RunState.COMPLETED if outcome.succeeded else RunState.FAILED
         if active.handle.cancelled:
-            hooks.state(RunState.CANCELLED)
-        else:
-            hooks.state(RunState.COMPLETED if outcome.succeeded else RunState.FAILED)
+            state = RunState.CANCELLED
+        try:
+            self.backend.finish(active.handle, state)
+        except (OSError, ValueError, RecursionError, TypeError) as error:
+            bag = DiagnosticBag()
+            bag.extend(outcome.diagnostics)
+            bag.error("run.completion", f"could not persist run completion: {error}")
+            outcome = replace(outcome, diagnostics=bag.items)
+            if state is RunState.COMPLETED:
+                state = RunState.FAILED
+        hooks.state(state)
         return outcome
 
     def run_blocking(
@@ -184,6 +193,8 @@ class AnalysisService:
                 analysis_time=analysis_time,
             )
 
+        if handle.output_error:
+            bag.error("run.output", handle.output_error)
         if handle.cancelled:
             bag.error("run.cancelled", "the solver run was cancelled")
         elif code != 0 or inventory.exit_code not in (0, None):
@@ -218,6 +229,10 @@ class AnalysisService:
         except (OSError, ValueError, RecursionError) as error:
             bag.error("run.manifest", f"could not read run manifest: {error}")
             return outcome()
+        for key in ("source_mesh", "nodes", "cells", "outputs", "vtk", "units", "analysis"):
+            if manifest.get(key) != compilation.manifest.get(key):
+                bag.error("run.manifest", f"run manifest {key!r} differs from the prepared model")
+                return outcome()
         solver = manifest.get("solver")
         if isinstance(solver, Mapping):
             notes = solver.get("probe_notes")

@@ -13,8 +13,13 @@ import ObjectsFem
 from feminout import importToolsFem
 from femresult import resulttools
 
+from ...catalog.registry import CATALOG
+from ...framework.compiler.resolve import resolve
+from ...framework.diagnostics import DiagnosticBag
 from ...framework.execution.protocol import read_manifest
+from ...framework.model import source_mesh_fingerprint
 from ...framework.results.model import ModalMode, ModalResult, RecoveredResult
+from .extract import extract_snapshot
 
 __all__ = ["FreeCADPublisher", "PublicationError"]
 
@@ -112,8 +117,20 @@ class FreeCADPublisher:
     def _publication_mesh(
         self, workspace: object, fingerprint: str
     ) -> tuple[object, list[tuple[str, int]]]:
-        if self.expected_fingerprint and fingerprint != self.expected_fingerprint:
-            raise PublicationError("result mesh fingerprint does not match the open document")
+        if self.expected_fingerprint:
+            if fingerprint != self.expected_fingerprint:
+                raise PublicationError("result mesh fingerprint does not match the prepared run")
+            # A long solve can outlive edits to the document. Resolve the current
+            # assignments on the host thread, using the same inputs as compilation.
+            snapshot, diagnostics = extract_snapshot(self.document, self.analysis)
+            bag = DiagnosticBag()
+            bag.extend(diagnostics)
+            bag.raise_if_errors()
+            model, diagnostics = resolve(snapshot, CATALOG)
+            bag.extend(diagnostics)
+            bag.raise_if_errors()
+            if source_mesh_fingerprint(model) != fingerprint:
+                raise PublicationError("the mesh or its assignments changed during the solve")
         path = getattr(workspace, "manifest_path", None)
         if path is None or not Path(path).is_file():
             raise PublicationError("missing run manifest")
@@ -178,8 +195,6 @@ class FreeCADPublisher:
 
 
 def _build_result_mesh(manifest: Mapping[str, object]) -> tuple[object, list[tuple[str, int]]]:
-    from ...catalog.registry import CATALOG
-
     fem_mesh = Fem.FemMesh()
     node_index: dict[str, int] = {}
     tag_to_host: dict[int, int] = {}

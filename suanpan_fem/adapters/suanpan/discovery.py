@@ -61,12 +61,12 @@ def find_executable(
             continue
         path = Path(value).expanduser()
         if path.is_file():
-            return str(path)
+            return str(path.absolute())
     search_path = None if environ is None else environment.get("PATH", "")
     for name in candidates:
         found = shutil.which(name, path=search_path)
         if found:
-            return found
+            return str(Path(found).absolute())
     return None
 
 
@@ -88,11 +88,15 @@ def probe_executable(executable: str, *, timeout: float = 20.0) -> BackendCapabi
             [executable, "-v"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise ProbeError(f"could not run {executable!r}: {error}") from error
+    if completed.returncode != 0:
+        raise ProbeError(f"{executable!r} version probe exited with code {completed.returncode}")
     output = strip_terminal_sequences(completed.stdout + "\n" + completed.stderr)
     version_match = _VERSION.search(output)
     if version_match is None:

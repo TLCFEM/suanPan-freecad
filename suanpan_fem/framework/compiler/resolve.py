@@ -561,7 +561,12 @@ def _resolve_outputs(
 ) -> tuple[OutputRequest, ...]:
     contributing = {catalog.formulation(key) for key in formulations.values()}
     supported: list[OutputRequest] = []
+    seen: set[str] = set()
     for request in snapshot.analysis.outputs:
+        if request.key in seen:
+            bag.error("resolve.output.duplicate", f"duplicate output request {request.key!r}")
+            continue
+        seen.add(request.key)
         declaration = catalog.outputs.get(request.key)
         if declaration is None:
             bag.error(

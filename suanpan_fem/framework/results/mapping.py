@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
@@ -37,14 +38,21 @@ class _CellEntry:
     connectivity: tuple[int, ...]
     material: str | None = None
     section: str | None = None
+    formulation: str | None = None
 
 
 class _CoordinateIndex:
     def __init__(self, entries: Sequence[_NodeEntry], tolerance: float) -> None:
         self._tolerance = tolerance
         self._buckets: dict[tuple[int, int, int], list[_NodeEntry]] = {}
+        self._rounded: dict[tuple[float, float, float], list[_NodeEntry]] = {}
         for entry in entries:
             self._buckets.setdefault(self._key(entry.coordinates), []).append(entry)
+            # vtkPoints rounds each coordinate independently to Float32. Far from
+            # the origin this can exceed the mesh-relative search radius.
+            rounded = struct.unpack("3f", struct.pack("3f", *entry.coordinates))
+            if _distance(entry.coordinates, rounded) > tolerance:
+                self._rounded.setdefault(rounded, []).append(entry)
 
     def _key(self, point: tuple[float, float, float]) -> tuple[int, int, int]:
         return (
@@ -57,7 +65,7 @@ class _CoordinateIndex:
         if not all(math.isfinite(value) for value in point):
             return None
         cx, cy, cz = self._key(point)
-        matches: dict[str, _NodeEntry] = {}
+        matches = {entry.framework_id: entry for entry in self._rounded.get(point, ())}
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for dz in (-1, 0, 1):
@@ -78,13 +86,17 @@ def map_datasets(
     bag = DiagnosticBag()
     node_entries = _node_entries(manifest)
     cell_entries = _cell_entries(manifest)
+    _validate_mesh(manifest, node_entries, cell_entries, catalog)
     tolerance = _coordinate_tolerance(node_entries)
     index = _CoordinateIndex(node_entries, tolerance)
-    cells_by_nodes: dict[frozenset[int], list[_CellEntry]] = {}
+    cells_by_nodes: dict[tuple[int, ...], list[_CellEntry]] = {}
     for cell in cell_entries:
-        cells_by_nodes.setdefault(frozenset(cell.connectivity), []).append(cell)
+        topology = catalog.topology(cell.topology)
+        ordered = topology.connectivity_to_vtk(cell.connectivity)
+        cells_by_nodes.setdefault(ordered, []).append(cell)
     framework_by_tag = {entry.tag: entry.framework_id for entry in node_entries}
 
+    formulations = {cell.formulation for cell in cell_entries if cell.formulation is not None}
     fields: dict[str, MappedField] = {}
     seen: set[str] = set()
     for declaration in _list_of_dicts(manifest.get("outputs")):
@@ -96,6 +108,14 @@ def map_datasets(
         output = catalog.outputs.get(key)
         if output is None:
             bag.error("map.output.unknown", f"unknown output {key!r}")
+            continue
+        unsupported = sorted(
+            name
+            for name in formulations
+            if key not in catalog.formulation(name).traits.output_capabilities
+        )
+        if unsupported:
+            bag.error("map.output.unsupported", f"{key!r} unsupported by {unsupported}")
             continue
         contract = output.result_contract()
         indices = declaration.get("source_component_indices")
@@ -229,7 +249,7 @@ def _map_field(
             block_values=by_block if len(by_block) > 1 else {},
         )
     if conflicts:
-        report = bag.error if key == "U" else bag.warning
+        report = bag.error if output.requires_continuity else bag.warning
         report(
             "map.output.discontinuous",
             f"output {key!r} has distinct block values at {conflicts} nodes. "
@@ -248,7 +268,7 @@ def _map_field(
 def _map_dataset(
     dataset: NormalizedDataset,
     index: _CoordinateIndex,
-    cells_by_nodes: Mapping[frozenset[int], list[_CellEntry]],
+    cells_by_nodes: Mapping[tuple[int, ...], list[_CellEntry]],
     catalog: CapabilityCatalog,
     framework_by_tag: Mapping[int, str],
     grouping: str,
@@ -290,12 +310,11 @@ def _map_dataset(
                 tags.append(entries[local].tag)
             if not tags:
                 continue
-            candidates = cells_by_nodes.get(frozenset(tags), [])
+            candidates = cells_by_nodes.get(tuple(tags), [])
             candidates = [
                 candidate
                 for candidate in candidates
-                if len(tags) == len(candidate.connectivity)
-                and cell.vtk_cell_type in catalog.topology(candidate.topology).vtk_cell_types
+                if cell.vtk_cell_type in catalog.topology(candidate.topology).vtk_cell_types
             ]
             if len(candidates) != 1:
                 bag.error(
@@ -355,9 +374,19 @@ def _validate_grouping(
     if grouping not in {"material", "section"}:
         bag.error("map.grouping.unknown", f"{path!r} declares unknown grouping {grouping!r}")
         return
+    owners: dict[str, str] = {}
     for block, cells in populated.items():
         values = {getattr(cell, grouping) for cell in cells}
-        if len(values) > 1:
+        if len(values) == 1 and None not in values:
+            assignment = next(iter(values))
+            if assignment in owners:
+                bag.error(
+                    f"map.grouping.{grouping}",
+                    f"{grouping} {assignment!r} split across blocks "
+                    f"{owners[assignment]!r} and {block!r} of {path!r}",
+                )
+            owners[assignment] = block
+        else:
             bag.error(
                 f"map.grouping.{grouping}",
                 f"block {block!r} of {path!r} declares {grouping} grouping but mixes "
@@ -366,7 +395,7 @@ def _validate_grouping(
 
 
 def _all_cells(
-    cells_by_nodes: Mapping[frozenset[int], list[_CellEntry]],
+    cells_by_nodes: Mapping[tuple[int, ...], list[_CellEntry]],
 ) -> list[_CellEntry]:
     return [cell for cells in cells_by_nodes.values() for cell in cells]
 
@@ -383,13 +412,66 @@ def _path_matches(path: str, relative: str) -> bool:
 # manifest helpers
 
 
+def _validate_mesh(
+    manifest: Mapping[str, object],
+    nodes: Sequence[_NodeEntry],
+    cells: Sequence[_CellEntry],
+    catalog: CapabilityCatalog,
+) -> None:
+    for kind, entries in (("node", nodes), ("cell", cells)):
+        if not entries or len({item.tag for item in entries}) != len(entries):
+            raise ValueError(f"missing or duplicate {kind} tags")
+        if len({item.framework_id for item in entries}) != len(entries):
+            raise ValueError(f"duplicate {kind} identities")
+    tags = {node.tag for node in nodes}
+    for cell in cells:
+        topology = catalog.topology(cell.topology)
+        if (
+            len(cell.connectivity) != topology.node_count
+            or len(set(cell.connectivity)) != topology.node_count
+            or not tags.issuperset(cell.connectivity)
+        ):
+            raise ValueError(f"invalid connectivity for source cell {cell.framework_id!r}")
+        if cell.formulation is not None:
+            traits = catalog.formulations[cell.formulation].traits
+            if traits.topology_key != cell.topology:
+                raise ValueError(f"formulation does not match topology of {cell.framework_id!r}")
+
+    if "vtk" in manifest or "manifest_schema_version" in manifest:
+        vtk = manifest.get("vtk")
+        if not isinstance(vtk, Mapping) or (
+            vtk.get("geometry") != "undeformed"
+            or type(vtk.get("geometry_scale")) not in (int, float)
+            or vtk.get("geometry_scale") != 0
+            or vtk.get("coordinates") != "m"
+            or vtk.get("connectivity") != "vtk-standard"
+            or vtk.get("array_association") != "PointData"
+            or vtk.get("cell_types")
+            != {
+                key: list(catalog.topology(key).vtk_cell_types)
+                for key in {cell.topology for cell in cells}
+            }
+        ):
+            raise ValueError("expected undeformed standard VTK geometry in metres at zero scale")
+
+
+def _tag(value: object) -> int:
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"invalid solver tag {value!r}")
+    return value
+
+
 def _node_entries(manifest: Mapping[str, object]) -> tuple[_NodeEntry, ...]:
     entries = []
     for item in _list_of_dicts(manifest.get("nodes")):
         coordinates = _sequence(item["coordinates"])
+        if len(coordinates) != 3 or any(
+            type(value) not in (int, float) or not math.isfinite(value) for value in coordinates
+        ):
+            raise ValueError("expected three finite source coordinates")
         entries.append(
             _NodeEntry(
-                tag=int(cast(int, item["tag"])),
+                tag=_tag(item["tag"]),
                 framework_id=str(item["framework_id"]),
                 coordinates=(
                     float(coordinates[0]),
@@ -406,10 +488,11 @@ def _cell_entries(manifest: Mapping[str, object]) -> tuple[_CellEntry, ...]:
     for item in _list_of_dicts(manifest.get("cells")):
         entries.append(
             _CellEntry(
-                tag=int(cast(int, item["tag"])),
+                tag=_tag(item["tag"]),
                 framework_id=str(item["framework_id"]),
                 topology=str(item["topology"]),
-                connectivity=tuple(int(tag) for tag in _sequence(item["connectivity"])),
+                connectivity=tuple(_tag(tag) for tag in _sequence(item["connectivity"])),
+                formulation=None if "formulation" not in item else str(item["formulation"]),
                 material=None if item.get("material") is None else str(item["material"]),
                 section=None if item.get("section") is None else str(item["section"]),
             )

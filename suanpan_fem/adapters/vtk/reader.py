@@ -38,12 +38,8 @@ def read_paths(paths: Sequence[Path | str]) -> tuple[NormalizedDataset, ...]:
             reader = vtk.vtkXMLUnstructuredGridReader()
         else:
             raise ValueError(f"unsupported VTK file extension {path.suffix!r}")
-        _check_references(path)
-        reader.SetFileName(str(path))
-        reader.Update()
-        if reader.GetErrorCode():
-            raise ValueError(f"VTK could not read {path} (error code {reader.GetErrorCode()})")
-        output = reader.GetOutput()
+        expected = _check_references(path)
+        output = _read_xml(reader, path)
         blocks: list[NormalizedBlock] = []
         unsupported: list[str] = []
         _walk(output, "", blocks, unsupported)
@@ -51,6 +47,8 @@ def read_paths(paths: Sequence[Path | str]) -> tuple[NormalizedDataset, ...]:
             raise ValueError(
                 f"VTK dataset {path} contains unsupported dataset blocks: {', '.join(unsupported)}"
             )
+        if not blocks or len(blocks) != expected or any(not block.cells for block in blocks):
+            raise ValueError(f"VTK could not read all {expected} populated grids in {path}")
         datasets.append(
             normalize_dataset(
                 str(path),
@@ -62,19 +60,38 @@ def read_paths(paths: Sequence[Path | str]) -> tuple[NormalizedDataset, ...]:
     return tuple(datasets)
 
 
-def _check_references(path: Path) -> None:
+def _read_xml(reader: object, path: Path) -> object:
+    errors: list[str] = []
+    reader.AddObserver("ErrorEvent", lambda _reader, event: errors.append(event))
+    reader.SetFileName(str(path))
+    reader.Update()
+    if errors or reader.GetErrorCode():
+        raise ValueError(f"VTK could not read {path} (error code {reader.GetErrorCode()})")
+    return reader.GetOutput()
+
+
+def _check_references(path: Path) -> int:
     """Reject a multiblock file that points to a missing or external leaf dataset."""
     if path.suffix.lower() != ".vtm":
-        return
-    _validate_tree(path.resolve(), path.parent.resolve(), set(), set())
+        return 1
+    leaves: list[Path] = []
+    _validate_tree(path.resolve(), path.parent.resolve(), set(), leaves)
+    if len(leaves) > 1:
+        # VTK can reuse the previous grid when a subsequent leaf fails and
+        # report success on the composite reader. Check each grid in isolation.
+        import vtk
+
+        for leaf in leaves:
+            grid = _read_xml(vtk.vtkXMLUnstructuredGridReader(), leaf)
+            if not grid.GetNumberOfCells():
+                raise ValueError(f"VTK could not read any cells from {leaf}")
+    return len(leaves)
 
 
-def _validate_tree(path: Path, base: Path, active: set[Path], checked: set[Path]) -> None:
-    if path in active:
-        raise ValueError(f"cyclic VTK multiblock reference at {path}")
-    if path in checked:
-        return
-    active.add(path)
+def _validate_tree(path: Path, base: Path, seen: set[Path], leaves: list[Path]) -> None:
+    if path in seen:
+        raise ValueError(f"cyclic or repeated VTK multiblock reference at {path}")
+    seen.add(path)
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as error:
@@ -82,6 +99,8 @@ def _validate_tree(path: Path, base: Path, active: set[Path], checked: set[Path]
     for element in root.iter():
         reference = element.get("file")
         if not reference:
+            if element.tag == "DataSet":
+                raise ValueError(f"VTK dataset entry in {path} has no file")
             continue
         candidate = (path.parent / reference).resolve()
         if not candidate.is_relative_to(base) or not candidate.is_file():
@@ -90,9 +109,11 @@ def _validate_tree(path: Path, base: Path, active: set[Path], checked: set[Path]
                 f"{reference!r}"
             )
         if candidate.suffix.lower() == ".vtm":
-            _validate_tree(candidate, base, active, checked)
-    active.remove(path)
-    checked.add(path)
+            _validate_tree(candidate, base, seen, leaves)
+        elif candidate.suffix.lower() == ".vtu":
+            leaves.append(candidate)
+        else:
+            raise ValueError(f"VTK dataset {path} contains unsupported dataset blocks: {reference}")
 
 
 def _walk(

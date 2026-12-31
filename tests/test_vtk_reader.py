@@ -138,3 +138,16 @@ def test_nested_vtm_validation(tmp_path, reference, message):
     (folder / "child.vtm").write_text(f'<R><D file="{reference}"/></R>')
     with pytest.raises(ValueError, match=message):
         read_paths([root])
+
+
+def test_multiblock_reader_rejects_an_unreadable_leaf_beside_a_valid_grid(tmp_path):
+    root = tmp_path / "results.vtm"
+    root.write_text(
+        '<VTKFile type="vtkMultiBlockDataSet" version="1.0" byte_order="LittleEndian">'
+        '<vtkMultiBlockDataSet><DataSet index="0" file="good.vtu"/>'
+        '<DataSet index="1" file="bad.vtu"/></vtkMultiBlockDataSet></VTKFile>'
+    )
+    (tmp_path / "good.vtu").write_bytes((FIXTURES / "reordered_tetra4.vtu").read_bytes())
+    (tmp_path / "bad.vtu").write_text("<invalid/>")
+    with pytest.raises(ValueError, match="could not read"):
+        read_paths([root])

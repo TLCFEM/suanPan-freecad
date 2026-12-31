@@ -38,6 +38,7 @@ from .factories import (
     line_snapshot,
     quad4_snapshot,
     ref,
+    surface_load_condition,
 )
 
 
@@ -1521,6 +1522,9 @@ def test_nonfinite_density(factory, code, value):
     ("kind", "value"),
     [
         ("real", float("inf")),
+        ("integer", True),
+        ("real", False),
+        ("flag", "false"),
         ("quantity", Quantity(float("nan"), TIME)),
         ("quantity_list", [Quantity(float("-inf"), TIME)]),
         ("vector", (1.0, float("nan"), 3.0)),
@@ -1592,3 +1596,54 @@ def test_dirichlet_support_rejects_prescribed_motion(value, amplitude):
     with pytest.raises(DiagnosticError) as info:
         compile_snapshot(replace(base, supports=(support,)), CATALOG)
     assert "lower.support.dirichlet" in {item.code for item in info.value.diagnostics}
+
+
+def test_duplicate_output_requests_fail_before_writing():
+    with pytest.raises(DiagnosticError, match="duplicate output"):
+        compile_snapshot(hexa8_snapshot(outputs=("U", "U")), CATALOG)
+
+
+def test_transverse_pressure_cannot_load_a_membrane():
+    pressure = surface_load_condition("1", ("1", "2", "3", "4"), 1.0)
+    with pytest.raises(DiagnosticError, match="inactive UZ"):
+        compile_snapshot(replace(quad4_snapshot(), loads=(pressure,)), CATALOG)
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "absent", "short", "collapsed", "nonfinite"])
+def test_invalid_pressure_is_a_compilation_diagnostic(problem):
+    snapshot = hexa8_snapshot()
+    mesh = snapshot.mesh
+    face = ("1", "2", "3", "4")
+    if problem == "duplicate":
+        face += ("1",)
+    elif problem == "absent":
+        mesh = replace(mesh, nodes=mesh.nodes[1:])
+    elif problem == "short":
+        mesh = replace(mesh, cells=(replace(mesh.cells[0], node_ids=("1",)),))
+    elif problem == "collapsed":
+        nodes = tuple(replace(node, coordinates=(0.0, 0.0, 0.0)) for node in mesh.nodes)
+        mesh = replace(mesh, nodes=nodes)
+    value = float("nan") if problem == "nonfinite" else 1.0
+    pressure = surface_load_condition("1", face, value)
+    with pytest.raises(DiagnosticError) as error:
+        compile_snapshot(replace(snapshot, mesh=mesh, loads=(pressure,)), CATALOG)
+    assert any(
+        item.code.startswith(("lower.surface.", "validate.cell.", "lower.element."))
+        for item in error.value.diagnostics
+    )
+
+
+def test_required_positional_gap_cannot_synthesize_a_zero():
+    from suanpan_fem.framework.compiler.render import render_deck
+    from suanpan_fem.framework.fields import (
+        CommandDefinition,
+        CommandEntity,
+        FieldDefinition,
+        ValueType,
+    )
+
+    fields = (FieldDefinition("tag", ValueType.INTEGER), FieldDefinition("x", ValueType.REAL))
+    definition = CommandDefinition("example", ("example",), None, fields)
+    command = CommandEntity("example", (("x", 1.0),))
+    _, diagnostics = render_deck((command,), {"example": definition}, lambda *_: 1)
+    assert [item.code for item in diagnostics] == ["render.field.required"]

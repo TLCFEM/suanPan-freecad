@@ -48,7 +48,7 @@ class StatusPanel(QtWidgets.QDockWidget):
         self._session: RunSession | None = None
         self._document: object | None = None
         self._seen_sequence = 0
-        self._diagnostic_keys: set[tuple[str, str, str]] = set()
+        self._shown_diagnostics: set[Diagnostic] = set()
         self._log_path: Path | None = None
 
         self._build()
@@ -138,6 +138,7 @@ class StatusPanel(QtWidgets.QDockWidget):
             self._append_output("[suanPan] a run is already in progress\n")
             return False
         self._reset_view()
+        self._document = document
         try:
             host_run = start_run(
                 document,
@@ -155,7 +156,6 @@ class StatusPanel(QtWidgets.QDockWidget):
             return False
 
         self._session = host_run.session
-        self._document = document
         self._show_diagnostics(host_run.diagnostics)
         self._state_label.setText("Running")
         self._cancel_button.setEnabled(True)
@@ -177,7 +177,10 @@ class StatusPanel(QtWidgets.QDockWidget):
             raise RuntimeError("the status panel is already observing a run")
         self._reset_view()
         self._session = session
-        self._timer.start()
+        self._cancel_button.setEnabled(not session.finished and not session.handle.cancelled)
+        self._tick()
+        if self.busy:
+            self._timer.start()
 
     def report(
         self,
@@ -264,8 +267,12 @@ class StatusPanel(QtWidgets.QDockWidget):
         self._output.clear()
         self._diagnostics.clear()
         self._seen_sequence = 0
-        self._diagnostic_keys.clear()
+        self._shown_diagnostics.clear()
+        self._document = None
         self._log_path = None
+        self._log_button.setEnabled(False)
+        self._cancel_button.setEnabled(False)
+        self._detail_label.clear()
         self._state_label.setText("Preparing")
 
     def _append_output(self, text: str) -> None:
@@ -274,6 +281,7 @@ class StatusPanel(QtWidgets.QDockWidget):
         self._output.moveCursor(QtGui.QTextCursor.MoveOperation.End)
 
     def _show_problem(self, message: str) -> None:
+        self._state_label.setText(_STATE_TEXT[RunState.FAILED])
         self._append_output(f"[suanPan] {message}\n")
         item = QtWidgets.QListWidgetItem(f"[error] {message}")
         item.setForeground(QtGui.QBrush(QtGui.QColor("#c0392b")))
@@ -281,10 +289,9 @@ class StatusPanel(QtWidgets.QDockWidget):
 
     def _show_diagnostics(self, diagnostics: tuple[Diagnostic, ...]) -> None:
         for diagnostic in diagnostics:
-            key = (diagnostic.severity.value, diagnostic.code, diagnostic.message)
-            if key in self._diagnostic_keys:
+            if diagnostic in self._shown_diagnostics:
                 continue
-            self._diagnostic_keys.add(key)
+            self._shown_diagnostics.add(diagnostic)
             item = QtWidgets.QListWidgetItem(diagnostic.render())
             color = {
                 Severity.ERROR: "#c0392b",

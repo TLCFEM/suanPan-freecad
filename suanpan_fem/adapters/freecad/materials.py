@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 
 import FreeCAD
@@ -25,7 +26,13 @@ from ...framework.units import (
     square_metre,
 )
 
-__all__ = ["extract_materials", "extract_orientations", "extract_sections"]
+__all__ = [
+    "extract_materials",
+    "extract_orientations",
+    "extract_sections",
+    "read_material_definition",
+    "write_material_definition",
+]
 
 
 def _origin(document: str, obj: object) -> OriginRef:
@@ -762,6 +769,222 @@ def _hyperelastic_parameters(
     if density is not None:
         parameters["density"] = density
     return parameters
+
+
+_GENERATED_CONSTANT = re.compile(r"^[CD][1-9][0-9]*0$|^[CD][1-9][0-9]*$")
+
+
+def _managed_material_key(key: str) -> bool:
+    """Return whether *key* is a flat material-map entry managed by this adapter."""
+    return key in _MANAGED_MATERIAL_KEYS or bool(_GENERATED_CONSTANT.match(key))
+
+
+_MANAGED_MATERIAL_KEYS = frozenset(
+    {
+        "MaterialLaw",
+        "ConstitutiveLaw",
+        "SuanPanMaterialLaw",
+        "HyperelasticModel",
+        "BlatzKo",
+        "MooneyRivlin",
+        "Yeoh",
+        "CDP",
+        "J2",
+        "YoungsModulus",
+        "young_modulus",
+        "PoissonRatio",
+        "poissons_ratio",
+        "Density",
+        "density",
+        "YieldStress",
+        "yield_stress",
+        "HardeningRatio",
+        "hardening_ratio",
+        "HardeningBeta",
+        "Beta",
+        "beta",
+        "CrackStress",
+        "crack_stress",
+        "TensileStrength",
+        "Ft",
+        "f_t",
+        "CrushStress",
+        "crush_stress",
+        "CompressiveStrength",
+        "Fc",
+        "f_c",
+        "CrackEnergy",
+        "crack_energy",
+        "NormalizedCrackEnergy",
+        "Gt",
+        "g_t",
+        "CrushEnergy",
+        "crush_energy",
+        "NormalizedCrushEnergy",
+        "Gc",
+        "g_c",
+        "TensionHardening",
+        "tension_hardening",
+        "At",
+        "a_t",
+        "CompressionHardening",
+        "compression_hardening",
+        "Ac",
+        "a_c",
+        "TensionStiffnessRatio",
+        "tension_stiffness_ratio",
+        "OneMinusDt",
+        "1-d_t",
+        "Dt",
+        "d_t",
+        "CompressionStiffnessRatio",
+        "compression_stiffness_ratio",
+        "OneMinusDc",
+        "1-d_c",
+        "Dc",
+        "d_c",
+        "Dilatancy",
+        "dilatancy",
+        "DilatancyParameter",
+        "AlphaP",
+        "alpha_p",
+        "BiaxialRatio",
+        "biaxial_ratio",
+        "BiaxialCompressionRatio",
+        "Bc",
+        "b_c",
+        "StiffnessRecovery",
+        "stiffness_recovery",
+        "StiffnessRecoveryFactor",
+        "Recovery",
+        "recovery",
+        "C10",
+        "C01",
+        "C20",
+        "C30",
+        "C40",
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "a10",
+        "a01",
+        "a0",
+        "a1",
+    }
+)
+
+
+def read_material_definition(obj: object) -> tuple[str, dict[str, object]]:
+    """Return the catalog material law and SI parameters stored on a FreeCAD object."""
+    document = getattr(getattr(obj, "Document", None), "Name", "")
+    origin = _origin(str(document), obj)
+    bag = DiagnosticBag()
+    resolved = _material_law_and_parameters(obj, None, origin, bag)
+    if resolved is None:
+        return "linear_elastic", {}
+    law, parameters = resolved
+    parameters.pop("plane_type", None)
+    return law, parameters
+
+
+def _format_pressure(value: Quantity) -> str:
+    return f"{_format_float(value.value / 1.0e6)} MPa"
+
+
+def _format_density(value: Quantity) -> str:
+    return f"{_format_float(value.value)} kg/m^3"
+
+
+def _format_float(value: float) -> str:
+    number = float(value)
+    if number == 0.0:
+        return "0"
+    if number.is_integer() and abs(number) < 1.0e16:
+        return str(int(number))
+    return repr(number)
+
+
+def _store_quantity(mapping: dict[str, str], key: str, value: object) -> None:
+    if isinstance(value, Quantity):
+        if value.dimension == PRESSURE:
+            mapping[key] = _format_pressure(value)
+        elif value.dimension == DENSITY:
+            mapping[key] = _format_density(value)
+        else:
+            mapping[key] = f"{_format_float(value.value)}"
+    elif isinstance(value, int | float):
+        mapping[key] = _format_float(float(value))
+
+
+def write_material_definition(
+    obj: object,
+    law_key: str,
+    parameters: Mapping[str, object],
+) -> dict[str, str]:
+    """Store a catalog material law and SI parameters on *obj*'s ``Material`` map."""
+    existing = dict(getattr(obj, "Material", {}) or {})
+    updated = {
+        str(key): value for key, value in existing.items() if not _managed_material_key(str(key))
+    }
+    updated["MaterialLaw"] = law_key
+    if law_key == "linear_elastic":
+        _store_quantity(updated, "YoungsModulus", parameters.get("young_modulus"))
+        _store_quantity(updated, "PoissonRatio", parameters.get("poissons_ratio"))
+        _store_quantity(updated, "Density", parameters.get("density"))
+    elif law_key == "bilinear_j2":
+        _store_quantity(updated, "YoungsModulus", parameters.get("young_modulus"))
+        _store_quantity(updated, "PoissonRatio", parameters.get("poissons_ratio"))
+        _store_quantity(updated, "YieldStress", parameters.get("yield_stress"))
+        _store_quantity(updated, "HardeningRatio", parameters.get("hardening_ratio"))
+        _store_quantity(updated, "HardeningBeta", parameters.get("beta"))
+        _store_quantity(updated, "Density", parameters.get("density"))
+    elif law_key == "blatz_ko":
+        _store_quantity(updated, "YoungsModulus", parameters.get("young_modulus"))
+        _store_quantity(updated, "PoissonRatio", parameters.get("poissons_ratio"))
+        _store_quantity(updated, "Density", parameters.get("density"))
+    elif law_key == "cdp":
+        _store_quantity(updated, "YoungsModulus", parameters.get("young_modulus"))
+        _store_quantity(updated, "PoissonRatio", parameters.get("poissons_ratio"))
+        for parameter, key in (
+            ("crack_stress", "CrackStress"),
+            ("crush_stress", "CrushStress"),
+            ("crack_energy", "CrackEnergy"),
+            ("crush_energy", "CrushEnergy"),
+            ("tension_hardening", "TensionHardening"),
+            ("compression_hardening", "CompressionHardening"),
+            ("tension_stiffness_ratio", "TensionStiffnessRatio"),
+            ("compression_stiffness_ratio", "CompressionStiffnessRatio"),
+            ("dilatancy", "Dilatancy"),
+            ("biaxial_ratio", "BiaxialRatio"),
+            ("stiffness_recovery", "StiffnessRecovery"),
+        ):
+            _store_quantity(updated, key, parameters.get(parameter))
+        _store_quantity(updated, "Density", parameters.get("density"))
+    elif law_key == "mooney_rivlin":
+        _store_quantity(updated, "C10", parameters.get("a10"))
+        _store_quantity(updated, "C01", parameters.get("a01"))
+        bulk = parameters.get("bulk_modulus")
+        if isinstance(bulk, Quantity):
+            updated["D1"] = f"{_format_float(2.0 / bulk.value)} 1/Pa"
+        _store_quantity(updated, "Density", parameters.get("density"))
+    elif law_key == "yeoh":
+        constants = parameters.get("a0")
+        stiffnesses = parameters.get("a1")
+        if isinstance(constants, tuple | list):
+            for index, value in enumerate(constants, start=1):
+                _store_quantity(updated, f"C{index}0", value)
+        if isinstance(stiffnesses, tuple | list):
+            for index, value in enumerate(stiffnesses, start=1):
+                if isinstance(value, Quantity) and value.value > 0.0:
+                    updated[f"D{index}"] = f"{_format_float(1.0 / value.value)} 1/Pa"
+        _store_quantity(updated, "Density", parameters.get("density"))
+    else:
+        raise ValueError(f"unknown material law {law_key!r}")
+    # Remove blank optional entries so extraction does not confuse empty strings with data.
+    updated = {key: value for key, value in updated.items() if value not in (None, "")}
+    obj.Material = updated
+    return updated
 
 
 def _material_law_and_parameters(

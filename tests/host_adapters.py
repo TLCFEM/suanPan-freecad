@@ -2635,6 +2635,14 @@ def _check_analysis_settings_dialog() -> None:
         analysis = ObjectsFem.makeAnalysis(document, "Analysis")
         solver = create_solver(document, "SolverSuanPan")
         analysis.addObject(solver)
+        material = ObjectsFem.makeMaterialSolid(document, "Material")
+        material.Material = {
+            "Name": "Steel",
+            "YoungsModulus": "210000 MPa",
+            "PoissonRatio": "0.3",
+            "Density": "7850 kg/m^3",
+        }
+        analysis.addObject(material)
         document.recompute()
 
         dialog = AnalysisSettingsDialog(solver)
@@ -2698,6 +2706,90 @@ def _check_analysis_settings_dialog() -> None:
                 bool(definition.description) and definition.description in text,
                 f"membrane choice {key} lost its description",
             )
+        material_page = dialog._tabs["material"]
+        _check(
+            dialog.tabs.tabText(dialog.tabs.indexOf(material_page)) == "Material selection",
+            "material settings need a dedicated Material selection tab",
+        )
+        for widget in (
+            dialog.material_combo,
+            dialog.material_law,
+            dialog.material_description,
+            dialog.material_parameter_stack,
+        ):
+            _check(
+                material_page.isAncestorOf(widget),
+                "material settings must live on the Material selection tab",
+            )
+        _check(
+            dialog.tabs.isTabVisible(dialog.tabs.indexOf(material_page)),
+            "material selection tab must stay visible",
+        )
+        _check(
+            dialog.material_combo.count() == 1
+            and dialog.material_selection.selected_material() is material,
+            "material dialog did not select the analysis material",
+        )
+        _check(
+            dialog.material_law.currentData() == "linear_elastic",
+            "material dialog did not load the linear-elastic law",
+        )
+        from suanpan_fem.catalog.materials import MATERIALS
+
+        for index in range(dialog.material_law.count()):
+            key = str(dialog.material_law.itemData(index))
+            text = dialog.material_law.itemText(index)
+            definition = MATERIALS[key]
+            _check(
+                key in text and definition.solver_token in text,
+                f"material choice {key} lost its key or token",
+            )
+            _check(
+                bool(definition.description) and definition.description in text,
+                f"material choice {key} lost its description",
+            )
+        linear_editors = dialog._material_editors["linear_elastic"]
+        _check(
+            linear_editors["young_modulus"].text() == "210000",
+            "material dialog did not load Young's modulus",
+        )
+        _check(
+            linear_editors["poissons_ratio"].text() == "0.3",
+            "material dialog did not load Poisson's ratio",
+        )
+        _check(
+            linear_editors["density"].text() == "7850",
+            "material dialog did not load density",
+        )
+        dialog.material_law.setCurrentIndex(dialog.material_law.findData("mooney_rivlin"))
+        _check(
+            dialog.material_parameter_stack.currentIndex()
+            == dialog.material_law.findData("mooney_rivlin"),
+            "material law selection did not switch the parameter page",
+        )
+        _check(
+            set(dialog._material_editors["mooney_rivlin"])
+            == {"bulk_modulus", "a10", "a01", "density"},
+            "Mooney-Rivlin parameter fields are incomplete",
+        )
+        _check(
+            "MooneyRivlin" in dialog.material_description.text()
+            and "Nonlinear geometry" in dialog.material_description.text(),
+            "material description lost the solver token or nlgeom hint",
+        )
+        dialog.material_law.setCurrentIndex(dialog.material_law.findData("yeoh"))
+        _check(
+            set(dialog._material_editors["yeoh"]) == {"a0", "a1", "density"},
+            "Yeoh parameter fields are incomplete",
+        )
+        dialog.material_law.setCurrentIndex(dialog.material_law.findData("linear_elastic"))
+        linear_editors["young_modulus"].setText("200000")
+        linear_editors["density"].setText("8000")
+
+        _check(
+            dialog.analysis_type.currentData() == "static",
+            "dialog did not load the solver analysis type",
+        )
         _check(
             dialog.analysis_type.currentData() == "static",
             "dialog did not load the solver analysis type",
@@ -2759,6 +2851,21 @@ def _check_analysis_settings_dialog() -> None:
         )
         dialog.apply(solver)
         document.recompute()
+        from suanpan_fem.adapters.freecad.materials import read_material_definition
+
+        material_law, material_parameters = read_material_definition(material)
+        _check(
+            material_law == "linear_elastic",
+            "dialog did not store the material law",
+        )
+        _check(
+            math.isclose(material_parameters["young_modulus"].value, 200.0e9),
+            "dialog did not store Young's modulus",
+        )
+        _check(
+            math.isclose(material_parameters["density"].value, 8000.0),
+            "dialog did not store density",
+        )
         _check(solver.Output == "U,V,S,SP,EE,PEEQ,DT,DC", "dialog lost scalar outputs")
         _check(solver.AnalysisType == "dynamic", "dialog did not store AnalysisType")
         _check(solver.StepTime == 2.5, "dialog did not store StepTime")
@@ -2789,6 +2896,24 @@ def _check_analysis_settings_dialog() -> None:
         _check(
             invalid.result() != QtWidgets.QDialog.DialogCode.Accepted,
             "invalid analysis settings dialog was accepted",
+        )
+        warnings.clear()
+        original = QtWidgets.QMessageBox.warning
+        QtWidgets.QMessageBox.warning = staticmethod(
+            lambda _parent, _title, text: warnings.append(text)
+        )
+        try:
+            invalid_material = AnalysisSettingsDialog(solver)
+            invalid_material.material_law.setCurrentIndex(
+                invalid_material.material_law.findData("mooney_rivlin")
+            )
+            invalid_material._accept()
+        finally:
+            QtWidgets.QMessageBox.warning = original
+        _check(bool(warnings), "incomplete material law was accepted")
+        _check(
+            invalid_material.result() != QtWidgets.QDialog.DialogCode.Accepted,
+            "invalid material law was accepted",
         )
     finally:
         del app

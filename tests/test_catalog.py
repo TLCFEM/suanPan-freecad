@@ -552,6 +552,11 @@ def test_nonlinear_material_declarations() -> None:
         assert "continuum_mechanics" in law.supported_responses
     for key in ("bilinear_j2", "cdp"):
         assert CATALOG.material(key).requires_nlgeom is False
+    for key, tokens in expected.items():
+        law = CATALOG.material(key)
+        assert law.solver_token == tokens[-1]
+        assert law.wrapper_parameters == ("plane_type",)
+        assert "plane_type" not in {item.key for item in law.user_parameters}
     for key in ("blatz_ko", "mooney_rivlin", "yeoh"):
         assert CATALOG.material(key).requires_nlgeom is True
     for formulation in CATALOG.formulations.values():

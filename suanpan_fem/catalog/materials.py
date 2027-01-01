@@ -85,6 +85,28 @@ class MaterialLawDefinition:
     validation_rules: tuple[MaterialValidator, ...] = ()
     requires_nlgeom: bool = False
 
+    @property
+    def solver_token(self) -> str:
+        """Return the suanPan material model token for this law."""
+        realization = self.realizations.get("3d") or next(iter(self.realizations.values()))
+        return realization.model_command.tokens[-1]
+
+    @property
+    def wrapper_parameters(self) -> tuple[str, ...]:
+        """Return parameters that select a realization wrapper rather than material data."""
+        names = {
+            realization.wrapper_parameter
+            for realization in self.realizations.values()
+            if realization.wrapper_parameter is not None
+        }
+        return tuple(sorted(names))
+
+    @property
+    def user_parameters(self) -> tuple[FieldDefinition, ...]:
+        """Return the user-facing parameter declarations in catalog order."""
+        wrappers = set(self.wrapper_parameters)
+        return tuple(item for item in self.parameters if item.key not in wrappers)
+
     def parameter(self, key: str) -> FieldDefinition:
         """Return the parameter declaration named *key*."""
         for declaration in self.parameters:

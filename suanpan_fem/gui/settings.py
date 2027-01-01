@@ -15,6 +15,7 @@ from ..catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES, INTEGRAT
 from ..catalog.outputs import OUTPUT_DEFINITIONS, OUTPUT_GROUPS
 from ..framework.fields import ValueType
 from ..framework.units import format_number
+from .material import MaterialSelectionWidget, materials_for_solver
 
 __all__ = ["AnalysisSettingsDialog", "SolverSettingsDialog"]
 
@@ -270,9 +271,10 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
     """Layered modal editor for the suanPan solver object's settings.
 
     The dialog presents the workflow tiers as tabs: analysis procedure, element selection,
-    step control, matrix storage, convergence, dynamic integration, eigen extraction, and
-    execution/output. Tabs that do not apply to the selected analysis procedure are hidden.
-    Accepted values are stored on the solver object through :meth:`apply`.
+    material selection, step control, matrix storage, convergence, dynamic integration, eigen
+    extraction, and execution/output. Tabs that do not apply to the selected analysis procedure
+    are hidden. Accepted solver settings are stored on the solver object and material-law
+    settings on the selected analysis material object through :meth:`apply`.
     """
 
     def __init__(
@@ -285,6 +287,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         self._tabs: dict[str, QtWidgets.QWidget] = {}
         self._values: dict[str, object] = {}
         self._integrator_parameters: dict[str, str] = {}
+        self._material_values: tuple[object, str, dict[str, object]] | None = None
         label = getattr(solver, "Label", None) or getattr(solver, "Name", "solver")
         self.setWindowTitle(f"Analysis settings - {label}")
         self.setModal(True)
@@ -300,6 +303,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
 
         self._build_analysis_page()
         self._build_element_page()
+        self._build_material_page()
         self._build_step_page()
         self._build_storage_page()
         self._build_convergence_page()
@@ -377,6 +381,17 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         )
         hint.setWordWrap(True)
         form.addRow(hint)
+
+    def _build_material_page(self) -> None:
+        _page, form = self._add_page("material", "Material selection", expand=True)
+        self.material_selection = MaterialSelectionWidget()
+        self.material_editor = self.material_selection
+        self.material_combo = self.material_selection.material_combo
+        self.material_law = self.material_selection.material_law
+        self.material_description = self.material_selection.material_description
+        self.material_parameter_stack = self.material_selection.material_parameter_stack
+        self._material_editors = self.material_selection.material_editors
+        form.addRow(self.material_selection)
 
     def _build_step_page(self) -> None:
         _page, form = self._add_page("step", "Step control")
@@ -576,6 +591,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         _set_choice(self.line_behavior, value("LineBehavior"))
         _set_choice(self.membrane_formulation, value("MembraneFormulation"))
         self.nlgeom.setChecked(bool(value("nlgeom")))
+        self.material_selection.set_materials(materials_for_solver(solver))
 
         for editor, name in (
             (self.step_time, "StepTime"),
@@ -630,6 +646,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         visible = {
             "analysis": True,
             "element": True,
+            "material": True,
             "step": procedure != "frequency",
             "storage": True,
             "convergence": procedure != "frequency",
@@ -773,6 +790,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         try:
             values = self._read_settings()
             parameters = self._read_integrator_parameters(str(values["AnalysisType"]))
+            material_values = self.material_selection.accept_values()
         except ValueError as error:
             QtWidgets.QMessageBox.warning(
                 self,
@@ -783,6 +801,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         values["IntegratorParameters"] = dict(parameters)
         self._values = values
         self._integrator_parameters = dict(parameters)
+        self._material_values = material_values
         self.accept()
 
     @property
@@ -794,6 +813,14 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
     def integrator_parameters(self) -> dict[str, str]:
         """Return the accepted dynamic integrator parameter map."""
         return dict(self._integrator_parameters)
+
+    @property
+    def material_values(self) -> tuple[object, str, dict[str, object]] | None:
+        """Return the accepted material object, law key, and parameters, if any."""
+        if self._material_values is None:
+            return None
+        material, law_key, parameters = self._material_values
+        return material, law_key, dict(parameters)
 
     def apply(self, obj: object) -> None:
         """Store the accepted settings on a FreeCAD solver object."""
@@ -808,6 +835,8 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
                 setattr(obj, name, dict(value))
             else:
                 setattr(obj, name, value)
+        self.material_selection.apply()
+        self._material_values = self.material_selection.accepted_material_values()
 
 
 SolverSettingsDialog = AnalysisSettingsDialog

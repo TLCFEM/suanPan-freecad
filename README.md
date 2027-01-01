@@ -110,7 +110,9 @@ The material object's flat `Material` map selects the constitutive law. Without 
 selection the plugin uses `linear_elastic`, so existing analyses keep their behavior. Set
 `MaterialLaw` to one of `linear_elastic`, `bilinear_j2`, `blatz_ko`, `cdp`, `mooney_rivlin`, or
 `yeoh`; the hyperelastic cards also accept `HyperelasticModel` with `BlatzKo`, `MooneyRivlin`, or
-`Yeoh`.
+`Yeoh`. The **Material selection** tab in the analysis settings dialog can also choose the law
+from the catalog and edit its declared parameter fields dynamically. The tab lists each material
+object in the analysis and writes accepted values back to its `Material` map.
 Parameters are unit-aware FreeCAD quantities (`210000 MPa`, `1e-8 1/Pa`, `1000 kg/m^3`, ...).
 
 | Law key | suanPan model | Required parameters | Dimensions |
@@ -152,13 +154,16 @@ Parameters are unit-aware FreeCAD quantities (`210000 MPa`, `1e-8 1/Pa`, `1000 k
 The solver object exposes the step and solver controls that are lowered into the suanPan step
 command and the `set`/`converger` commands that follow it. Edit them in the modal **suanPan →
 Analysis settings** dialog (or by double-clicking the solver object). The dialog lays out the
-settings as tabs for the `Analysis` procedure, `Element selection`, `Step control`, `Storage`,
-`Convergence`, `Dynamic`, `Eigen`, and `Execution and output`. The `Element selection` tab groups
-model space, line behavior, membrane formulation, and the `nlgeom` switch. Element choices show
-their solver token, catalog name, and a short description. Only the tabs that apply to the
+settings as tabs for the `Analysis` procedure, `Element selection`, `Material selection`,
+`Step control`, `Storage`, `Convergence`, `Dynamic`, `Eigen`, and `Execution and output`. The
+`Element selection` tab groups model space, line behavior, membrane formulation, and the `nlgeom`
+switch. Element choices show their solver token, catalog name, and a short description. The
+`Material selection` tab selects an analysis material object and material law, shows the law's
+description and solver token, and replaces the parameter fields with those declared for the
+chosen law (with a reminder when the law requires `nlgeom`). Only the tabs that apply to the
 selected `AnalysisType` are shown: dynamic integrator settings appear for `dynamic`, eigen
 settings appear for `frequency`, and the unused step and convergence tabs are hidden for an eigen
-analysis. The same values are persisted as solver properties grouped by workflow tier
+analysis. Solver values are persisted as solver properties grouped by workflow tier
 (`Analysis`, `Element selection`, `Step control`, `Linear solver`, `Convergence`, `Dynamic`,
 `Eigen`, and `Execution and output`) so saved documents keep their settings.
 

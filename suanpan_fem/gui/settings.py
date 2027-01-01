@@ -25,6 +25,18 @@ MEMBRANE_FORMULATIONS = (
     *sorted(key for key in FORMULATIONS if key.startswith("membrane.")),
 )
 EIGEN_MODE_TYPES = ("S", "L")
+MODEL_SPACE_DESCRIPTIONS = {
+    "3D": "Volume meshes use solid elements; face meshes use shell elements",
+    "plane stress": "Planar face meshes use 2D membrane elements in plane stress",
+    "plane strain": "Planar face meshes use 2D membrane elements in plane strain",
+}
+LINE_BEHAVIOR_DESCRIPTIONS = {
+    "beam": "Two-node beams with rotational degrees of freedom",
+    "truss": "Two-node trusses carrying axial force only",
+}
+DEFAULT_MEMBRANE_DESCRIPTION = (
+    "Automatic membrane selection: triangular meshes use CP3, quadrilateral meshes use CP4"
+)
 
 _DEFAULTS: dict[str, object] = {
     "AnalysisType": ANALYSIS_TYPES[0],
@@ -68,6 +80,44 @@ def _choice(choices: tuple[str, ...]) -> QtWidgets.QComboBox:
     for choice in choices:
         combo.addItem(str(choice), str(choice))
     return combo
+
+
+def _described_choice(
+    choices: tuple[tuple[str, str, str], ...],
+) -> QtWidgets.QComboBox:
+    """Return a combo box showing each choice's name, token, and short description."""
+    combo = QtWidgets.QComboBox()
+    for value, label, description in choices:
+        text = f"{label} - {description}" if description else label
+        combo.addItem(text, value)
+        index = combo.count() - 1
+        combo.setItemData(index, description, QtCore.Qt.ItemDataRole.ToolTipRole)
+    return combo
+
+
+def _model_space_choices() -> tuple[tuple[str, str, str], ...]:
+    """Return model-space choices with short descriptions."""
+    return tuple((choice, choice, MODEL_SPACE_DESCRIPTIONS[choice]) for choice in MODEL_SPACES)
+
+
+def _line_behavior_choices() -> tuple[tuple[str, str, str], ...]:
+    """Return line-behavior choices with short descriptions."""
+    return tuple((choice, choice, LINE_BEHAVIOR_DESCRIPTIONS[choice]) for choice in LINE_BEHAVIORS)
+
+
+def _membrane_formulation_choices() -> tuple[tuple[str, str, str], ...]:
+    """Return membrane formulation choices with element token and short description."""
+    choices: list[tuple[str, str, str]] = [("default", "default", DEFAULT_MEMBRANE_DESCRIPTION)]
+    for key in MEMBRANE_FORMULATIONS[1:]:
+        definition = FORMULATIONS[key]
+        choices.append(
+            (
+                key,
+                f"{definition.solver_token} ({key})",
+                definition.description,
+            )
+        )
+    return tuple(choices)
 
 
 def _text_field(value: object, tooltip: str = "") -> QtWidgets.QLineEdit:
@@ -219,7 +269,7 @@ class _ParameterEditor(QtWidgets.QWidget):
 class AnalysisSettingsDialog(QtWidgets.QDialog):
     """Layered modal editor for the suanPan solver object's settings.
 
-    The dialog presents the workflow tiers as tabs: analysis procedure and model setup,
+    The dialog presents the workflow tiers as tabs: analysis procedure, element selection,
     step control, matrix storage, convergence, dynamic integration, eigen extraction, and
     execution/output. Tabs that do not apply to the selected analysis procedure are hidden.
     Accepted values are stored on the solver object through :meth:`apply`.
@@ -249,6 +299,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         layout.addWidget(self.tabs, 1)
 
         self._build_analysis_page()
+        self._build_element_page()
         self._build_step_page()
         self._build_storage_page()
         self._build_convergence_page()
@@ -285,19 +336,29 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         self.analysis_type.currentIndexChanged.connect(self._analysis_type_changed)
         form.addRow("Analysis type", self.analysis_type)
 
-        self.model_space = _choice(MODEL_SPACES)
+        hint = QtWidgets.QLabel(
+            "The analysis type controls which step, convergence, dynamic, and eigen tabs "
+            "are available."
+        )
+        hint.setWordWrap(True)
+        form.addRow(hint)
+
+    def _build_element_page(self) -> None:
+        _page, form = self._add_page("element", "Element selection")
+
+        self.model_space = _described_choice(_model_space_choices())
         self.model_space.setToolTip(
             "Geometric model space: 3D uses solids for volume meshes and shells for face meshes"
         )
         form.addRow("Model space", self.model_space)
 
-        self.line_behavior = _choice(LINE_BEHAVIORS)
+        self.line_behavior = _described_choice(_line_behavior_choices())
         self.line_behavior.setToolTip(
             "Interpret line elements as beams with rotational degrees of freedom or as trusses"
         )
         form.addRow("Line behavior", self.line_behavior)
 
-        self.membrane_formulation = _choice(MEMBRANE_FORMULATIONS)
+        self.membrane_formulation = _described_choice(_membrane_formulation_choices())
         self.membrane_formulation.setToolTip(
             "Element formulation for planar face meshes in plane stress or plane strain"
         )
@@ -310,8 +371,9 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         form.addRow("Nonlinear geometry", self.nlgeom)
 
         hint = QtWidgets.QLabel(
-            "The analysis type controls which step, convergence, dynamic, and eigen tabs "
-            "are available."
+            "Element choices follow the mesh topology and model space. Alternative membrane "
+            "formulations apply to planar face meshes; nonlinear geometry is shared by every "
+            "selected element."
         )
         hint.setWordWrap(True)
         form.addRow(hint)
@@ -567,6 +629,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
             self.output.setRowHidden(row, bool(kinds) and procedure not in kinds)
         visible = {
             "analysis": True,
+            "element": True,
             "step": procedure != "frequency",
             "storage": True,
             "convergence": procedure != "frequency",

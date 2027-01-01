@@ -69,6 +69,12 @@ class FormulationDefinition:
     key: str
     command: CommandDefinition
     traits: FormulationTraits
+    description: str = ""
+
+    @property
+    def solver_token(self) -> str:
+        """Return the suanPan element type token."""
+        return self.command.tokens[-1]
 
 
 def _thickness_field(*, required: bool = False) -> FieldDefinition:
@@ -171,12 +177,14 @@ def _membrane(
     topology_key: str,
     command: CommandDefinition,
     *,
+    description: str = "",
     outputs: tuple[str, ...] = ("U", "S"),
     supports_nlgeom: bool = True,
 ) -> FormulationDefinition:
     return FormulationDefinition(
         key=key,
         command=command,
+        description=description,
         traits=FormulationTraits(
             topology_key=topology_key,
             kinematic_family="membrane",
@@ -197,10 +205,13 @@ def _drilling_membrane(
     key: str,
     topology_key: str,
     command: CommandDefinition,
+    *,
+    description: str = "",
 ) -> FormulationDefinition:
     return FormulationDefinition(
         key=key,
         command=command,
+        description=description,
         traits=FormulationTraits(
             topology_key=topology_key,
             kinematic_family="membrane",
@@ -217,10 +228,17 @@ def _drilling_membrane(
     )
 
 
-def _shell(key: str, topology_key: str, command: CommandDefinition) -> FormulationDefinition:
+def _shell(
+    key: str,
+    topology_key: str,
+    command: CommandDefinition,
+    *,
+    description: str = "",
+) -> FormulationDefinition:
     return FormulationDefinition(
         key=key,
         command=command,
+        description=description,
         traits=FormulationTraits(
             topology_key=topology_key,
             kinematic_family="shell",
@@ -238,11 +256,17 @@ def _shell(key: str, topology_key: str, command: CommandDefinition) -> Formulati
 
 
 def _solid(
-    key: str, topology_key: str, command: CommandDefinition, outputs: tuple[str, ...]
+    key: str,
+    topology_key: str,
+    command: CommandDefinition,
+    outputs: tuple[str, ...],
+    *,
+    description: str = "",
 ) -> FormulationDefinition:
     return FormulationDefinition(
         key=key,
         command=command,
+        description=description,
         traits=FormulationTraits(
             topology_key=topology_key,
             kinematic_family="solid",
@@ -302,11 +326,18 @@ def _beam_command(key: str, token: str, *, orientation: bool) -> CommandDefiniti
     return _line_element_command(key, token, tuple(fields))
 
 
-def _truss(key: str, command: CommandDefinition, *, dimension: int) -> FormulationDefinition:
+def _truss(
+    key: str,
+    command: CommandDefinition,
+    *,
+    dimension: int,
+    description: str = "",
+) -> FormulationDefinition:
     dofs = ("UX", "UY") if dimension == 2 else ("UX", "UY", "UZ")
     return FormulationDefinition(
         key=key,
         command=command,
+        description=description,
         traits=FormulationTraits(
             topology_key="line2",
             kinematic_family="truss",
@@ -328,11 +359,13 @@ def _beam(
     *,
     dimension: int,
     sections: tuple[str, ...],
+    description: str = "",
 ) -> FormulationDefinition:
     dofs = ("UX", "UY", "ROTZ") if dimension == 2 else ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
     return FormulationDefinition(
         key=key,
         command=command,
+        description=description,
         traits=FormulationTraits(
             topology_key="line2",
             kinematic_family="beam",
@@ -352,12 +385,14 @@ T2D2 = _truss(
     "truss.t2d2",
     _truss_command("element.t2d2", "T2D2", rigidity=True),
     dimension=2,
+    description="2-node planar truss element",
 )
 
 T3D2 = _truss(
     "truss.t3d2",
     _truss_command("element.t3d2", "T3D2", rigidity=False),
     dimension=3,
+    description="2-node spatial truss element",
 )
 
 B21 = _beam(
@@ -365,6 +400,7 @@ B21 = _beam(
     _beam_command("element.b21", "B21", orientation=False),
     dimension=2,
     sections=("rectangle_2d", "circle_2d"),
+    description="2-node planar beam element",
 )
 
 B31 = _beam(
@@ -372,24 +408,28 @@ B31 = _beam(
     _beam_command("element.b31", "B31", orientation=True),
     dimension=3,
     sections=("rectangle_3d", "circle_3d"),
+    description="2-node spatial beam element",
 )
 
 CP3 = _membrane(
     "membrane.cp3",
     "tria3",
     _element_command("element.cp3", "CP3", thickness=True),
+    description="3-node linear triangular membrane element",
 )
 
 CP4 = _membrane(
     "membrane.cp4",
     "quad4",
     _element_command("element.cp4", "CP4", thickness=True, reduced_scheme=True, penalty=True),
+    description="4-node bilinear quadrilateral membrane element",
 )
 
 ALLMAN = _drilling_membrane(
     "membrane.allman",
     "tria3",
     _membrane_element_command("element.allman", "Allman"),
+    description="3-node triangular membrane with drilling rotation (Allman)",
 )
 
 GCMQ = _drilling_membrane(
@@ -406,6 +446,7 @@ GCMQ = _drilling_membrane(
             choices=("I", "G", "L"),
         ),
     ),
+    description="4-node quadrilateral membrane with drilling rotation (GCMQ)",
 )
 
 SGCMQ = _drilling_membrane(
@@ -421,18 +462,21 @@ SGCMQ = _drilling_membrane(
             default=-1.0,
         ),
     ),
+    description="4-node quadrilateral membrane with drilling rotation (SGCMQI)",
 )
 
 GQ12 = _drilling_membrane(
     "membrane.gq12",
     "quad4",
     _membrane_element_command("element.gq12", "GQ12"),
+    description="4-node quadrilateral membrane with drilling rotation (GQ12)",
 )
 
 PS = _membrane(
     "membrane.ps",
     "quad4",
     _membrane_element_command("element.ps", "PS"),
+    description="4-node quadrilateral membrane element (PS, linear only)",
     outputs=("U", "S", "E"),
     supports_nlgeom=False,
 )
@@ -441,6 +485,7 @@ QE2 = _membrane(
     "membrane.qe2",
     "quad4",
     _membrane_element_command("element.qe2", "QE2"),
+    description="4-node quadrilateral membrane element (QE2, linear only)",
     outputs=("U", "S", "E"),
     supports_nlgeom=False,
 )
@@ -448,6 +493,7 @@ QE2 = _membrane(
 CP6 = FormulationDefinition(
     key="membrane.cp6",
     command=_element_command("element.cp6", "CP6", thickness=True),
+    description="6-node quadratic triangular membrane element",
     traits=FormulationTraits(
         topology_key="tria6",
         kinematic_family="membrane",
@@ -463,6 +509,7 @@ CP6 = FormulationDefinition(
 CP8 = FormulationDefinition(
     key="membrane.cp8",
     command=_element_command("element.cp8", "CP8", thickness=True, reduced_scheme=True),
+    description="8-node quadratic quadrilateral membrane element",
     traits=FormulationTraits(
         topology_key="quad8",
         kinematic_family="membrane",
@@ -485,18 +532,21 @@ DKTS3 = _shell(
         thickness_required=True,
         num_ip=True,
     ),
+    description="3-node discrete Kirchhoff triangular shell element",
 )
 
 S4 = _shell(
     "shell.s4",
     "quad4",
     _element_command("element.s4", "S4", thickness=True),
+    description="4-node shell element",
 )
 
 SGCMS = _shell(
     "shell.sgcms",
     "quad4",
     _element_command("element.sgcms", "SGCMS", thickness=True),
+    description="4-node shell element with drilling rotation",
 )
 
 C3D4 = _solid(
@@ -504,6 +554,7 @@ C3D4 = _solid(
     "tetra4",
     _element_command("element.c3d4", "C3D4"),
     ("U", "S", "E"),
+    description="4-node linear tetrahedral solid element",
 )
 
 C3D8 = _solid(
@@ -511,6 +562,7 @@ C3D8 = _solid(
     "hexa8",
     _c3d8_command(),
     ("U", "S", "E"),
+    description="8-node linear hexahedral solid element",
 )
 
 C3D20 = _solid(
@@ -523,6 +575,7 @@ C3D20 = _solid(
         reduced_default=True,
     ),
     ("U", "S", "E"),
+    description="20-node quadratic hexahedral solid element",
 )
 
 FORMULATIONS: dict[str, FormulationDefinition] = {

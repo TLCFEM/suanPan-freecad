@@ -265,10 +265,10 @@ def _check_solver_properties() -> None:
         # Settings are split into tiers so the editor follows the model workflow.
         expected_groups = {
             "AnalysisType": "Analysis",
-            "ModelSpace": "Analysis",
-            "LineBehavior": "Analysis",
-            "MembraneFormulation": "Analysis",
-            "nlgeom": "Analysis",
+            "ModelSpace": "Element selection",
+            "LineBehavior": "Element selection",
+            "MembraneFormulation": "Element selection",
+            "nlgeom": "Element selection",
             "StepTime": "Step control",
             "FixedStepSize": "Step control",
             "InitialStepSize": "Step control",
@@ -2658,6 +2658,46 @@ def _check_analysis_settings_dialog() -> None:
         )
         _check(table.isRowHidden(rows["V"]), "static procedure exposed velocity")
         _check(dialog.isModal(), "analysis settings dialog must be modal")
+        element_page = dialog._tabs["element"]
+        _check(
+            dialog.tabs.tabText(dialog.tabs.indexOf(element_page)) == "Element selection",
+            "element settings need a dedicated Element selection tab",
+        )
+        for widget in (
+            dialog.model_space,
+            dialog.line_behavior,
+            dialog.membrane_formulation,
+            dialog.nlgeom,
+        ):
+            _check(
+                element_page.isAncestorOf(widget),
+                "element settings must live on the Element selection tab",
+            )
+            _check(
+                not dialog._tabs["analysis"].isAncestorOf(widget),
+                "element settings must not remain on the Analysis tab",
+            )
+        _check(
+            dialog.tabs.isTabVisible(dialog.tabs.indexOf(element_page)),
+            "element selection tab must stay visible",
+        )
+        from suanpan_fem.catalog.formulations import FORMULATIONS
+
+        for index in range(dialog.membrane_formulation.count()):
+            key = str(dialog.membrane_formulation.itemData(index))
+            text = dialog.membrane_formulation.itemText(index)
+            _check(bool(text), f"membrane choice {key} has no label")
+            if key == "default":
+                continue
+            definition = FORMULATIONS[key]
+            _check(
+                key in text and definition.solver_token in text,
+                f"membrane choice {key} lost its key or token",
+            )
+            _check(
+                bool(definition.description) and definition.description in text,
+                f"membrane choice {key} lost its description",
+            )
         _check(
             dialog.analysis_type.currentData() == "static",
             "dialog did not load the solver analysis type",

@@ -162,6 +162,14 @@ def test_quadratic_and_shell_formulation_traits() -> None:
     )
 
 
+def test_formulations_declare_tokens_and_descriptions() -> None:
+    for key, formulation in CATALOG.formulations.items():
+        assert formulation.key == key
+        assert formulation.solver_token == formulation.command.tokens[-1]
+        assert formulation.description
+        assert formulation.command.tokens[0] == "element"
+
+
 def test_drilling_and_mixed_membrane_formulation_traits() -> None:
     allman = CATALOG.formulation("membrane.allman").traits
     gcmq = CATALOG.formulation("membrane.gcmq").traits

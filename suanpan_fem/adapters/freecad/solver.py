@@ -33,9 +33,10 @@ MEMBRANE_FORMULATIONS = (
 )
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
 
-# Property groups form a tiered editor: model setup, numerical step and solver controls,
-# procedure-specific settings, and execution/output preferences.
+# Property groups form a tiered editor: analysis procedure, element selection, numerical step
+# and solver controls, procedure-specific settings, and execution/output preferences.
 GROUP_ANALYSIS = "Analysis"
+GROUP_ELEMENT = "Element selection"
 GROUP_STEP = "Step control"
 GROUP_SOLVER = "Linear solver"
 GROUP_CONVERGENCE = "Convergence"
@@ -163,7 +164,7 @@ class Proxy(solverbase.Proxy):
             "ModelSpace",
             "Geometric model space: 3D uses solids for volume meshes and shells for face meshes",
             MODEL_SPACES[0],
-            GROUP_ANALYSIS,
+            GROUP_ELEMENT,
             choices=MODEL_SPACES,
         )
         _add(
@@ -173,7 +174,7 @@ class Proxy(solverbase.Proxy):
             "Interpret line elements as beams with rotational degrees of freedom or as "
             "two-node trusses",
             LINE_BEHAVIORS[0],
-            GROUP_ANALYSIS,
+            GROUP_ELEMENT,
             choices=LINE_BEHAVIORS,
         )
         _add(
@@ -183,7 +184,7 @@ class Proxy(solverbase.Proxy):
             "Element formulation for planar face meshes in plane stress or plane strain; "
             "default selects CP3 or CP4 by topology",
             MEMBRANE_FORMULATIONS[0],
-            GROUP_ANALYSIS,
+            GROUP_ELEMENT,
             choices=MEMBRANE_FORMULATIONS,
         )
         _add(
@@ -192,7 +193,7 @@ class Proxy(solverbase.Proxy):
             "nlgeom",
             "Use geometrically nonlinear kinematics; disabled runs linear small-strain analysis",
             False,
-            GROUP_ANALYSIS,
+            GROUP_ELEMENT,
         )
         _add(
             obj,

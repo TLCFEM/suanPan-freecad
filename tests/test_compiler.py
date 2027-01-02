@@ -10,6 +10,7 @@ from suanpan_fem.catalog.convergers import CONVERGERS
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.framework.compiler import compile_snapshot
 from suanpan_fem.framework.diagnostics import DiagnosticError
+from suanpan_fem.framework.fields import ValueType
 from suanpan_fem.framework.model import (
     AmplitudeDefinition,
     AmplitudePoint,
@@ -833,12 +834,17 @@ def test_element_decks_materialize_intervening_defaults_for_nlgeom(
 
 
 _LINEAR_ONLY_MEMBRANE_CASES = (
-    ("tria3", "membrane.allman", "element Allman 1 1 2 3 2 0.01"),
-    ("quad4", "membrane.gcmq", "element GCMQ 1 1 2 3 4 2 0.01"),
-    ("quad4", "membrane.sgcmq", "element SGCMQI 1 1 2 3 4 2 0.01"),
-    ("quad4", "membrane.gq12", "element GQ12 1 1 2 3 4 2 0.01"),
-    ("quad4", "membrane.ps", "element PS 1 1 2 3 4 2 0.01"),
-    ("quad4", "membrane.qe2", "element QE2 1 1 2 3 4 2 0.01"),
+    ("tria3", "membrane.allman", {}, "element Allman 1 1 2 3 2 0.01"),
+    ("quad4", "membrane.gcmq", {}, "element GCMQ 1 1 2 3 4 2 0.01"),
+    (
+        "quad4",
+        "membrane.gcmq",
+        {"simplified": True},
+        "element SGCMQI 1 1 2 3 4 2 0.01",
+    ),
+    ("quad4", "membrane.gq12", {}, "element GQ12 1 1 2 3 4 2 0.01"),
+    ("quad4", "membrane.ps", {}, "element PS 1 1 2 3 4 2 0.01"),
+    ("quad4", "membrane.qe2", {}, "element QE2 1 1 2 3 4 2 0.01"),
 )
 
 
@@ -911,11 +917,11 @@ def test_c3d8_rejects_unknown_integration_scheme() -> None:
 
 
 @pytest.mark.parametrize(
-    ("topology", "formulation", "expected_line"),
+    ("topology", "formulation", "parameters", "expected_line"),
     _LINEAR_ONLY_MEMBRANE_CASES,
 )
 def test_linear_only_membrane_decks_omit_nlgeom(
-    topology: str, formulation: str, expected_line: str
+    topology: str, formulation: str, parameters: dict[str, object], expected_line: str
 ) -> None:
     snapshot = element_snapshot(
         topology,
@@ -924,20 +930,34 @@ def test_linear_only_membrane_decks_omit_nlgeom(
         outputs=("U", "S", "E"),
         plane_type=0,
     )
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={formulation: parameters} if parameters else {},
+        ),
+    )
     result = compile_snapshot(snapshot, CATALOG)
     assert not result.diagnostics
     lines = result.deck.splitlines()
     assert expected_line in lines
-    assert "nlgeom" not in CATALOG.formulation(formulation).command.field_names
+    command = CATALOG.formulation(formulation).command_for_parameters(parameters)
+    assert command is not None
+    assert "nlgeom" not in command.field_names
     element_line = next(line for line in lines if line.startswith("element "))
     assert "true" not in element_line
 
 
 @pytest.mark.parametrize(
-    ("topology", "formulation"),
-    tuple((topology, formulation) for topology, formulation, _ in _LINEAR_ONLY_MEMBRANE_CASES),
+    ("topology", "formulation", "parameters"),
+    tuple(
+        (topology, formulation, parameters)
+        for topology, formulation, parameters, _ in _LINEAR_ONLY_MEMBRANE_CASES
+    ),
 )
-def test_linear_only_membranes_reject_nlgeom(topology: str, formulation: str) -> None:
+def test_linear_only_membranes_reject_nlgeom(
+    topology: str, formulation: str, parameters: dict[str, object]
+) -> None:
     snapshot = element_snapshot(
         topology,
         analysis_dimension=2,
@@ -945,6 +965,13 @@ def test_linear_only_membranes_reject_nlgeom(topology: str, formulation: str) ->
         outputs=("U", "S", "E"),
         nlgeom=True,
         plane_type=0,
+    )
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={formulation: parameters} if parameters else {},
+        ),
     )
     with pytest.raises(DiagnosticError) as info:
         compile_snapshot(snapshot, CATALOG)
@@ -977,7 +1004,7 @@ def test_element_parameters_override_optional_element_fields() -> None:
         ({"membrane.cp4": {"missing": True}}, "resolve.element_parameters.field"),
         ({"membrane.cp4": {"penalty": "large"}}, "resolve.element_parameters.value"),
         ({"membrane.cp4": {"reduced_scheme": 1}}, "resolve.element_parameters.value"),
-        ({"membrane.sgcmq": {"int_scheme": "X"}}, "resolve.element_parameters.value"),
+        ({"membrane.gcmq": {"int_scheme": "X"}}, "resolve.element_parameters.value"),
     ],
 )
 def test_invalid_element_parameters_are_diagnosed(parameters, code: str) -> None:
@@ -991,26 +1018,53 @@ def test_invalid_element_parameters_are_diagnosed(parameters, code: str) -> None
     assert code in {item.code for item in info.value.diagnostics}
 
 
+def test_gcmq_display_token_and_simplified_selector_defaults() -> None:
+    formulation = CATALOG.formulation("membrane.gcmq")
+    assert formulation.solver_token == "GCMQ"
+    simplified = formulation.selector_field
+    assert simplified is not None
+    assert (simplified.key, simplified.default, simplified.value_type) == (
+        "simplified",
+        False,
+        ValueType.FLAG,
+    )
+    default_command = formulation.command_for_parameters({})
+    assert default_command is not None
+    assert default_command.tokens[-1] == "GCMQ"
+    assert default_command.field("int_scheme").default == "G"
+    simplified_command = formulation.command_for_parameters({"simplified": True})
+    assert simplified_command is not None
+    assert simplified_command.tokens[-1] == "SGCMQI"
+    assert simplified_command.field("objective_length").default == -1.0
+    assert formulation.selector_values({}) == (False, "G")
+    assert formulation.selector_values({"simplified": True}) == (True, "I")
+    int_scheme = formulation.variant_fields[1]
+    assert int_scheme.default == "G"
+    assert int_scheme.choices == ("I", "G", "L")
+
+
 def test_gcmq_integration_scheme_default_is_gauss() -> None:
-    command = CATALOG.formulation("membrane.gcmq").command
+    formulation = CATALOG.formulation("membrane.gcmq")
+    command = formulation.command_for_parameters({})
+    assert command is not None
+    assert command.tokens[-1] == "GCMQ"
     assert command.field("int_scheme").default == "G"
     assert command.field("int_scheme").choices == ("I", "G", "L")
 
 
 def test_gcmq_integration_scheme_override_is_emitted_as_plain_token_argument() -> None:
     snapshot = element_snapshot("quad4", formulation_key="membrane.gcmq")
+    parameters = {"int_scheme": "I"}
     snapshot = replace(
         snapshot,
         analysis=replace(
             snapshot.analysis,
-            element_parameters={"membrane.gcmq": {"int_scheme": "I"}},
+            element_parameters={"membrane.gcmq": parameters},
         ),
     )
     result = compile_snapshot(snapshot, CATALOG)
     assert "element GCMQ 1 1 2 3 4 2 0.01 I" in result.deck.splitlines()
-    assert result.manifest["analysis"]["element_parameters"] == {
-        "membrane.gcmq": {"int_scheme": "I"}
-    }
+    assert result.manifest["analysis"]["element_parameters"] == {"membrane.gcmq": parameters}
 
 
 def test_gcmq_rejects_unknown_integration_scheme() -> None:
@@ -1027,24 +1081,33 @@ def test_gcmq_rejects_unknown_integration_scheme() -> None:
     assert "resolve.element_parameters.value" in {item.code for item in info.value.diagnostics}
 
 
-def test_sgcmq_objective_length_default_is_automatic() -> None:
-    command = CATALOG.formulation("membrane.sgcmq").command
+def test_simplified_gcmq_objective_length_default_is_automatic() -> None:
+    command = CATALOG.formulation("membrane.gcmq").command_for_parameters({"simplified": True})
+    assert command is not None
     assert command.field("objective_length").default == -1.0
 
 
-def test_sgcmq_declares_token_selected_integration_schemes() -> None:
-    formulation = CATALOG.formulation("membrane.sgcmq")
-    selector = formulation.selector_field
-    assert selector is not None
-    assert (selector.key, selector.default, selector.choices) == (
-        "int_scheme",
-        "I",
-        ("I", "G", "L"),
-    )
+def test_gcmq_declares_token_selected_integration_schemes() -> None:
+    formulation = CATALOG.formulation("membrane.gcmq")
+    selectors = formulation.variant_fields
+    assert [(selector.key, selector.default, selector.choices) for selector in selectors] == [
+        ("simplified", False, ()),
+        ("int_scheme", "G", ("I", "G", "L")),
+    ]
     assert {
-        choice: variant.tokens[-1] for choice, variant in formulation.command_variants.items()
-    } == {"I": "SGCMQI", "G": "SGCMQG", "L": "SGCMQL"}
+        choice: variant.tokens[-1]
+        for choice, variant in formulation.command_variants.items()
+        if choice[0]
+    } == {
+        (True, "I"): "SGCMQI",
+        (True, "G"): "SGCMQG",
+        (True, "L"): "SGCMQL",
+    }
+    assert {
+        variant.tokens[-1] for key, variant in formulation.command_variants.items() if not key[0]
+    } == {"GCMQ"}
     assert tuple(field.key for field in formulation.option_fields) == (
+        "simplified",
         "int_scheme",
         "objective_length",
     )
@@ -1054,21 +1117,40 @@ def test_sgcmq_declares_token_selected_integration_schemes() -> None:
     ("scheme", "token"),
     [("I", "SGCMQI"), ("G", "SGCMQG"), ("L", "SGCMQL")],
 )
-def test_sgcmq_scheme_selects_token_variant(scheme: str, token: str) -> None:
-    snapshot = element_snapshot("quad4", formulation_key="membrane.sgcmq")
+def test_simplified_gcmq_scheme_selects_token_variant(scheme: str, token: str) -> None:
+    snapshot = element_snapshot("quad4", formulation_key="membrane.gcmq")
+    parameters = {"simplified": True, "int_scheme": scheme, "objective_length": 0.5}
     snapshot = replace(
         snapshot,
         analysis=replace(
             snapshot.analysis,
-            element_parameters={"membrane.sgcmq": {"int_scheme": scheme, "objective_length": 0.5}},
+            element_parameters={"membrane.gcmq": parameters},
         ),
     )
     result = compile_snapshot(snapshot, CATALOG)
     assert not result.diagnostics
     assert f"element {token} 1 1 2 3 4 2 0.01 0.5" in result.deck.splitlines()
-    assert result.manifest["analysis"]["element_parameters"] == {
-        "membrane.sgcmq": {"int_scheme": scheme, "objective_length": 0.5}
-    }
+    assert result.manifest["analysis"]["element_parameters"] == {"membrane.gcmq": parameters}
+
+
+@pytest.mark.parametrize(
+    ("scheme", "token"),
+    [("I", "GCMQI"), ("G", "GCMQG"), ("L", "GCMQL")],
+)
+def test_gcmq_objective_length_selects_suffixed_token_variant(scheme: str, token: str) -> None:
+    snapshot = element_snapshot("quad4", formulation_key="membrane.gcmq")
+    parameters = {"int_scheme": scheme, "objective_length": 0.5}
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"membrane.gcmq": parameters},
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    assert f"element {token} 1 1 2 3 4 2 0.01 0.5" in result.deck.splitlines()
+    assert result.manifest["analysis"]["element_parameters"] == {"membrane.gcmq": parameters}
 
 
 def test_dkts3_num_ip_option_is_emitted() -> None:
@@ -1893,7 +1975,7 @@ def test_mesh_identity_must_be_unambiguous(kind, duplicate):
 
 @pytest.mark.parametrize(("dof", "token"), [("UX", "1"), ("UY", "2"), ("ROTZ", "6")])
 def test_dirichlet_support_is_a_constraint_not_a_displacement_load(dof, token):
-    assignment = FormulationAssignment(ref("formulation", "1"), "membrane.sgcmq", ("1",), ORIGIN)
+    assignment = FormulationAssignment(ref("formulation", "1"), "membrane.gcmq", ("1",), ORIGIN)
     base = replace(quad4_snapshot(), formulations=(assignment,))
     support = replace(
         base.supports[0],

@@ -28,7 +28,6 @@ __all__ = [
     "PS",
     "QE2",
     "S4",
-    "SGCMQ",
     "SGCMS",
     "T2D2",
     "T3D2",
@@ -85,8 +84,22 @@ class FormulationDefinition:
     command: CommandDefinition
     traits: FormulationTraits
     description: str = ""
-    selector_field: FieldDefinition | None = None
-    command_variants: Mapping[str, CommandDefinition] = field(default_factory=dict)
+    selector_fields: tuple[FieldDefinition, ...] = ()
+    selector_defaults: Mapping[str, Mapping[object, object]] = field(default_factory=dict)
+    command_variants: Mapping[object, CommandDefinition] = field(default_factory=dict)
+    parameter_variants: Mapping[str, Mapping[object, CommandDefinition]] = field(
+        default_factory=dict
+    )
+
+    @property
+    def selector_field(self) -> FieldDefinition | None:
+        """Return the primary selector field when one is declared."""
+        return self.selector_fields[0] if self.selector_fields else None
+
+    @property
+    def variant_fields(self) -> tuple[FieldDefinition, ...]:
+        """Return the option fields whose values select a command variant."""
+        return self.selector_fields
 
     @property
     def solver_token(self) -> str:
@@ -98,30 +111,74 @@ class FormulationDefinition:
         """Return optional element parameters that users may override by name.
 
         Structural fields, section-supplied thickness, and the analysis-wide nonlinear switch
-        are not per-formulation element options. A token-selecting field, when declared, is an
-        option even though it is encoded in the element type token rather than as an argument.
+        are not per-formulation element options. Token-selecting fields, when declared, are
+        options even though they are encoded in the element type token rather than as arguments.
         """
-        selector = (self.selector_field,) if self.selector_field is not None else ()
-        return selector + tuple(
-            declaration
-            for declaration in self.command.fields
-            if not declaration.required and declaration.key not in _OPTION_EXCLUDED_FIELDS
+        fields = list(self.variant_fields)
+        seen = {declaration.key for declaration in fields}
+        commands = (
+            self.command,
+            *self.command_variants.values(),
+            *(
+                variant
+                for variants in self.parameter_variants.values()
+                for variant in variants.values()
+            ),
         )
+        for command in commands:
+            for declaration in command.fields:
+                if (
+                    declaration.required
+                    or declaration.key in _OPTION_EXCLUDED_FIELDS
+                    or declaration.key in seen
+                ):
+                    continue
+                fields.append(declaration)
+                seen.add(declaration.key)
+        return tuple(fields)
+
+    def _variant_key(self, values: tuple[object, ...]) -> object:
+        return values[0] if len(values) == 1 else values
+
+    def selector_values(self, parameters: Mapping[str, object]) -> tuple[object, ...]:
+        """Return selector field values with catalog defaults applied."""
+        values: list[object] = []
+        for declaration in self.variant_fields:
+            if declaration.key in parameters:
+                value = parameters[declaration.key]
+            else:
+                value = declaration.default
+                overrides = self.selector_defaults.get(declaration.key, {})
+                if values and overrides:
+                    condition = self._variant_key(tuple(values))
+                    if condition in overrides:
+                        value = overrides[condition]
+            values.append(value)
+        return tuple(values)
 
     def command_for(self, selector: object) -> CommandDefinition | None:
         """Return the command variant selected by *selector*, or ``None`` if unknown."""
-        if self.selector_field is None:
+        fields = self.variant_fields
+        if not fields:
             return self.command
-        if not isinstance(selector, str):
+        if len(fields) == 1:
+            return self.command_variants.get(selector)
+        if not isinstance(selector, tuple) or len(selector) != len(fields):
             return None
         return self.command_variants.get(selector)
 
     def command_for_parameters(self, parameters: Mapping[str, object]) -> CommandDefinition | None:
         """Return the command selected by an element-parameter mapping."""
-        if self.selector_field is None:
+        fields = self.variant_fields
+        if not fields:
             return self.command
-        selector = parameters.get(self.selector_field.key, self.selector_field.default)
-        return self.command_for(selector)
+        key = self._variant_key(self.selector_values(parameters))
+        for name, variants in self.parameter_variants.items():
+            if name in parameters:
+                command = variants.get(key)
+                if command is not None:
+                    return command
+        return self.command_variants.get(key)
 
 
 def _thickness_field(*, required: bool = False) -> FieldDefinition:
@@ -254,15 +311,19 @@ def _drilling_membrane(
     command: CommandDefinition,
     *,
     description: str = "",
-    selector_field: FieldDefinition | None = None,
-    command_variants: Mapping[str, CommandDefinition] | None = None,
+    selector_fields: tuple[FieldDefinition, ...] = (),
+    selector_defaults: Mapping[str, Mapping[object, object]] | None = None,
+    command_variants: Mapping[object, CommandDefinition] | None = None,
+    parameter_variants: Mapping[str, Mapping[object, CommandDefinition]] | None = None,
 ) -> FormulationDefinition:
     return FormulationDefinition(
         key=key,
         command=command,
         description=description,
-        selector_field=selector_field,
+        selector_fields=selector_fields,
+        selector_defaults=selector_defaults or {},
         command_variants=command_variants or {},
+        parameter_variants=parameter_variants or {},
         traits=FormulationTraits(
             topology_key=topology_key,
             kinematic_family="membrane",
@@ -485,52 +546,83 @@ ALLMAN = _drilling_membrane(
     description="3-node triangular membrane with drilling rotation (Allman)",
 )
 
-GCMQ = _drilling_membrane(
-    "membrane.gcmq",
-    "quad4",
-    _membrane_element_command(
-        "element.gcmq",
-        "GCMQ",
-        FieldDefinition(
-            "int_scheme",
-            ValueType.CHOICE,
-            required=False,
-            default="G",
-            choices=("I", "G", "L"),
-        ),
-    ),
-    description="4-node quadrilateral membrane with drilling rotation (GCMQ)",
-)
+_GCMQ_SCHEMES = ("I", "G", "L")
+
+
+def _objective_length_field() -> FieldDefinition:
+    return FieldDefinition(
+        "objective_length",
+        ValueType.REAL,
+        required=False,
+        default=-1.0,
+    )
 
 
 def _sgcmq_command(scheme: str) -> CommandDefinition:
     return _membrane_element_command(
         f"element.sgcmq.{scheme.lower()}",
         f"SGCMQ{scheme}",
-        FieldDefinition(
-            "objective_length",
-            ValueType.REAL,
-            required=False,
-            default=-1.0,
-        ),
+        _objective_length_field(),
     )
 
 
-_SGCMQ_SCHEMES = ("I", "G", "L")
-
-SGCMQ = _drilling_membrane(
-    "membrane.sgcmq",
-    "quad4",
-    _sgcmq_command("I"),
-    description="4-node quadrilateral membrane with drilling rotation (SGCMQ)",
-    selector_field=FieldDefinition(
+_GCMQ_PLAIN = _membrane_element_command(
+    "element.gcmq",
+    "GCMQ",
+    FieldDefinition(
         "int_scheme",
         ValueType.CHOICE,
         required=False,
-        default="I",
-        choices=_SGCMQ_SCHEMES,
+        default="G",
+        choices=_GCMQ_SCHEMES,
     ),
-    command_variants={scheme: _sgcmq_command(scheme) for scheme in _SGCMQ_SCHEMES},
+)
+
+
+def _gcmq_command(scheme: str) -> CommandDefinition:
+    return _membrane_element_command(
+        f"element.gcmq.{scheme.lower()}",
+        f"GCMQ{scheme}",
+        _objective_length_field(),
+    )
+
+
+_GCMQ_VARIANTS = {
+    **{(False, scheme): _GCMQ_PLAIN for scheme in _GCMQ_SCHEMES},
+    **{(True, scheme): _sgcmq_command(scheme) for scheme in _GCMQ_SCHEMES},
+}
+
+_GCMQ_OBJECTIVE_LENGTH_VARIANTS = {
+    (False, scheme): _gcmq_command(scheme) for scheme in _GCMQ_SCHEMES
+}
+
+GCMQ = _drilling_membrane(
+    "membrane.gcmq",
+    "quad4",
+    _GCMQ_PLAIN,
+    description=(
+        "4-node quadrilateral membrane with drilling rotation (GCMQ; enable simplified for SGCMQ)"
+    ),
+    selector_fields=(
+        FieldDefinition(
+            "simplified",
+            ValueType.FLAG,
+            required=False,
+            default=False,
+            doc="Use the simplified SGCMQ formulation instead of the full GCMQ formulation",
+        ),
+        FieldDefinition(
+            "int_scheme",
+            ValueType.CHOICE,
+            required=False,
+            default="G",
+            choices=_GCMQ_SCHEMES,
+            doc="Integration scheme: I for Irons, G for Gauss, or L for Lobatto",
+        ),
+    ),
+    selector_defaults={"int_scheme": {True: "I"}},
+    command_variants=_GCMQ_VARIANTS,
+    parameter_variants={"objective_length": _GCMQ_OBJECTIVE_LENGTH_VARIANTS},
 )
 
 GQ12 = _drilling_membrane(
@@ -654,7 +746,6 @@ FORMULATIONS: dict[str, FormulationDefinition] = {
         CP8,
         ALLMAN,
         GCMQ,
-        SGCMQ,
         GQ12,
         PS,
         QE2,

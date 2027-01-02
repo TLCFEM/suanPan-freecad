@@ -22,6 +22,7 @@ _OPTION_LABELS = {
     "penalty": "Hourglass penalty multiplier",
     "reduced_scheme": "Reduced integration",
     "rigidity": "Rigidity",
+    "simplified": "Simplified formulation",
     "update_area": "Update cross-section area",
 }
 

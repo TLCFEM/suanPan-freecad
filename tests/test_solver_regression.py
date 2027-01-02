@@ -1137,7 +1137,6 @@ def test_cp8_quadratic_membrane_uniaxial_patch(tmp_path: Path, nlgeom: bool) -> 
 _ALTERNATIVE_MEMBRANE_FORMULATIONS = (
     ("tria3", "membrane.allman"),
     ("quad4", "membrane.gcmq"),
-    ("quad4", "membrane.sgcmq"),
     ("quad4", "membrane.gq12"),
     ("quad4", "membrane.ps"),
     ("quad4", "membrane.qe2"),
@@ -1146,7 +1145,6 @@ _ALTERNATIVE_MEMBRANE_FORMULATIONS = (
 _DRILLING_MEMBRANES = {
     "membrane.allman",
     "membrane.gcmq",
-    "membrane.sgcmq",
     "membrane.gq12",
 }
 

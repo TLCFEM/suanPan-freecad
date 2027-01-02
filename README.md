@@ -54,7 +54,7 @@ are never silently skipped.
 | --- | --- | --- | --- |
 | `tria3` | `CP3` (default), `Allman` | `DKTS3` | — |
 | `tria6` | `CP6` | — | — |
-| `quad4` | `CP4` (default), `GCMQ`, `SGCMQ`, `GQ12`, `PS`, `QE2` | `S4` (default), `SGCMS` | — |
+| `quad4` | `CP4` (default), `GCMQ` (`SGCMQ` with simplified on), `GQ12`, `PS`, `QE2` | `S4` (default), `SGCMS` | — |
 | `quad8` | `CP8` | — | — |
 | `tetra4` | — | — | `C3D4` |
 | `hexa8` | — | — | `C3D8` |
@@ -72,7 +72,7 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   always solids. Face meshes in `3D` are shells with translational and rotational degrees of
   freedom (`UX`, `UY`, `UZ`, `ROTX`, `ROTY`, `ROTZ`). `plane stress` and `plane strain` use face
   meshes as 2D membranes with `UX`, `UY` degrees of freedom; the drilling membrane formulations
-  (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`) add `ROTZ`. Edge meshes follow `LineBehavior`: planar edge
+  (`Allman`, `GCMQ`, `GQ12`) add `ROTZ`. Edge meshes follow `LineBehavior`: planar edge
   meshes in `plane stress`/`plane strain` use the 2D truss or beam element, while `3D` uses the
   spatial form. Analyses saved before `ModelSpace` existed fall back to `plane stress` for face
   meshes and `3D` for volume meshes.
@@ -80,25 +80,28 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   `nlgeom` property (default off) to enable geometrically nonlinear kinematics; `nlgeom` is a
   catalogue-wide solver option, never a default, and is recorded in the run manifest. For spatial
   beams the catalog emits the matching `B3DL`/`B3DC` orientation command. The alternative
-  membrane formulations (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, `QE2`) are linear-only, so
+  membrane formulations (`Allman`, `GCMQ`, `GQ12`, `PS`, `QE2`) are linear-only, so
   enabling `nlgeom` with them is rejected with a diagnostic rather than silently ignored.
 - **Output fields.** In **Execution and output**, check the fields to record at the final
   step. The solver stores the selected tokens in `Output` (default `U,S`). FreeCAD requires
   displacement `U`. All formulations support stress `S` and total strain `E`. See
   [record fields](#record-fields) for the full selection. Frequency analyses
   use modal output and disable the table.
-- **Alternative membranes.** `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, and `QE2` are available as
+- **Alternative membranes.** `Allman`, `GCMQ`, `GQ12`, `PS`, and `QE2` are available as
   non-default formulations for planar face meshes; the default remains `CP3`/`CP4`. Select one with
   the solver's `MembraneFormulation` property, which defaults to `default`; the drilling
-  formulations (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`) add the `ROTZ` degree of freedom. `CP4`
+  formulations (`Allman`, `GCMQ`, `GQ12`) add the `ROTZ` degree of freedom. `CP4`
   supports optional reduced integration (`membrane.cp4.reduced_scheme`) and an hourglass penalty
   multiplier (`membrane.cp4.penalty`, default `1`); `CP8` also supports optional reduced
   integration (`membrane.cp8.reduced_scheme`). `GCMQ` accepts an optional integration scheme
-  (`I` for Irons, `G` for Gauss, or `L` for Lobatto, default `G`, overridable as
-  `membrane.gcmq.int_scheme`). `SGCMQ` selects its `SGCMQI`, `SGCMQG`, or `SGCMQL` token through
-  `membrane.sgcmq.int_scheme` (default `I`) and accepts an optional objective length as
-  `membrane.sgcmq.objective_length` (default `-1`, automatic). These elements do not support
-  pressure loads.
+  (`I` for Irons, `G` for Gauss, or `L` for Lobatto) through
+  `membrane.gcmq.int_scheme` (default `G`) and defaults to the full `GCMQ` formulation. Set
+  `membrane.gcmq.simplified` (default off) to select the simplified `SGCMQ` formulation, which
+  emits its `SGCMQI`, `SGCMQG`, or `SGCMQL` token with integration scheme default `I` and accepts
+  an optional objective length as `membrane.gcmq.objective_length` (default `-1`, automatic). In
+  full mode the plain `GCMQ` command takes the integration scheme as an optional trailing
+  argument, while an explicit objective length selects the matching `GCMQI`, `GCMQG`, or `GCMQL`
+  form. These elements do not support pressure loads.
 - **Solids.** `C3D8` accepts an integration scheme as `solid.c3d8.reduced_scheme` (`G` full
   8-point Gauss, default; `I` Irons; or `R` reduced with hourglass control) and an hourglass
   penalty multiplier as `solid.c3d8.penalty` (default `1`). `C3D20` uses full integration by
@@ -395,9 +398,10 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
 - `examples/cdp_double_edge_notched_specimen.FCStd` reproduces the static loading in the
   [suanPan manual specimen](https://raw.githubusercontent.com/TLCFEM/suanPan-manual/refs/heads/dev/docs/Example/Structural/Statics/double-edge-notched-specimen.zip)
   without element deletion. The 200 × 200 × 50 mm plate has two 25 mm notches and uses the
-  original 1,097 nodes and 1,024 SGCMQI plane-stress elements. Keep the saved mesh to reproduce
-  the reference. The concrete damage model uses E = 32.8 GPa, ν = 0.2, tensile and compressive
-  strengths of 3 and 38.4 MPa, and crack and crush energies of 0.008 and 0.8 MPa.
+  original 1,097 nodes and 1,024 GCMQ plane-stress elements using the simplified `SGCMQ`
+  formulation. Keep the saved mesh to reproduce the reference. The concrete damage model uses
+  E = 32.8 GPa, ν = 0.2, tensile and compressive strengths of 3 and 38.4 MPa, and crack and
+  crush energies of 0.008 and 0.8 MPa.
   Zero-valued displacement constraints restrain drilling rotation on the four boundary segments,
   vertical motion on the bottom and horizontal motion on the lower right. The upper left moves
   −0.0165 mm horizontally in the first second and holds while the top moves 0.1 mm vertically

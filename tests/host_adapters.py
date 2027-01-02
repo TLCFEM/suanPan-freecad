@@ -870,29 +870,43 @@ def _check_membrane_formulation_selection() -> None:
     document, analysis = _face_document("quad4", model_space="plane stress")
     try:
         solver = next(obj for obj in analysis.Group if obj.TypeId == "Fem::FemSolverObjectPython")
-        solver.MembraneFormulation = "membrane.sgcmq"
+        solver.MembraneFormulation = "membrane.gcmq"
         document.recompute()
         snapshot, diagnostics = extract_snapshot(document, analysis)
-        _check([item.render() for item in diagnostics] == [], "SGCMQ extraction diagnostics")
-        _check(len(snapshot.formulations) == 1, "SGCMQ selection was not extracted")
+        _check([item.render() for item in diagnostics] == [], "GCMQ extraction diagnostics")
+        _check(len(snapshot.formulations) == 1, "GCMQ selection was not extracted")
         assignment = snapshot.formulations[0]
         _check(
-            assignment.formulation_key == "membrane.sgcmq",
-            "SGCMQ selection has the wrong formulation key",
+            assignment.formulation_key == "membrane.gcmq",
+            "GCMQ selection has the wrong formulation key",
         )
         _check(
             snapshot.supports[0].active_dofs == ("UX", "UY", "ROTZ"),
-            "SGCMQ must add the drilling DOF",
+            "GCMQ must add the drilling DOF",
+        )
+        compilation = compile_snapshot(snapshot, CATALOG)
+        lines = compilation.deck.splitlines()
+        _check(
+            any(line.startswith("element GCMQ ") for line in lines),
+            "GCMQ selection did not emit the full solver token",
+        )
+        _check(
+            any(line.startswith("penaltybc ") and line.split()[2] == "E" for line in lines),
+            "GCMQ fixed support lost its complete-fix marker",
+        )
+
+        solver.ElementParameters = {"membrane.gcmq.simplified": "true"}
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check(
+            [item.render() for item in diagnostics] == [],
+            "simplified GCMQ extraction diagnostics",
         )
         compilation = compile_snapshot(snapshot, CATALOG)
         lines = compilation.deck.splitlines()
         _check(
             any(line.startswith("element SGCMQI ") for line in lines),
-            "SGCMQ selection did not emit SGCMQI",
-        )
-        _check(
-            any(line.startswith("penaltybc ") and line.split()[2] == "E" for line in lines),
-            "SGCMQ fixed support lost its complete-fix marker",
+            "simplified GCMQ selection did not emit SGCMQI",
         )
     finally:
         FreeCAD.closeDocument(document.Name)
@@ -954,7 +968,7 @@ def _check_prescribed_rotation_extraction() -> None:
     document, analysis = _face_document("quad4", model_space="plane stress")
     try:
         solver = next(obj for obj in analysis.Group if obj.TypeId == "Fem::FemSolverObjectPython")
-        solver.MembraneFormulation = "membrane.sgcmq"
+        solver.MembraneFormulation = "membrane.gcmq"
         fixed = document.getObject("Fixed")
         analysis.removeObject(fixed)
         document.removeObject("Fixed")
@@ -1334,8 +1348,12 @@ def _check_cdp_example() -> None:
         _check(solver.AnalysisType == "static", "CDP example solver must be static")
         _check(solver.ModelSpace == "plane stress", "CDP example solver must use plane stress")
         _check(
-            solver.MembraneFormulation == "membrane.sgcmq",
-            "CDP example solver must select SGCMQ",
+            solver.MembraneFormulation == "membrane.gcmq",
+            "CDP example solver must select GCMQ",
+        )
+        _check(
+            dict(solver.ElementParameters).get("membrane.gcmq.simplified") == "true",
+            "CDP example must enable the simplified GCMQ formulation",
         )
         _check(solver.nlgeom is False, "CDP example must keep nlgeom disabled")
         _check(math.isclose(float(solver.StepTime), 2.0), "CDP example step time must be 2 s")
@@ -1371,8 +1389,8 @@ def _check_cdp_example() -> None:
         )
         _check(
             len(snapshot.formulations) == 1
-            and snapshot.formulations[0].formulation_key == "membrane.sgcmq",
-            "CDP example must select the SGCMQ formulation",
+            and snapshot.formulations[0].formulation_key == "membrane.gcmq",
+            "CDP example must select the GCMQ formulation",
         )
         _check(
             len(snapshot.materials) == 1 and snapshot.materials[0].law_key == "cdp",
@@ -1543,7 +1561,7 @@ def _check_cdp_example() -> None:
         )
         _check(
             sum(line.startswith("element SGCMQI ") for line in lines) == len(snapshot.mesh.cells),
-            "CDP example deck lost the SGCMQI elements",
+            "CDP example deck lost its simplified GCMQ elements",
         )
         _check(
             not any(line.startswith("element CP4 ") for line in lines),

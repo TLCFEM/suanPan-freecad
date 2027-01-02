@@ -174,20 +174,19 @@ def test_formulations_declare_tokens_and_descriptions() -> None:
 def test_drilling_and_mixed_membrane_formulation_traits() -> None:
     allman = CATALOG.formulation("membrane.allman").traits
     gcmq = CATALOG.formulation("membrane.gcmq").traits
-    sgcmq = CATALOG.formulation("membrane.sgcmq").traits
     gq12 = CATALOG.formulation("membrane.gq12").traits
     ps = CATALOG.formulation("membrane.ps").traits
     qe2 = CATALOG.formulation("membrane.qe2").traits
 
+    assert "membrane.sgcmq" not in CATALOG.formulations
     assert (allman.topology_key, allman.nodal_dofs) == ("tria3", ("UX", "UY", "ROTZ"))
-    for traits in (gcmq, sgcmq, gq12):
+    for traits in (gcmq, gq12):
         assert (traits.topology_key, traits.nodal_dofs) == ("quad4", ("UX", "UY", "ROTZ"))
     for traits in (ps, qe2):
         assert (traits.topology_key, traits.nodal_dofs) == ("quad4", ("UX", "UY"))
     for key in (
         "membrane.allman",
         "membrane.gcmq",
-        "membrane.sgcmq",
         "membrane.gq12",
         "membrane.ps",
         "membrane.qe2",
@@ -383,7 +382,6 @@ def test_declared_output_support_matches_kinematics() -> None:
         "membrane.cp8": ("U", "S", "E"),
         "membrane.allman": ("U", "S", "E"),
         "membrane.gcmq": ("U", "S", "E"),
-        "membrane.sgcmq": ("U", "S", "E"),
         "membrane.gq12": ("U", "S", "E"),
         "membrane.ps": ("U", "S", "E"),
         "membrane.qe2": ("U", "S", "E"),
@@ -413,6 +411,12 @@ def test_formulation_option_fields_exclude_structural_and_global_fields() -> Non
     )
     c3d8 = CATALOG.formulation("solid.c3d8")
     assert tuple(field.key for field in c3d8.option_fields) == ("reduced_scheme", "penalty")
+    gcmq = CATALOG.formulation("membrane.gcmq")
+    assert tuple(field.key for field in gcmq.option_fields) == (
+        "simplified",
+        "int_scheme",
+        "objective_length",
+    )
     assert tuple(field.key for field in CATALOG.formulation("shell.dkts3").option_fields) == (
         "num_ip",
     )
@@ -530,7 +534,6 @@ def test_pressure_support_matches_the_available_facets() -> None:
     for key in (
         "membrane.allman",
         "membrane.gcmq",
-        "membrane.sgcmq",
         "membrane.gq12",
         "membrane.ps",
         "membrane.qe2",

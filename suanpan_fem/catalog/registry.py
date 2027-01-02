@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import product
 
 from ..framework.diagnostics import Diagnostic, DiagnosticBag
-from ..framework.fields import REQUIRED, CommandDefinition, ValueType
+from ..framework.fields import REQUIRED, CommandDefinition, FieldDefinition, ValueType
 from ..framework.units import TIME
 from .analysis import ANALYSES, AnalysisDefinition, AnalysisKind, ControlDefinition
 from .commands import AMPLITUDE_TABULAR, NODE_COMMAND, PLOT_SAVE_COMMAND
@@ -38,6 +39,47 @@ _TOPOLOGIES: Mapping[str, TopologyDefinition] = {
     topology.key: topology
     for topology in (LINE2, TRIA3, TRIA6, QUAD4, QUAD8, TETRA4, HEXA8, HEXA20)
 }
+
+
+def _validate_variant_command(
+    bag: DiagnosticBag,
+    key: str,
+    formulation: FormulationDefinition,
+    selectors: tuple[FieldDefinition, ...],
+    choice_sets: list[tuple[object, ...]],
+    variant_key: object,
+    variant: CommandDefinition,
+) -> None:
+    """Validate one selector-keyed command variant against its formulation."""
+    values = (
+        (variant_key,)
+        if len(selectors) == 1
+        else variant_key
+        if isinstance(variant_key, tuple)
+        else ()
+    )
+    if len(values) != len(selectors) or any(
+        value not in choices for value, choices in zip(values, choice_sets, strict=True)
+    ):
+        bag.error(
+            "catalog.formulation.variant",
+            f"formulation {key!r} command variant {variant_key!r} is not a valid selector "
+            "combination",
+        )
+    if variant.tag_namespace != formulation.command.tag_namespace:
+        bag.error(
+            "catalog.formulation.variant",
+            f"formulation {key!r} command variant {variant_key!r} uses a different tag namespace",
+        )
+    if (
+        len(variant.tokens) != len(formulation.command.tokens)
+        or variant.tokens[:-1] != formulation.command.tokens[:-1]
+    ):
+        bag.error(
+            "catalog.formulation.variant",
+            f"formulation {key!r} command variant {variant_key!r} does not match the default "
+            "command token prefix",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,70 +262,137 @@ class CapabilityCatalog:
                         f"{formulation.traits.kinematic_family!r} is incompatible with section "
                         f"{family!r}",
                     )
-            if formulation.selector_field is None:
+            selectors = formulation.variant_fields
+            if not selectors:
                 if formulation.command_variants:
                     bag.error(
                         "catalog.formulation.variant",
                         f"formulation {key!r} declares command variants without a selector field",
                     )
                 continue
-            selector = formulation.selector_field
-            if selector.key in formulation.command.field_names:
-                bag.error(
-                    "catalog.formulation.variant",
-                    f"formulation {key!r} selector field {selector.key!r} collides with a "
-                    "command field",
+            choice_sets: list[tuple[object, ...]] = []
+            variant_commands = (
+                formulation.command,
+                *formulation.command_variants.values(),
+                *(
+                    variant
+                    for variants in formulation.parameter_variants.values()
+                    for variant in variants.values()
+                ),
+            )
+            for selector in selectors:
+                if any(
+                    selector.key in command.field_names and command.field(selector.key).required
+                    for command in variant_commands
+                ):
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} selector field {selector.key!r} collides with a "
+                        "required command field",
+                    )
+                choices = (
+                    (True, False) if selector.value_type is ValueType.FLAG else selector.choices
                 )
+                if not choices:
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} selector field {selector.key!r} has no choices",
+                    )
+                if selector.default is REQUIRED or selector.default not in choices:
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} selector default {selector.default!r} is not a "
+                        f"declared value of {selector.key!r}",
+                    )
+                choice_sets.append(tuple(choices))
             if not formulation.command_variants:
                 bag.error(
                     "catalog.formulation.variant",
                     f"formulation {key!r} declares a selector field without command variants",
                 )
                 continue
-            if not selector.choices:
-                bag.error(
-                    "catalog.formulation.variant",
-                    f"formulation {key!r} selector field {selector.key!r} has no choices",
+            expected_keys = {
+                values[0] if len(selectors) == 1 else values for values in product(*choice_sets)
+            }
+            for variant_key in sorted(expected_keys, key=repr):
+                if variant_key not in formulation.command_variants:
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} has no command variant for {variant_key!r}",
+                    )
+
+            for variant_key, variant in formulation.command_variants.items():
+                _validate_variant_command(
+                    bag, key, formulation, selectors, choice_sets, variant_key, variant
                 )
-            if selector.default is REQUIRED or selector.default not in formulation.command_variants:
-                bag.error(
-                    "catalog.formulation.variant",
-                    f"formulation {key!r} selector default {selector.default!r} has no command "
-                    "variant",
+            for trigger, variants in formulation.parameter_variants.items():
+                if trigger not in {field.key for field in formulation.option_fields}:
+                    bag.error(
+                        "catalog.formulation.parameter_variant",
+                        f"formulation {key!r} parameter variant trigger {trigger!r} is not "
+                        "an element option",
+                    )
+                for variant_key, variant in variants.items():
+                    _validate_variant_command(
+                        bag, key, formulation, selectors, choice_sets, variant_key, variant
+                    )
+            selector_by_key = {declaration.key: declaration for declaration in selectors}
+            for field_key, overrides in formulation.selector_defaults.items():
+                if field_key not in selector_by_key:
+                    bag.error(
+                        "catalog.formulation.selector_default",
+                        f"formulation {key!r} selector default references unknown field "
+                        f"{field_key!r}",
+                    )
+                    continue
+                if not isinstance(overrides, Mapping):
+                    bag.error(
+                        "catalog.formulation.selector_default",
+                        f"formulation {key!r} selector defaults for {field_key!r} must be a map",
+                    )
+                    continue
+                declarations = selector_by_key[field_key]
+                choices = (
+                    (True, False)
+                    if declarations.value_type is ValueType.FLAG
+                    else declarations.choices
                 )
-            for choice in selector.choices:
-                if choice not in formulation.command_variants:
+                index = selectors.index(declarations)
+                if index == 0:
                     bag.error(
-                        "catalog.formulation.variant",
-                        f"formulation {key!r} selector choice {choice!r} has no command variant",
+                        "catalog.formulation.selector_default",
+                        f"formulation {key!r} cannot override the default of first selector "
+                        f"{field_key!r}",
                     )
-            for choice, variant in formulation.command_variants.items():
-                if choice not in selector.choices:
-                    bag.error(
-                        "catalog.formulation.variant",
-                        f"formulation {key!r} command variant {choice!r} is not a selector choice",
+                    continue
+                prior_choices = [
+                    (True, False) if item.value_type is ValueType.FLAG else item.choices
+                    for item in selectors[:index]
+                ]
+                for condition, value in overrides.items():
+                    condition_key = (
+                        condition
+                        if index == 1
+                        else condition
+                        if isinstance(condition, tuple)
+                        else ()
                     )
-                if variant.tag_namespace != formulation.command.tag_namespace:
-                    bag.error(
-                        "catalog.formulation.variant",
-                        f"formulation {key!r} command variant {choice!r} uses a different "
-                        "tag namespace",
-                    )
-                if variant.field_names != formulation.command.field_names:
-                    bag.error(
-                        "catalog.formulation.variant",
-                        f"formulation {key!r} command variant {choice!r} has different fields "
-                        "from the default command",
-                    )
-                if (
-                    len(variant.tokens) != len(formulation.command.tokens)
-                    or variant.tokens[:-1] != formulation.command.tokens[:-1]
-                ):
-                    bag.error(
-                        "catalog.formulation.variant",
-                        f"formulation {key!r} command variant {choice!r} does not match the "
-                        "default command token prefix",
-                    )
+                    values = (condition_key,) if index == 1 else condition_key
+                    if len(values) != index or any(
+                        item not in choices_for_prior
+                        for item, choices_for_prior in zip(values, prior_choices, strict=True)
+                    ):
+                        bag.error(
+                            "catalog.formulation.selector_default",
+                            f"formulation {key!r} selector default condition {condition!r} "
+                            f"for {field_key!r} is not a valid selector combination",
+                        )
+                    if value not in choices:
+                        bag.error(
+                            "catalog.formulation.selector_default",
+                            f"formulation {key!r} selector default {value!r} for "
+                            f"{field_key!r} is not a declared choice",
+                        )
 
     def _validate_materials(self, bag: DiagnosticBag) -> None:
         for key, law in self.materials.items():

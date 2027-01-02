@@ -922,10 +922,40 @@ def test_invalid_element_parameters_are_diagnosed(parameters, code: str) -> None
     assert code in {item.code for item in info.value.diagnostics}
 
 
-def test_gcmq_integration_scheme_default_is_irons() -> None:
+def test_gcmq_integration_scheme_default_is_gauss() -> None:
     command = CATALOG.formulation("membrane.gcmq").command
-    assert command.field("int_scheme").default == "I"
+    assert command.field("int_scheme").default == "G"
     assert command.field("int_scheme").choices == ("I", "G", "L")
+
+
+def test_gcmq_integration_scheme_override_is_emitted_as_plain_token_argument() -> None:
+    snapshot = element_snapshot("quad4", formulation_key="membrane.gcmq")
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"membrane.gcmq": {"int_scheme": "I"}},
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert "element GCMQ 1 1 2 3 4 2 0.01 I" in result.deck.splitlines()
+    assert result.manifest["analysis"]["element_parameters"] == {
+        "membrane.gcmq": {"int_scheme": "I"}
+    }
+
+
+def test_gcmq_rejects_unknown_integration_scheme() -> None:
+    snapshot = quad4_snapshot(outputs=("U", "S", "E"))
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"membrane.gcmq": {"int_scheme": "X"}},
+        ),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "resolve.element_parameters.value" in {item.code for item in info.value.diagnostics}
 
 
 def test_sgcmq_objective_length_default_is_automatic() -> None:

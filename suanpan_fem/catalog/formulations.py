@@ -471,7 +471,7 @@ GCMQ = _drilling_membrane(
             "int_scheme",
             ValueType.CHOICE,
             required=False,
-            default="I",
+            default="G",
             choices=("I", "G", "L"),
         ),
     ),

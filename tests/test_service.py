@@ -89,6 +89,8 @@ def test_solver_probe_notes_are_reported(tmp_path: Path) -> None:
         ("mapping", "run.mapping"),
         ("corrupt", "run.manifest"),
         ("modified", "run.manifest"),
+        ("schema", "run.manifest"),
+        ("artifacts", "run.manifest"),
         ("output", "run.output"),
         ("collection", "run.inventory"),
         ("exit", "run.exit"),
@@ -107,6 +109,10 @@ def test_failure_finishes_callback_sequence(tmp_path, stage, expected):
     compilation = replace(compilation, manifest=dict(manifest))
     if stage == "modified":
         manifest["outputs"] = []
+    elif stage == "schema":
+        manifest["manifest_schema_version"] = True
+    elif stage == "artifacts":
+        manifest["artifacts"] = {"expected": ["other.vtm"]}
     workspace.manifest_path.write_text("{" if stage == "corrupt" else json.dumps(manifest))
 
     class Backend(_Backend):

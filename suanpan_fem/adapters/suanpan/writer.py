@@ -76,10 +76,13 @@ def write_exported_input(
     is treated as an explicit file.
     """
     target = Path(destination).expanduser()
-    directory = _is_directory_destination(target, as_directory)
-    input_path = target / "model.supan" if directory else target
-    manifest_path = target / "manifest.json" if directory else None
-    manifest = _input_manifest(compilation, input_path) if directory else None
+    if _is_directory_destination(target, as_directory):
+        workspace = RunWorkspace.at(target)
+        input_path = workspace.input_path
+        manifest_path = workspace.manifest_path
+        manifest = _input_manifest(compilation, input_path)
+    else:
+        input_path, manifest_path, manifest = target, None, None
     auxiliary = _write_input(compilation, input_path, manifest_path, manifest)
     return ExportedInput(input_path.parent, input_path, manifest_path, auxiliary)
 

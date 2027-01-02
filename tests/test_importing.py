@@ -288,3 +288,15 @@ def test_inconsistent_mesh_metadata_prevents_publication(tmp_path, change):
     result = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), publisher)
     assert not result.succeeded
     assert publisher.recovered is None
+
+
+@pytest.mark.parametrize(
+    "entries", [None, "U.vtm", [False], [""], ["results/U.vtm", "./results/U.vtm"]]
+)
+def test_malformed_artifact_inventory_blocks_publication(tmp_path, entries):
+    artifacts = {**_MANIFEST["artifacts"], "inventory": entries}
+    directory = _run_directory(tmp_path, {**_MANIFEST, "artifacts": artifacts})
+    publisher = _Publisher()
+    result = import_completed_run(directory, CATALOG, _Reader(_dataset(directory)), publisher)
+    assert [item.code for item in result.diagnostics] == ["import.manifest"]
+    assert publisher.recovered is None

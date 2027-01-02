@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..framework.compiler import compile_snapshot
-from ..framework.diagnostics import Diagnostic, DiagnosticBag
+from ..framework.diagnostics import Diagnostic, DiagnosticBag, has_errors
 from ..framework.execution.protocol import (
     DatasetReader,
     ModalReader,
@@ -19,11 +19,10 @@ from ..framework.execution.protocol import (
     RunState,
     RunWorkspace,
     SolverBackend,
-    read_manifest,
 )
 from ..framework.model import CompilationResult, DocumentSnapshot
 from ..framework.results.model import MappedResult, ModalResult, RecoveredResult
-from .importing import import_results
+from .importing import import_results, read_result_manifest
 from .status import scan_log
 
 __all__ = ["ActiveRun", "AnalysisService", "RunOutcome"]
@@ -68,9 +67,7 @@ class RunOutcome:
     @property
     def succeeded(self) -> bool:
         """Return whether every stage completed without an error diagnostic."""
-        from ..framework.diagnostics import Severity
-
-        return not any(item.severity is Severity.ERROR for item in self.diagnostics)
+        return not has_errors(self.diagnostics)
 
 
 class AnalysisService:
@@ -142,8 +139,7 @@ class AnalysisService:
         try:
             self.backend.finish(active.handle, state)
         except (OSError, ValueError, RecursionError, TypeError) as error:
-            bag = DiagnosticBag()
-            bag.extend(outcome.diagnostics)
+            bag = DiagnosticBag(outcome.diagnostics)
             bag.error("run.completion", f"could not persist run completion: {error}")
             outcome = replace(outcome, diagnostics=bag.items)
             if state is RunState.COMPLETED:
@@ -225,14 +221,30 @@ class AnalysisService:
             return outcome()
 
         try:
-            manifest = read_manifest(handle.workspace.manifest_path)
+            manifest = read_result_manifest(handle.workspace)
         except (OSError, ValueError, RecursionError) as error:
             bag.error("run.manifest", f"could not read run manifest: {error}")
             return outcome()
-        for key in ("source_mesh", "nodes", "cells", "outputs", "vtk", "units", "analysis"):
+        for key in (
+            "manifest_schema_version",
+            "source_mesh",
+            "nodes",
+            "cells",
+            "outputs",
+            "vtk",
+            "units",
+            "analysis",
+        ):
             if manifest.get(key) != compilation.manifest.get(key):
                 bag.error("run.manifest", f"run manifest {key!r} differs from the prepared model")
                 return outcome()
+        artifacts = manifest.get("artifacts")
+        if (
+            not isinstance(artifacts, Mapping)
+            or artifacts.get("expected") != compilation.manifest["artifacts"]["expected"]
+        ):
+            bag.error("run.manifest", "expected artifacts differ from the prepared model")
+            return outcome()
         solver = manifest.get("solver")
         if isinstance(solver, Mapping):
             notes = solver.get("probe_notes")

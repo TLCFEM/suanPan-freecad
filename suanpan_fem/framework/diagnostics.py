@@ -13,6 +13,7 @@ __all__ = [
     "DiagnosticBag",
     "DiagnosticError",
     "Severity",
+    "has_errors",
 ]
 
 
@@ -49,6 +50,11 @@ class Diagnostic:
             "origin": None if self.origin is None else self.origin.describe(),
             "hint": self.hint,
         }
+
+
+def has_errors(diagnostics: Iterable[Diagnostic]) -> bool:
+    """Return whether any diagnostic blocks further processing."""
+    return any(item.severity is Severity.ERROR for item in diagnostics)
 
 
 class DiagnosticError(Exception):
@@ -122,7 +128,7 @@ class DiagnosticBag:
 
     def has_errors(self) -> bool:
         """Return whether any error diagnostic is present."""
-        return any(d.severity is Severity.ERROR for d in self._items)
+        return has_errors(self._items)
 
     def raise_if_errors(self) -> None:
         """Raise :class:`DiagnosticError` when errors are present."""

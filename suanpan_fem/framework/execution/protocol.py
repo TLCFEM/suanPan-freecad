@@ -116,14 +116,19 @@ class RunWorkspace:
                 suffix += 1
             else:
                 break
-        results = directory / "results"
-        results.mkdir()
+        workspace = cls.at(directory)
+        workspace.results_directory.mkdir()
+        return workspace
+
+    @classmethod
+    def at(cls, directory: Path) -> RunWorkspace:
+        """Describe the standard run layout without creating or changing files."""
         return cls(
             directory=directory,
             input_path=directory / "model.supan",
             manifest_path=directory / "manifest.json",
             log_path=directory / "solver.log",
-            results_directory=results,
+            results_directory=directory / "results",
         )
 
 

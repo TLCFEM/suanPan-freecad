@@ -12,7 +12,7 @@ from femsolver import run
 from ...application.freecad import compile_live_run
 from ...application.installation import configured_executable
 from ...application.service import ActiveRun, AnalysisService
-from ...framework.diagnostics import Diagnostic, DiagnosticError, Severity
+from ...framework.diagnostics import Diagnostic, DiagnosticError, Severity, has_errors
 from ...framework.execution.protocol import PreparedRun, RunCallbacks, RunHandle
 from ...framework.model import CompilationResult, DocumentSnapshot
 from ..suanpan.backend import BackendError, SuanPanBackend
@@ -52,10 +52,6 @@ def _report_diagnostics(task: run.BaseTask, diagnostics: tuple[Diagnostic, ...])
             task.report.warning(item.render())
         else:
             task.pushStatus(f"{item.render()}\n")
-
-
-def _has_errors(diagnostics: tuple[Diagnostic, ...]) -> bool:
-    return any(item.severity is Severity.ERROR for item in diagnostics)
 
 
 class _HostTask:
@@ -152,7 +148,7 @@ class Prepare(_SessionTask, _HostTask, run.Prepare):
             self.fail()
             return
         _report_diagnostics(self, diagnostics)
-        if _has_errors(diagnostics):
+        if has_errors(diagnostics):
             self.fail()
             return
 
@@ -165,7 +161,7 @@ class Prepare(_SessionTask, _HostTask, run.Prepare):
             self.fail()
             return
         _report_diagnostics(self, compilation.diagnostics)
-        if _has_errors(compilation.diagnostics):
+        if has_errors(compilation.diagnostics):
             self.fail()
             return
 

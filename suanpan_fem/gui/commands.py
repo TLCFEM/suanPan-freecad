@@ -23,7 +23,7 @@ from ..application.installation import (
     select_executable,
 )
 from ..application.workspace import default_root
-from ..framework.diagnostics import Diagnostic, DiagnosticError, Severity
+from ..framework.diagnostics import Diagnostic, DiagnosticError, Severity, has_errors
 from .status_panel import StatusPanel
 
 __all__ = ["COMMANDS", "register"]
@@ -567,7 +567,7 @@ class CheckInstallationCommand:
         try:
             diagnostics = check_installation(executable)
             message = "\n".join(item.render() for item in diagnostics)
-            failed = any(item.severity is Severity.ERROR for item in diagnostics)
+            failed = has_errors(diagnostics)
         except Exception as error:
             message = str(error)
             failed = True

@@ -13,7 +13,7 @@ from ..adapters.suanpan.writer import ExportedInput, write_exported_input
 from ..adapters.vtk.reader import VtkXmlReader
 from ..catalog.registry import CATALOG
 from ..framework.compiler import compile_snapshot
-from ..framework.diagnostics import Diagnostic, DiagnosticBag, Severity
+from ..framework.diagnostics import Diagnostic, DiagnosticBag, has_errors
 from ..framework.model import CompilationResult, DocumentSnapshot
 from .importing import ImportOutcome, import_completed_run
 from .installation import configured_executable
@@ -55,7 +55,7 @@ class ExportOutcome:
     @property
     def succeeded(self) -> bool:
         """Return whether export completed without an error diagnostic."""
-        return not any(item.severity is Severity.ERROR for item in self.diagnostics)
+        return not has_errors(self.diagnostics)
 
     @property
     def input_path(self) -> Path:
@@ -115,9 +115,7 @@ def _extract_checked(
     document: object, analysis: object
 ) -> tuple[DocumentSnapshot, tuple[Diagnostic, ...]]:
     snapshot, diagnostics = extract_snapshot(document, analysis)
-    extraction = DiagnosticBag()
-    extraction.extend(diagnostics)
-    extraction.raise_if_errors()
+    DiagnosticBag(diagnostics).raise_if_errors()
     return snapshot, diagnostics
 
 

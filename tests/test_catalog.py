@@ -408,6 +408,9 @@ def test_declared_output_support_matches_kinematics() -> None:
 def test_formulation_option_fields_exclude_structural_and_global_fields() -> None:
     cp4 = CATALOG.formulation("membrane.cp4")
     assert tuple(field.key for field in cp4.option_fields) == ("reduced_scheme", "penalty")
+    assert tuple(field.key for field in CATALOG.formulation("membrane.cp8").option_fields) == (
+        "reduced_scheme",
+    )
     c3d8 = CATALOG.formulation("solid.c3d8")
     assert tuple(field.key for field in c3d8.option_fields) == ("reduced_scheme", "penalty")
     assert tuple(field.key for field in CATALOG.formulation("shell.dkts3").option_fields) == (

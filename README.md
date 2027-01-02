@@ -92,7 +92,8 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   the solver's `MembraneFormulation` property, which defaults to `default`; the drilling
   formulations (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`) add the `ROTZ` degree of freedom. `CP4`
   supports optional reduced integration (`membrane.cp4.reduced_scheme`) and an hourglass penalty
-  multiplier (`membrane.cp4.penalty`, default `1`). `GCMQ` accepts an optional integration scheme
+  multiplier (`membrane.cp4.penalty`, default `1`); `CP8` also supports optional reduced
+  integration (`membrane.cp8.reduced_scheme`). `GCMQ` accepts an optional integration scheme
   (`I` for Irons, `G` for Gauss, or `L` for Lobatto, default `G`, overridable as
   `membrane.gcmq.int_scheme`). `SGCMQ` selects its `SGCMQI`, `SGCMQG`, or `SGCMQL` token through
   `membrane.sgcmq.int_scheme` (default `I`) and accepts an optional objective length as

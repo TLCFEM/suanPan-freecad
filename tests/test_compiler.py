@@ -842,6 +842,23 @@ _LINEAR_ONLY_MEMBRANE_CASES = (
 )
 
 
+def test_cp8_reduced_integration_override_is_emitted() -> None:
+    snapshot = element_snapshot("quad8", analysis_dimension=2, plane_type=0)
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"membrane.cp8": {"reduced_scheme": True}},
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    assert "element CP8 1 1 2 3 4 5 6 7 8 2 0.01 true" in result.deck.splitlines()
+    assert result.manifest["analysis"]["element_parameters"] == {
+        "membrane.cp8": {"reduced_scheme": True}
+    }
+
+
 def test_c3d20_reduced_integration_override_is_emitted() -> None:
     snapshot = element_snapshot("hexa20", formulation_key="solid.c3d20")
     snapshot = replace(

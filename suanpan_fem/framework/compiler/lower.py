@@ -325,6 +325,12 @@ def _emit_element_commands(
         for name, value in cell.section_parameters.items():
             if name in command.field_names and name not in reserved:
                 values[name] = value
+        element_parameters = model.snapshot.analysis.element_parameters.get(
+            cell.formulation_key, {}
+        )
+        for name, value in element_parameters.items():
+            if name in command.field_names and name not in reserved:
+                values[name] = value
         if model.snapshot.analysis.nlgeom:
             if "nlgeom" in command.field_names:
                 values["nlgeom"] = True

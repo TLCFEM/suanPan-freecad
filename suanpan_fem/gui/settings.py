@@ -15,6 +15,7 @@ from ..catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES, INTEGRAT
 from ..catalog.outputs import OUTPUT_DEFINITIONS, OUTPUT_GROUPS
 from ..framework.fields import ValueType
 from ..framework.units import format_number
+from .element import ElementOptionsWidget
 from .material import MaterialSelectionWidget, materials_for_solver
 
 __all__ = ["AnalysisSettingsDialog", "SolverSettingsDialog"]
@@ -45,6 +46,7 @@ _DEFAULTS: dict[str, object] = {
     "LineBehavior": LINE_BEHAVIORS[0],
     "MembraneFormulation": MEMBRANE_FORMULATIONS[0],
     "nlgeom": False,
+    "ElementParameters": {},
     "StepTime": 1.0,
     "FixedStepSize": False,
     "InitialStepSize": 0.0,
@@ -366,7 +368,12 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         self.membrane_formulation.setToolTip(
             "Element formulation for planar face meshes in plane stress or plane strain"
         )
+        self.membrane_formulation.currentIndexChanged.connect(self._membrane_formulation_changed)
         form.addRow("Membrane formulation", self.membrane_formulation)
+
+        self.element_options = ElementOptionsWidget()
+        self.element_parameters_editor = self.element_options
+        form.addRow("Element options", self.element_options)
 
         self.nlgeom = QtWidgets.QCheckBox("Use geometrically nonlinear kinematics")
         self.nlgeom.setToolTip(
@@ -377,7 +384,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         hint = QtWidgets.QLabel(
             "Element choices follow the mesh topology and model space. Alternative membrane "
             "formulations apply to planar face meshes; nonlinear geometry is shared by every "
-            "selected element."
+            "selected element. Formulation options override catalog defaults only where needed."
         )
         hint.setWordWrap(True)
         form.addRow(hint)
@@ -591,6 +598,8 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         _set_choice(self.line_behavior, value("LineBehavior"))
         _set_choice(self.membrane_formulation, value("MembraneFormulation"))
         self.nlgeom.setChecked(bool(value("nlgeom")))
+        self.element_options.set_parameters(value("ElementParameters"))
+        self._membrane_formulation_changed()
         self.material_selection.set_materials(materials_for_solver(solver))
 
         for editor, name in (
@@ -625,6 +634,14 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         self.keep_results.setChecked(bool(value("KeepResults")))
         self._converger_changed()
         self._integrator_changed()
+
+    def _membrane_formulation_changed(self, _index: int = -1) -> None:
+        """Focus element option editing on the selected membrane formulation when possible."""
+        key = str(
+            self.membrane_formulation.currentData() or self.membrane_formulation.currentText()
+        )
+        if key != "default":
+            self.element_options.select_formulation(key)
 
     def _browse_executable(self) -> None:
         start = self.executable.text().strip() or str(Path.home())
@@ -738,6 +755,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
             "LineBehavior": str(self.line_behavior.currentData()),
             "MembraneFormulation": str(self.membrane_formulation.currentData()),
             "nlgeom": self.nlgeom.isChecked(),
+            "ElementParameters": self.element_options.accept_values(),
             "StepTime": step_time,
             "FixedStepSize": self.fixed_step_size.isChecked(),
             "InitialStepSize": initial,
@@ -831,7 +849,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
             self._values = values
             self._integrator_parameters = dict(parameters)
         for name, value in self._values.items():
-            if name == "IntegratorParameters":
+            if isinstance(value, Mapping):
                 setattr(obj, name, dict(value))
             else:
                 setattr(obj, name, value)

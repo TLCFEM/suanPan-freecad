@@ -44,6 +44,7 @@ def resolve(
     mesh_cells = {cell.key: cell for cell in snapshot.mesh.cells}
     if not mesh_cells:
         bag.error("resolve.mesh.empty", "the analysis mesh contains no cells")
+    _validate_element_parameters(snapshot, catalog, bag)
 
     sections, section_of_cell = _resolve_sections(snapshot, mesh_cells, catalog, bag)
     formulations = _resolve_formulations(
@@ -118,6 +119,42 @@ def resolve(
         orientations=orientations,
     )
     return model, bag.items
+
+
+def _validate_element_parameters(
+    snapshot: DocumentSnapshot,
+    catalog: CapabilityCatalog,
+    bag: DiagnosticBag,
+) -> None:
+    """Validate solver-selected element options against catalog declarations."""
+    for formulation_key, parameters in snapshot.analysis.element_parameters.items():
+        definition = catalog.formulations.get(str(formulation_key))
+        if definition is None:
+            bag.error(
+                "resolve.element_parameters.unknown",
+                f"element parameters reference unknown formulation {formulation_key!r}",
+            )
+            continue
+        if not isinstance(parameters, Mapping):
+            bag.error(
+                "resolve.element_parameters.parameters",
+                f"element parameters for formulation {formulation_key!r} must be a mapping",
+            )
+            continue
+        declared = {declaration.key: declaration for declaration in definition.option_fields}
+        for name, value in parameters.items():
+            declaration = declared.get(str(name))
+            if declaration is None:
+                bag.error(
+                    "resolve.element_parameters.field",
+                    f"formulation {formulation_key!r} has no element option {name!r}",
+                )
+                continue
+            for problem in declaration.validate(value):
+                bag.error(
+                    "resolve.element_parameters.value",
+                    f"element option {formulation_key}.{name}: {problem}",
+                )
 
 
 def _check_section_compatibility(

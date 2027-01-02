@@ -813,8 +813,9 @@ def test_custom_step_and_storage_controls_run(
 
 
 @pytest.mark.parametrize("plane_type", [0, 1])
-def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(
-    tmp_path: Path, plane_type: int
+@pytest.mark.parametrize("reduced_scheme", [False, True])
+def test_cp4_membrane_uniaxial_tension_advertises_displacement_stress_and_strain(
+    tmp_path: Path, plane_type: int, reduced_scheme: bool
 ) -> None:
     coordinates = {
         "1": (0.0, 0.0, 0.0),
@@ -860,8 +861,11 @@ def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(
     )
     analysis = AnalysisSettings(
         "linear_static",
-        (OutputRequest("U"), OutputRequest("S")),
+        (OutputRequest("U"), OutputRequest("S"), OutputRequest("E")),
         2,
+        element_parameters={
+            "membrane.cp4": {"reduced_scheme": reduced_scheme},
+        },
     )
     snapshot = DocumentSnapshot(
         DocumentIdentity("doc", "Regression", "26.3"),
@@ -877,15 +881,19 @@ def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(
     outcome = _run(snapshot, tmp_path)
     assert outcome.recovered is not None
     fields = outcome.recovered.fields
-    assert set(fields) == {"U", "S"}
+    assert set(fields) == {"U", "S", "E"}
     if plane_type == 0:
         expected_u = -0.0003
         expected_xx = 210.0e6
         expected_zz = 0.0
+        expected_ey = -0.0003
+        expected_ez = -0.0003
     else:
         expected_u = -0.3 / 0.7 * 0.001
         expected_xx = 210000.0e6 / (1.0 - 0.3**2) * 0.001
         expected_zz = 210000.0e6 * 0.3 / (1.3 * 0.7) * 0.001
+        expected_ey = -0.3 / 0.7 * 0.001
+        expected_ez = 0.0
     assert fields["U"].values["3"][1] == pytest.approx(expected_u, rel=1.0e-5)
     for value in fields["S"].values.values():
         assert value[0] == pytest.approx(expected_xx, rel=1.0e-6)
@@ -894,6 +902,13 @@ def test_cp4_membrane_uniaxial_tension_advertises_u_and_stress(
         assert value[3] == pytest.approx(0.0, abs=1.0)
         assert value[4] == pytest.approx(0.0, abs=1.0)
         assert value[5] == pytest.approx(0.0, abs=1.0)
+    for value in fields["E"].values.values():
+        assert value[0] == pytest.approx(0.001, rel=1.0e-6)
+        assert value[1] == pytest.approx(expected_ey, rel=1.0e-5)
+        assert value[2] == pytest.approx(expected_ez, rel=1.0e-5)
+        assert value[3] == pytest.approx(0.0, abs=1.0e-12)
+        assert value[4] == pytest.approx(0.0, abs=1.0e-12)
+        assert value[5] == pytest.approx(0.0, abs=1.0e-12)
 
 
 def test_two_material_region_stress_is_exported_in_grouped_blocks(tmp_path: Path) -> None:

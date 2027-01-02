@@ -187,6 +187,7 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
     step_time = _step_time(solver)
     procedure = _analysis_procedure(solver)
     integrator, integrator_parameters = _integrator_settings(solver, procedure, bag)
+    element_parameters = _element_parameters(solver, bag)
     analysis_settings = AnalysisSettings(
         procedure=procedure,
         outputs=tuple(OutputRequest(key, OutputStrategy.FINAL_SNAPSHOT) for key in outputs),
@@ -197,6 +198,7 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         step_parameters=_step_parameters(solver),
         integrator=integrator,
         integrator_parameters=integrator_parameters,
+        element_parameters=element_parameters,
     )
     preferences = SolverPreferences(
         name="suanPan",
@@ -490,7 +492,7 @@ def _integrator_settings(
             if definition is not None and name in definition.parameter_names
             else None
         )
-        parsed = _parse_integrator_parameter(raw_value, declaration)
+        parsed = _parse_declared_parameter(raw_value, declaration)
         if parsed is None:
             bag.error(
                 "freecad.integrator.parameter",
@@ -501,7 +503,7 @@ def _integrator_settings(
     return key, parameters
 
 
-def _parse_integrator_parameter(
+def _parse_declared_parameter(
     raw_value: object,
     declaration: object,
 ) -> object | None:
@@ -531,6 +533,79 @@ def _parse_integrator_parameter(
         return float(raw_value)
     except (TypeError, ValueError):
         return None
+
+
+def _element_parameters(
+    solver: object | None,
+    bag: DiagnosticBag,
+) -> dict[str, dict[str, object]]:
+    """Parse solver element option entries such as ``membrane.cp4.penalty``."""
+    if solver is None:
+        return {}
+    raw_parameters = getattr(solver, "ElementParameters", None)
+    if not raw_parameters:
+        return {}
+    if not isinstance(raw_parameters, Mapping):
+        bag.error(
+            "freecad.element.parameter",
+            "ElementParameters must be a parameter map",
+        )
+        return {}
+
+    parsed: dict[str, dict[str, object]] = {}
+    seen: set[tuple[str, str]] = set()
+    for raw_key, raw_value in raw_parameters.items():
+        key = str(raw_key).strip()
+        if "." not in key:
+            bag.error(
+                "freecad.element.parameter",
+                f"element parameter key {key!r} must be '<formulation>.<option>'",
+            )
+            continue
+        formulation_key, name = key.rsplit(".", 1)
+        formulation_key = formulation_key.strip()
+        name = name.strip()
+        definition = FORMULATIONS.get(formulation_key)
+        if definition is None:
+            bag.error(
+                "freecad.element.parameter",
+                f"element parameter {key!r} references unknown formulation {formulation_key!r}",
+            )
+            continue
+        declaration = next(
+            (item for item in definition.option_fields if item.key == name),
+            None,
+        )
+        if declaration is None:
+            bag.error(
+                "freecad.element.parameter",
+                f"formulation {formulation_key!r} has no element option {name!r}",
+            )
+            continue
+        identity = (formulation_key, name)
+        if identity in seen:
+            bag.error(
+                "freecad.element.parameter",
+                f"element parameter {key!r} is repeated",
+            )
+            continue
+        value = _parse_declared_parameter(raw_value, declaration)
+        if value is None:
+            bag.error(
+                "freecad.element.parameter",
+                f"element parameter {key!r} has an invalid value {raw_value!r}",
+            )
+            continue
+        problems = declaration.validate(value)
+        if problems:
+            bag.error(
+                "freecad.element.parameter",
+                f"element parameter {key!r}: {'; '.join(problems)}",
+            )
+            continue
+        seen.add(identity)
+        parsed.setdefault(formulation_key, {})[name] = value
+    return parsed
 
 
 def _nlgeom(solver: object | None) -> bool:

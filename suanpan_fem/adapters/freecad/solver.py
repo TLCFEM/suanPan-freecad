@@ -197,6 +197,15 @@ class Proxy(solverbase.Proxy):
         )
         _add(
             obj,
+            "map",
+            "ElementParameters",
+            "Element option overrides keyed by '<formulation>.<option>', for example "
+            "membrane.cp4.reduced_scheme",
+            {},
+            GROUP_ELEMENT,
+        )
+        _add(
+            obj,
             "float",
             "StepTime",
             "Analysis step period in seconds (suanPan pseudo-time for a static step)",

@@ -241,6 +241,7 @@ def _check_solver_properties() -> None:
             "MembraneFormulation must default to the catalog default",
         )
         _check(solver.nlgeom is False, "nlgeom must default to False")
+        _check(solver.ElementParameters == {}, "ElementParameters must default to empty")
         _check(solver.StepTime == 1.0, "StepTime must default to one second")
         _check(solver.FixedStepSize is False, "FixedStepSize must default to False")
         _check(solver.InitialStepSize == 0.0, "InitialStepSize must default to the step time")
@@ -269,6 +270,7 @@ def _check_solver_properties() -> None:
             "LineBehavior": "Element selection",
             "MembraneFormulation": "Element selection",
             "nlgeom": "Element selection",
+            "ElementParameters": "Element selection",
             "StepTime": "Step control",
             "FixedStepSize": "Step control",
             "InitialStepSize": "Step control",
@@ -892,6 +894,54 @@ def _check_membrane_formulation_selection() -> None:
             any(line.startswith("penaltybc ") and line.split()[2] == "E" for line in lines),
             "SGCMQ fixed support lost its complete-fix marker",
         )
+    finally:
+        FreeCAD.closeDocument(document.Name)
+
+
+def _check_element_option_extraction() -> None:
+    import FreeCAD
+    from suanpan_fem.adapters.freecad.extract import extract_snapshot
+    from suanpan_fem.catalog.registry import CATALOG
+    from suanpan_fem.framework.compiler import compile_snapshot
+
+    document, analysis = _face_document("quad4", model_space="plane stress")
+    try:
+        solver = next(obj for obj in analysis.Group if obj.TypeId == "Fem::FemSolverObjectPython")
+        solver.ElementParameters = {
+            "membrane.cp4.reduced_scheme": "true",
+            "membrane.cp4.penalty": "2.5",
+        }
+        document.recompute()
+        snapshot, diagnostics = extract_snapshot(document, analysis)
+        _check([item.render() for item in diagnostics] == [], "element option diagnostics")
+        _check(
+            snapshot.analysis.element_parameters
+            == {"membrane.cp4": {"reduced_scheme": True, "penalty": 2.5}},
+            "element options were not extracted",
+        )
+        compilation = compile_snapshot(snapshot, CATALOG)
+        lines = compilation.deck.splitlines()
+        _check(
+            any(
+                line.startswith("element CP4 ") and line.endswith(" true false 2.5")
+                for line in lines
+            ),
+            "CP4 element options were not lowered into the deck",
+        )
+        _check(
+            compilation.manifest["analysis"]["element_parameters"]
+            == {"membrane.cp4": {"penalty": 2.5, "reduced_scheme": True}},
+            "element options missing from the manifest",
+        )
+
+        solver.ElementParameters = {
+            "membrane.cp4.penalty": "not-a-number",
+            "unknown.option": "1",
+        }
+        document.recompute()
+        _snapshot, diagnostics = extract_snapshot(document, analysis)
+        errors = [item for item in diagnostics if item.code == "freecad.element.parameter"]
+        _check(len(errors) == 2, "invalid element option entries were not diagnosed")
     finally:
         FreeCAD.closeDocument(document.Name)
 
@@ -2689,6 +2739,22 @@ def _check_analysis_settings_dialog() -> None:
             dialog.tabs.isTabVisible(dialog.tabs.indexOf(element_page)),
             "element selection tab must stay visible",
         )
+        _check(
+            element_page.isAncestorOf(dialog.element_options),
+            "element options must live on the Element selection tab",
+        )
+        _check(
+            dialog.element_options.formulation_combo.count() > 0,
+            "element options must list catalog formulations",
+        )
+        dialog.element_options.select_formulation("membrane.cp4")
+        cp4_editors = dialog.element_options.option_editors["membrane.cp4"]
+        _check(
+            set(cp4_editors) == {"reduced_scheme", "penalty"},
+            "CP4 option editors are incomplete",
+        )
+        cp4_editors["reduced_scheme"].setChecked(True)
+        cp4_editors["penalty"].setText("2.5")
         from suanpan_fem.catalog.formulations import FORMULATIONS
 
         for index in range(dialog.membrane_formulation.count()):
@@ -2879,6 +2945,11 @@ def _check_analysis_settings_dialog() -> None:
         _check(
             dict(solver.IntegratorParameters) == {"alpha": "0.3", "beta": "0.6"},
             "dialog did not store IntegratorParameters",
+        )
+        _check(
+            dict(solver.ElementParameters)
+            == {"membrane.cp4.reduced_scheme": "true", "membrane.cp4.penalty": "2.5"},
+            "dialog did not store ElementParameters",
         )
 
         warnings: list[str] = []
@@ -3275,6 +3346,7 @@ def main() -> int:
         _check_dynamic_configuration()
         _check_shell_and_quadratic_extraction()
         _check_membrane_formulation_selection()
+        _check_element_option_extraction()
         _check_prescribed_rotation_extraction()
         _check_nonlinear_material_extraction()
         _check_line_extraction()

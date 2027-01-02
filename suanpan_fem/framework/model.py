@@ -284,6 +284,7 @@ class AnalysisSettings:
     every formulation runs in the linear small-strain regime unless explicitly opted in.
     ``integrator`` selects a dynamic integrator key and ``integrator_parameters`` carries its
     declared parameter values; procedures with no declared integrator reject both.
+    ``element_parameters`` maps formulation keys to catalog-declared optional element fields.
     """
 
     procedure: str
@@ -295,6 +296,7 @@ class AnalysisSettings:
     step_parameters: Mapping[str, object] = field(default_factory=dict)
     integrator: str | None = None
     integrator_parameters: Mapping[str, object] = field(default_factory=dict)
+    element_parameters: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

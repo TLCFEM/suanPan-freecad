@@ -84,16 +84,17 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   enabling `nlgeom` with them is rejected with a diagnostic rather than silently ignored.
 - **Output fields.** In **Execution and output**, check the fields to record at the final
   step. The solver stores the selected tokens in `Output` (default `U,S`). FreeCAD requires
-  displacement `U`. All formulations support stress `S`. Strain `E` is available except on
-  `CP4`. See [record fields](#record-fields) for the full selection. Frequency analyses
+  displacement `U`. All formulations support stress `S` and total strain `E`. See
+  [record fields](#record-fields) for the full selection. Frequency analyses
   use modal output and disable the table.
 - **Alternative membranes.** `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, and `QE2` are available as
   non-default formulations for planar face meshes; the default remains `CP3`/`CP4`. Select one with
   the solver's `MembraneFormulation` property, which defaults to `default`; the drilling
-  formulations (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`) add the `ROTZ` degree of freedom. `GCMQ`
-  accepts an optional integration scheme (`I` for Irons, `G` for Gauss, or `L` for Lobatto,
-  default `I`). The solver exposes `SGCMQ` through its Irons-integration token `SGCMQI`. These
-  elements do not support pressure loads.
+  formulations (`Allman`, `GCMQ`, `SGCMQ`, `GQ12`) add the `ROTZ` degree of freedom. `CP4`
+  supports optional reduced integration (`membrane.cp4.reduced_scheme`) and an hourglass penalty
+  multiplier (`membrane.cp4.penalty`, default `1`). `GCMQ` accepts an optional integration scheme
+  (`I` for Irons, `G` for Gauss, or `L` for Lobatto, default `I`). The solver exposes `SGCMQ`
+  through its Irons-integration token `SGCMQI`. These elements do not support pressure loads.
 - **2D materials.** Membrane and shell formulations use suanPan's 2D material interface. The
   catalog compiles a 3D material model and wraps it with suanPan's `PlaneStress` or `PlaneStrain`
   material according to the model space (`plane stress` is `plane_type = 0`, `plane strain` is
@@ -156,8 +157,12 @@ command and the `set`/`converger` commands that follow it. Edit them in the moda
 Analysis settings** dialog (or by double-clicking the solver object). The dialog lays out the
 settings as tabs for the `Analysis` procedure, `Element selection`, `Material selection`,
 `Step control`, `Storage`, `Convergence`, `Dynamic`, `Eigen`, and `Execution and output`. The
-`Element selection` tab groups model space, line behavior, membrane formulation, and the `nlgeom`
-switch. Element choices show their solver token, catalog name, and a short description. The
+`Element selection` tab groups model space, line behavior, membrane formulation, the `nlgeom`
+switch, and catalog-driven element options. Element choices show their solver token, catalog
+name, and a short description; the formulation option selector edits only the optional fields
+declared for that element (for example `CP4` reduced integration and hourglass penalty). Values
+differing from catalog defaults are stored on the solver as `ElementParameters` map entries named
+`<formulation>.<option>` and are recorded in the run manifest. The
 `Material selection` tab selects an analysis material object and material law, shows the law's
 description and solver token, and replaces the parameter fields with those declared for the
 chosen law (with a reminder when the law requires `nlgeom`). Only the tabs that apply to the
@@ -490,8 +495,8 @@ material restrictions. Velocity and acceleration appear only for dynamic analyse
 | Plasticity | `PE`, `PEP`, `PEEQ`, `YF` | Plastic strain tensor, principal plastic strains, equivalent plastic strain, yield flag |
 | Damage | `DT`, `DC` | Tensile and compressive damage |
 
-All formulations support motion and stress tensor output. All except `CP4` support the total
-strain tensor. The remaining fields require membrane or solid elements. Elastic
+All formulations support motion, stress tensor, and total strain tensor output. The remaining
+fields require membrane or solid elements. Elastic
 strain outputs require linear elastic, bilinear J2 or CDP materials. Plasticity outputs require
 bilinear J2 or CDP. Damage requires CDP. Every contributing material and formulation must
 support the selection.

@@ -17,6 +17,7 @@ from suanpan_fem.catalog.convergers import (
     CONVERGERS,
     DEFAULT_CONVERGER,
 )
+from suanpan_fem.catalog.formulations import FORMULATIONS
 from suanpan_fem.catalog.registry import CATALOG
 from suanpan_fem.catalog.topology import HEXA20, QUAD8, TETRA4, TRIA6
 from suanpan_fem.framework.fields import REQUIRED, ValueType
@@ -377,7 +378,7 @@ def test_matrix_storage_switches() -> None:
 def test_declared_output_support_matches_kinematics() -> None:
     expected = {
         "membrane.cp3": ("U", "S", "E"),
-        "membrane.cp4": ("U", "S"),
+        "membrane.cp4": ("U", "S", "E"),
         "membrane.cp6": ("U", "S", "E"),
         "membrane.cp8": ("U", "S", "E"),
         "membrane.allman": ("U", "S", "E"),
@@ -402,6 +403,27 @@ def test_declared_output_support_matches_kinematics() -> None:
         if key.startswith(("membrane.", "solid.")):
             capabilities += _MATERIAL
         assert CATALOG.formulation(key).traits.output_capabilities == capabilities
+
+
+def test_formulation_option_fields_exclude_structural_and_global_fields() -> None:
+    cp4 = CATALOG.formulation("membrane.cp4")
+    assert tuple(field.key for field in cp4.option_fields) == ("reduced_scheme", "penalty")
+    c3d8 = CATALOG.formulation("solid.c3d8")
+    assert tuple(field.key for field in c3d8.option_fields) == ("reduced_scheme", "penalty")
+    for definition in FORMULATIONS.values():
+        names = {field.key for field in definition.option_fields}
+        assert not names.intersection(
+            {
+                "tag",
+                "nodes",
+                "material",
+                "section",
+                "orientation",
+                "thickness",
+                "nlgeom",
+                "nonlinear",
+            }
+        )
 
 
 def test_domain_dimension_follows_topology_family() -> None:

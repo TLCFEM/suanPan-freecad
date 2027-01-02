@@ -742,7 +742,7 @@ _ELEMENT_CASES = (
     ("tria3", 2, None, ("U", "S", "E"), "element CP3 1 1 2 3 2 0.01"),
     ("tria3", 3, None, ("U", "S", "E"), "element DKTS3 1 1 2 3 2 0.01"),
     ("tria6", 2, None, ("U", "S", "E"), "element CP6 1 1 2 3 4 5 6 2 0.01"),
-    ("quad4", 2, None, ("U", "S"), "element CP4 1 1 2 3 4 2 0.01"),
+    ("quad4", 2, None, ("U", "S", "E"), "element CP4 1 1 2 3 4 2 0.01"),
     ("quad4", 3, None, ("U", "S", "E"), "element S4 1 1 2 3 4 2 0.01"),
     (
         "quad4",
@@ -883,6 +883,45 @@ def test_linear_only_membranes_reject_nlgeom(topology: str, formulation: str) ->
     assert "validate.formulation.nlgeom" in {item.code for item in info.value.diagnostics}
 
 
+def test_element_parameters_override_optional_element_fields() -> None:
+    snapshot = quad4_snapshot(outputs=("U", "S", "E"))
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={
+                "membrane.cp4": {"reduced_scheme": True, "penalty": 2.5},
+            },
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    assert "element CP4 1 1 2 3 4 2 0.002 true false 2.5" in result.deck.splitlines()
+    assert result.manifest["analysis"]["element_parameters"] == {
+        "membrane.cp4": {"penalty": 2.5, "reduced_scheme": True}
+    }
+
+
+@pytest.mark.parametrize(
+    ("parameters", "code"),
+    [
+        ({"membrane.missing": {"penalty": 2.0}}, "resolve.element_parameters.unknown"),
+        ({"membrane.cp4": {"missing": True}}, "resolve.element_parameters.field"),
+        ({"membrane.cp4": {"penalty": "large"}}, "resolve.element_parameters.value"),
+        ({"membrane.cp4": {"reduced_scheme": 1}}, "resolve.element_parameters.value"),
+    ],
+)
+def test_invalid_element_parameters_are_diagnosed(parameters, code: str) -> None:
+    snapshot = quad4_snapshot(outputs=("U", "S", "E"))
+    snapshot = replace(
+        snapshot,
+        analysis=replace(snapshot.analysis, element_parameters=parameters),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert code in {item.code for item in info.value.diagnostics}
+
+
 def test_gcmq_integration_scheme_default_is_irons() -> None:
     command = CATALOG.formulation("membrane.gcmq").command
     assert command.field("int_scheme").default == "I"
@@ -1014,7 +1053,7 @@ def test_unknown_output_is_an_error() -> None:
 
 
 def test_unsupported_output_for_formulation_is_an_error() -> None:
-    snapshot = quad4_snapshot(outputs=("E",))
+    snapshot = element_snapshot("quad4", analysis_dimension=3, outputs=("SP",))
     with pytest.raises(DiagnosticError) as info:
         compile_snapshot(snapshot, CATALOG)
     assert any(

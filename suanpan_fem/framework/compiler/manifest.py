@@ -211,6 +211,14 @@ def build_manifest(
             },
             "dimension": model.dimension,
             "nlgeom": bool(snapshot.analysis.nlgeom),
+            "element_parameters": {
+                str(formulation_key): {
+                    str(name): _serialize_value(value) for name, value in sorted(parameters.items())
+                }
+                for formulation_key, parameters in sorted(
+                    snapshot.analysis.element_parameters.items()
+                )
+            },
             "controls": {key: _serialize_value(value) for key, value in controls.items()},
             "integrator": None
             if integrator is None

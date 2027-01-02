@@ -62,6 +62,20 @@ class FormulationTraits:
         return any(dof.startswith("ROT") for dof in self.nodal_dofs)
 
 
+_OPTION_EXCLUDED_FIELDS = frozenset(
+    {
+        "tag",
+        "nodes",
+        "material",
+        "section",
+        "orientation",
+        "thickness",
+        "nlgeom",
+        "nonlinear",
+    }
+)
+
+
 @dataclass(frozen=True, slots=True)
 class FormulationDefinition:
     """A solver element command plus its topology and mechanical traits."""
@@ -75,6 +89,19 @@ class FormulationDefinition:
     def solver_token(self) -> str:
         """Return the suanPan element type token."""
         return self.command.tokens[-1]
+
+    @property
+    def option_fields(self) -> tuple[FieldDefinition, ...]:
+        """Return optional element parameters that users may override by name.
+
+        Structural fields, section-supplied thickness, and the analysis-wide nonlinear switch
+        are not per-formulation element options.
+        """
+        return tuple(
+            declaration
+            for declaration in self.command.fields
+            if not declaration.required and declaration.key not in _OPTION_EXCLUDED_FIELDS
+        )
 
 
 def _thickness_field(*, required: bool = False) -> FieldDefinition:
@@ -424,6 +451,7 @@ CP4 = _membrane(
     "quad4",
     _element_command("element.cp4", "CP4", thickness=True, reduced_scheme=True, penalty=True),
     description="4-node bilinear quadrilateral membrane element",
+    outputs=("U", "S", "E"),
 )
 
 ALLMAN = _drilling_membrane(

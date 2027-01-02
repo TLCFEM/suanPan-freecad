@@ -410,6 +410,9 @@ def test_formulation_option_fields_exclude_structural_and_global_fields() -> Non
     assert tuple(field.key for field in cp4.option_fields) == ("reduced_scheme", "penalty")
     c3d8 = CATALOG.formulation("solid.c3d8")
     assert tuple(field.key for field in c3d8.option_fields) == ("reduced_scheme", "penalty")
+    assert tuple(field.key for field in CATALOG.formulation("shell.dkts3").option_fields) == (
+        "num_ip",
+    )
     assert tuple(field.key for field in CATALOG.formulation("truss.t2d2").option_fields) == (
         "update_area",
         "log_strain",

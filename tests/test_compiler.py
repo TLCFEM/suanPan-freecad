@@ -1054,6 +1054,21 @@ def test_sgcmq_scheme_selects_token_variant(scheme: str, token: str) -> None:
     }
 
 
+def test_dkts3_num_ip_option_is_emitted() -> None:
+    snapshot = element_snapshot("tria3", analysis_dimension=3, nlgeom=True)
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"shell.dkts3": {"num_ip": 5}},
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    assert "element DKTS3 1 1 2 3 2 0.01 5 true" in result.deck.splitlines()
+    assert result.manifest["analysis"]["element_parameters"] == {"shell.dkts3": {"num_ip": 5}}
+
+
 def test_shell_uses_plane_stress_wrapper_by_default() -> None:
     result = compile_snapshot(element_snapshot("quad4", analysis_dimension=3), CATALOG)
     lines = result.deck.splitlines()

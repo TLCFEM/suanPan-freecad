@@ -800,7 +800,7 @@ _NLGEOM_SUFFIXES = {
     "quad8:2": " false true",
     "tetra4:3": " true",
     "hexa8:3": " G true",
-    "hexa20:3": " true true",
+    "hexa20:3": " false true",
 }
 
 
@@ -840,6 +840,26 @@ _LINEAR_ONLY_MEMBRANE_CASES = (
     ("quad4", "membrane.ps", "element PS 1 1 2 3 4 2 0.01"),
     ("quad4", "membrane.qe2", "element QE2 1 1 2 3 4 2 0.01"),
 )
+
+
+def test_c3d20_reduced_integration_override_is_emitted() -> None:
+    snapshot = element_snapshot("hexa20", formulation_key="solid.c3d20")
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"solid.c3d20": {"reduced_scheme": True}},
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    assert (
+        "element C3D20 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 1 true"
+        in result.deck.splitlines()
+    )
+    assert result.manifest["analysis"]["element_parameters"] == {
+        "solid.c3d20": {"reduced_scheme": True}
+    }
 
 
 def test_c3d8_integration_scheme_override_is_emitted() -> None:

@@ -640,7 +640,6 @@ C3D20 = _solid(
         "element.c3d20",
         "C3D20",
         reduced_scheme=True,
-        reduced_default=True,
     ),
     ("U", "S", "E"),
     description="20-node quadratic hexahedral solid element",

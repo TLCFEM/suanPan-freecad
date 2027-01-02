@@ -27,31 +27,26 @@ def parse_amplitude_rows(
     rows: Iterable[str],
 ) -> tuple[tuple[AmplitudePoint, ...], tuple[str, ...]]:
     """Parse two-column amplitude rows such as FreeCAD ``AmplitudeValues`` entries."""
-    points: list[AmplitudePoint] = []
-    issues: list[str] = []
-    for index, raw in enumerate(rows, start=1):
-        point, issue = _parse_row(str(raw), f"row {index}")
-        if issue is not None:
-            issues.append(issue)
-        elif point is not None:
-            points.append(point)
-    if issues:
-        return (), tuple(issues)
-    structural = validate_amplitude_points(points)
-    if structural:
-        return (), structural
-    return tuple(points), ()
+    return _parse_rows(enumerate(map(str, rows), start=1), "row")
 
 
 def parse_amplitude_text(text: str) -> tuple[tuple[AmplitudePoint, ...], tuple[str, ...]]:
     """Parse a two-column text file, skipping blank lines and ``#`` comments."""
+    lines = (
+        (number, content)
+        for number, line in enumerate(text.splitlines(), start=1)
+        if (content := line.partition("#")[0].strip())
+    )
+    return _parse_rows(lines, "line")
+
+
+def _parse_rows(
+    rows: Iterable[tuple[int, str]], label: str
+) -> tuple[tuple[AmplitudePoint, ...], tuple[str, ...]]:
     points: list[AmplitudePoint] = []
     issues: list[str] = []
-    for number, raw in enumerate(text.splitlines(), start=1):
-        content = raw.split("#", 1)[0].strip()
-        if not content:
-            continue
-        point, issue = _parse_row(content, f"line {number}")
+    for index, raw in rows:
+        point, issue = _parse_row(raw, f"{label} {index}")
         if issue is not None:
             issues.append(issue)
         elif point is not None:

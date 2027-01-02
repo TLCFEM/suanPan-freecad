@@ -10,15 +10,14 @@ during compilation.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from ..framework.fields import (
-    REQUIRED,
     CommandDefinition,
     FieldDefinition,
 )
 from .commands import MPC_COMMAND
+from .parameters import ParameterizedDefinition, ParameterValidator
 
 __all__ = [
     "CONSTRAINTS",
@@ -30,11 +29,11 @@ __all__ = [
     "ConstraintValidator",
 ]
 
-ConstraintValidator = Callable[[Mapping[str, object]], tuple[str, ...]]
+ConstraintValidator = ParameterValidator
 
 
 @dataclass(frozen=True, slots=True)
-class ConstraintDefinition:
+class ConstraintDefinition(ParameterizedDefinition):
     """A solver constraint command together with its declared generic parameters."""
 
     key: str
@@ -56,44 +55,6 @@ class ConstraintDefinition:
         if self.amplitude_field is not None:
             excluded.add(self.amplitude_field)
         return tuple(item for item in self.command.fields if item.key not in excluded)
-
-    @property
-    def parameter_names(self) -> tuple[str, ...]:
-        """Return the names of the declared parameters."""
-        return tuple(item.key for item in self.parameters)
-
-    def parameter(self, key: str) -> FieldDefinition:
-        """Return the parameter declaration named *key*."""
-        for declaration in self.parameters:
-            if declaration.key == key:
-                return declaration
-        raise KeyError(f"constraint {self.key!r} has no parameter {key!r}")
-
-    def default_parameters(self) -> dict[str, object]:
-        """Return every declared parameter that has an explicit or implicit default."""
-        defaults: dict[str, object] = {}
-        for declaration in self.parameters:
-            if not declaration.required and declaration.default is not REQUIRED:
-                defaults[declaration.key] = declaration.default
-        return defaults
-
-    def validate_parameters(self, parameters: Mapping[str, object]) -> tuple[str, ...]:
-        """Validate supplied parameters and return human-readable problems."""
-        problems: list[str] = []
-        known = set(self.parameter_names)
-        for name in parameters:
-            if name not in known:
-                problems.append(f"unknown parameter {name!r}")
-        for declaration in self.parameters:
-            if declaration.key in parameters:
-                value = parameters[declaration.key]
-            else:
-                value = declaration.default
-            for problem in declaration.validate(value):
-                problems.append(problem)
-        for validator in self.validators:
-            problems.extend(validator(parameters))
-        return tuple(problems)
 
 
 MPC = ConstraintDefinition(

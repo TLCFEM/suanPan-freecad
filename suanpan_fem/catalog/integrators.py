@@ -8,17 +8,16 @@ framework.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from ..framework.fields import (
-    REQUIRED,
     CommandDefinition,
     FieldDefinition,
     ValueType,
     positive,
     range_validator,
 )
+from .parameters import ParameterizedDefinition, ParameterValidator
 
 __all__ = [
     "DEFAULT_INTEGRATOR",
@@ -32,11 +31,11 @@ __all__ = [
     "IntegratorDefinition",
 ]
 
-IntegratorValidator = Callable[[Mapping[str, object]], tuple[str, ...]]
+IntegratorValidator = ParameterValidator
 
 
 @dataclass(frozen=True, slots=True)
-class IntegratorDefinition:
+class IntegratorDefinition(ParameterizedDefinition):
     """A solver integrator command together with its declared parameters."""
 
     key: str
@@ -55,44 +54,6 @@ class IntegratorDefinition:
         """Return the parameter declarations in positional order."""
         return tuple(item for item in self.command.fields if item.key != "tag")
 
-    @property
-    def parameter_names(self) -> tuple[str, ...]:
-        """Return the names of the declared parameters."""
-        return tuple(item.key for item in self.parameters)
-
-    def parameter(self, key: str) -> FieldDefinition:
-        """Return the parameter declaration named *key*."""
-        for declaration in self.parameters:
-            if declaration.key == key:
-                return declaration
-        raise KeyError(f"integrator {self.key!r} has no parameter {key!r}")
-
-    def default_parameters(self) -> dict[str, object]:
-        """Return every declared parameter that has an explicit or implicit default."""
-        defaults: dict[str, object] = {}
-        for declaration in self.parameters:
-            if not declaration.required and declaration.default is not REQUIRED:
-                defaults[declaration.key] = declaration.default
-        return defaults
-
-    def validate_parameters(self, parameters: Mapping[str, object]) -> tuple[str, ...]:
-        """Validate supplied parameters and return human-readable problems."""
-        problems: list[str] = []
-        known = set(self.parameter_names)
-        for name in parameters:
-            if name not in known:
-                problems.append(f"unknown parameter {name!r}")
-        for declaration in self.parameters:
-            if declaration.key in parameters:
-                value = parameters[declaration.key]
-            else:
-                value = declaration.default
-            for problem in declaration.validate(value):
-                problems.append(problem)
-        for validator in self.validators:
-            problems.extend(validator(parameters))
-        return tuple(problems)
-
 
 def _integrator_command(
     key: str,
@@ -107,7 +68,7 @@ def _integrator_command(
     )
 
 
-_NEWMARK = IntegratorDefinition(
+NEWMARK = IntegratorDefinition(
     key="newmark",
     command=_integrator_command(
         "integrator.newmark",
@@ -156,19 +117,19 @@ _GSSSS_PARAMETERS = (
     ),
 )
 
-_GSSSS_U0 = IntegratorDefinition(
+GSSSS_U0 = IntegratorDefinition(
     key="gssss_u0",
     command=_integrator_command("integrator.gssss_u0", "GSSSSU0", _GSSSS_PARAMETERS),
     description="Generalized-stress/strain time integrator, U0 scheme",
 )
 
-_GSSSS_V0 = IntegratorDefinition(
+GSSSS_V0 = IntegratorDefinition(
     key="gssss_v0",
     command=_integrator_command("integrator.gssss_v0", "GSSSSV0", _GSSSS_PARAMETERS),
     description="Generalized-stress/strain time integrator, V0 scheme",
 )
 
-_GSSSS_OPTIMAL = IntegratorDefinition(
+GSSSS_OPTIMAL = IntegratorDefinition(
     key="gssss_optimal",
     command=_integrator_command(
         "integrator.gssss_optimal",
@@ -186,11 +147,6 @@ _GSSSS_OPTIMAL = IntegratorDefinition(
     ),
     description="Generalized-stress/strain time integrator, optimal scheme",
 )
-
-NEWMARK = _NEWMARK
-GSSSS_U0 = _GSSSS_U0
-GSSSS_V0 = _GSSSS_V0
-GSSSS_OPTIMAL = _GSSSS_OPTIMAL
 
 INTEGRATORS: dict[str, IntegratorDefinition] = {
     definition.key: definition for definition in (NEWMARK, GSSSS_U0, GSSSS_V0, GSSSS_OPTIMAL)

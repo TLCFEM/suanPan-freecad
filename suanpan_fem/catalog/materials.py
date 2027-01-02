@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from ..framework.fields import (
@@ -23,8 +23,9 @@ from .commands import (
     MATERIAL_PLANE_STRESS,
     MATERIAL_YEOH,
 )
+from .parameters import ParameterizedDefinition, ParameterValidator
 
-MaterialValidator = Callable[[Mapping[str, object]], Iterable[str]]
+MaterialValidator = ParameterValidator
 
 CONTINUUM_MECHANICS = "continuum_mechanics"
 
@@ -74,7 +75,7 @@ class MaterialRealization:
 
 
 @dataclass(frozen=True, slots=True)
-class MaterialLawDefinition:
+class MaterialLawDefinition(ParameterizedDefinition):
     """A user-facing constitutive law and its solver-specific realizations."""
 
     key: str
@@ -107,26 +108,10 @@ class MaterialLawDefinition:
         wrappers = set(self.wrapper_parameters)
         return tuple(item for item in self.parameters if item.key not in wrappers)
 
-    def parameter(self, key: str) -> FieldDefinition:
-        """Return the parameter declaration named *key*."""
-        for declaration in self.parameters:
-            if declaration.key == key:
-                return declaration
-        raise KeyError(f"material {self.key!r} has no parameter {key!r}")
-
-    def validate_parameters(self, parameters: Mapping[str, object]) -> tuple[str, ...]:
-        """Validate supplied parameters and return human-readable problems."""
-        problems: list[str] = []
-        known = {declaration.key for declaration in self.parameters}
-        for name in parameters:
-            if name not in known:
-                problems.append(f"unknown parameter {name!r}")
-        for declaration in self.parameters:
-            value = parameters.get(declaration.key, declaration.default)
-            problems.extend(declaration.validate(value))
-        for rule in self.validation_rules:
-            problems.extend(rule(parameters))
-        return tuple(problems)
+    @property
+    def validators(self) -> tuple[MaterialValidator, ...]:
+        """Return the law's cross-parameter validation rules."""
+        return self.validation_rules
 
 
 def _plane_type_parameter() -> FieldDefinition:

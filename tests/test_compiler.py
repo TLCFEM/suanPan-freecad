@@ -670,7 +670,7 @@ def test_hyperelastic_materials_lower_to_deck_commands() -> None:
         result = compile_snapshot(_with_material(base, law, parameters), CATALOG)
         lines = result.deck.splitlines()
         assert expected in lines
-        assert "element C3D8 1 1 2 3 4 5 6 7 8 1 I true" in lines
+        assert "element C3D8 1 1 2 3 4 5 6 7 8 1 G true" in lines
         assert result.manifest["materials"][0]["law"] == law
         assert result.manifest["analysis"]["nlgeom"] is True
 
@@ -799,7 +799,7 @@ _NLGEOM_SUFFIXES = {
     "quad4:3": " true",
     "quad8:2": " false true",
     "tetra4:3": " true",
-    "hexa8:3": " I true",
+    "hexa8:3": " G true",
     "hexa20:3": " true true",
 }
 
@@ -840,6 +840,37 @@ _LINEAR_ONLY_MEMBRANE_CASES = (
     ("quad4", "membrane.ps", "element PS 1 1 2 3 4 2 0.01"),
     ("quad4", "membrane.qe2", "element QE2 1 1 2 3 4 2 0.01"),
 )
+
+
+def test_c3d8_integration_scheme_override_is_emitted() -> None:
+    snapshot = hexa8_snapshot(outputs=("U", "S", "E"))
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"solid.c3d8": {"reduced_scheme": "R", "penalty": 2.0}},
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    assert "element C3D8 1 1 2 3 4 5 6 7 8 1 R false 2" in result.deck.splitlines()
+    assert result.manifest["analysis"]["element_parameters"] == {
+        "solid.c3d8": {"penalty": 2.0, "reduced_scheme": "R"}
+    }
+
+
+def test_c3d8_rejects_unknown_integration_scheme() -> None:
+    snapshot = hexa8_snapshot(outputs=("U", "S", "E"))
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"solid.c3d8": {"reduced_scheme": "X"}},
+        ),
+    )
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(snapshot, CATALOG)
+    assert "resolve.element_parameters.value" in {item.code for item in info.value.diagnostics}
 
 
 @pytest.mark.parametrize(

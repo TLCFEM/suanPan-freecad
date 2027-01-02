@@ -498,7 +498,7 @@ def test_thickness_default_is_unit_length_and_nlgeom_defaults_off() -> None:
         ("shell.s4", None),
         ("shell.sgcms", None),
         ("solid.c3d4", None),
-        ("solid.c3d8", "I"),
+        ("solid.c3d8", "G"),
         ("solid.c3d20", True),
     ):
         command = CATALOG.formulation(key).command

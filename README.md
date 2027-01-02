@@ -98,6 +98,9 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   `membrane.sgcmq.int_scheme` (default `I`) and accepts an optional objective length as
   `membrane.sgcmq.objective_length` (default `-1`, automatic). These elements do not support
   pressure loads.
+- **Solids.** `C3D8` accepts an integration scheme as `solid.c3d8.reduced_scheme` (`G` full
+  8-point Gauss, default; `I` Irons; or `R` reduced with hourglass control) and an hourglass
+  penalty multiplier as `solid.c3d8.penalty` (default `1`).
 - **2D materials.** Membrane and shell formulations use suanPan's 2D material interface. The
   catalog compiles a 3D material model and wraps it with suanPan's `PlaneStress` or `PlaneStrain`
   material according to the model space (`plane stress` is `plane_type = 0`, `plane strain` is

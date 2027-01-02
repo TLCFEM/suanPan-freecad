@@ -1365,6 +1365,10 @@ def _check_cdp_example() -> None:
             "CDP example must enable the simplified GCMQ formulation",
         )
         _check(solver.nlgeom is False, "CDP example must keep nlgeom disabled")
+        _check(
+            solver.ConvergerType == "AbsIncreDisp",
+            "CDP example must use the absolute incremental displacement converger",
+        )
         _check(math.isclose(float(solver.StepTime), 2.0), "CDP example step time must be 2 s")
         _check(solver.FixedStepSize is True, "CDP example must use fixed steps")
         _check(
@@ -1549,6 +1553,10 @@ def _check_cdp_example() -> None:
         )
         converger = controls["converger"]
         _check(
+            converger["type"] == "AbsIncreDisp",
+            "CDP example converger type changed",
+        )
+        _check(
             math.isclose(converger["tolerance"], 1.0e-9),
             "CDP example converger tolerance changed",
         )
@@ -1617,7 +1625,7 @@ def _check_cdp_example() -> None:
             "step static 1 2",
             "set fixed_step_size true",
             "set ini_step_size 0.002",
-            "converger RelIncreDisp 1 1e-09 20 1",
+            "converger AbsIncreDisp 1 1e-09 20 1",
         ):
             _check(expected_line in lines, f"CDP example deck lost {expected_line!r}")
 

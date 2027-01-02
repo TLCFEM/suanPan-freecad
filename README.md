@@ -400,7 +400,7 @@ amplitudes are not supported yet; enabling one emits a warning and uses the defa
   Zero-valued displacement constraints restrain drilling rotation on the four boundary segments,
   vertical motion on the bottom and horizontal motion on the lower right. The upper left moves
   −0.0165 mm horizontally in the first second and holds while the top moves 0.1 mm vertically
-  in the second. The step uses 1,000 fixed increments of 0.002 s with `RelIncreDisp` tolerance
+  in the second. The step uses 1,000 fixed increments of 0.002 s with `AbsIncreDisp` tolerance
   1e-9 and 20 iterations per increment. At 2 s the vertical displacements at the left and right
   notch tips should be about 0.001126 mm and 0.098874 mm, respectively. The saved selection
   `U,S,DT` also records tensile damage. Both notch tips should have `DT` near 0.4881.

@@ -372,7 +372,7 @@ def test_mpc_relates_node_degrees_of_freedom_and_scales_with_amplitude(
         assert fields["U"].values["7"][0] == pytest.approx(0.001, rel=1.0e-8)
 
 
-def _eigen_hexa() -> DocumentSnapshot:
+def _eigen_hexa(scheme: str | None) -> DocumentSnapshot:
     coordinates = _hexa_coordinates()
     nodes = _nodes(coordinates)
     cells = (
@@ -410,6 +410,7 @@ def _eigen_hexa() -> DocumentSnapshot:
         (),
         3,
         step_parameters={"num_mode": 4, "type": "S"},
+        element_parameters={"solid.c3d8": {"reduced_scheme": scheme}} if scheme else {},
     )
     return DocumentSnapshot(
         DocumentIdentity("doc", "Regression", "26.3"),
@@ -424,14 +425,22 @@ def _eigen_hexa() -> DocumentSnapshot:
     )
 
 
-def test_frequency_analysis_records_and_recovers_mode_shapes(tmp_path: Path) -> None:
-    outcome = _run(_eigen_hexa(), tmp_path)
+@pytest.mark.parametrize(
+    ("scheme", "expected_hz"),
+    [
+        # Unit cube with a consistent Gauss-integrated mass matrix for both schemes.
+        pytest.param(None, [652.6197, 652.6197, 884.2374, 1468.9719], id="default-gauss"),
+        pytest.param("I", [646.4699, 646.4699, 884.2374, 1468.9719], id="irons"),
+    ],
+)
+def test_frequency_analysis_records_and_recovers_mode_shapes(tmp_path, scheme, expected_hz):
+    outcome = _run(_eigen_hexa(scheme), tmp_path)
     assert outcome.modal is not None
     assert outcome.recovered is None
     assert len(outcome.modal.modes) == 4
 
     frequencies = sorted(mode.frequency for mode in outcome.modal.modes)
-    assert frequencies == pytest.approx([652.6957, 652.6957, 1021.0294, 1475.9371], rel=1.0e-5)
+    assert frequencies == pytest.approx(expected_hz, rel=1.0e-5)
     for mode in outcome.modal.modes:
         assert set(mode.displacement) == {str(index) for index in range(1, 9)}
         peak = max(abs(value[index]) for value in mode.displacement.values() for index in range(3))

@@ -267,6 +267,7 @@ def _emit_element_commands(
     emit: Emit,
     bag: DiagnosticBag,
 ) -> None:
+    sections_by_id = {section.id: section for section in model.sections}
     for cell in model.cells:
         formulation = catalog.formulation(cell.formulation_key)
         topology = catalog.topology(cell.topology_key)
@@ -334,9 +335,11 @@ def _emit_element_commands(
             "nlgeom",
             "nonlinear",
         }
-        for name, value in cell.section_parameters.items():
-            if name in command.field_names and name not in reserved:
-                values[name] = value
+        section = sections_by_id.get(cell.section_id) if cell.section_id is not None else None
+        if section is not None and not catalog.section(section.section_key).emits_command:
+            for name, value in cell.section_parameters.items():
+                if name in command.field_names and name not in reserved:
+                    values[name] = value
         for name, value in parameters.items():
             if name in command.field_names and name not in reserved:
                 values[name] = value

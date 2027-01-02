@@ -410,6 +410,17 @@ def test_formulation_option_fields_exclude_structural_and_global_fields() -> Non
     assert tuple(field.key for field in cp4.option_fields) == ("reduced_scheme", "penalty")
     c3d8 = CATALOG.formulation("solid.c3d8")
     assert tuple(field.key for field in c3d8.option_fields) == ("reduced_scheme", "penalty")
+    assert tuple(field.key for field in CATALOG.formulation("truss.t2d2").option_fields) == (
+        "update_area",
+        "log_strain",
+        "rigidity",
+    )
+    assert tuple(field.key for field in CATALOG.formulation("truss.t3d2").option_fields) == (
+        "update_area",
+        "log_strain",
+    )
+    for key in ("beam.b21", "beam.b31"):
+        assert tuple(field.key for field in CATALOG.formulation(key).option_fields) == ("int_pt",)
     for definition in FORMULATIONS.values():
         names = {field.key for field in definition.option_fields}
         assert not names.intersection(

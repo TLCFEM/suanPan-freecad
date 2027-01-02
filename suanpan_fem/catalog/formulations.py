@@ -373,7 +373,7 @@ def _beam_command(key: str, token: str, *, orientation: bool) -> CommandDefiniti
     if orientation:
         fields.append(FieldDefinition("orientation", ValueType.INTEGER))
     fields.append(FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6))
-    fields.append(_flag_field("nlgeom", False))
+    fields.append(_flag_field("nonlinear", False))
     return _line_element_command(key, token, tuple(fields))
 
 

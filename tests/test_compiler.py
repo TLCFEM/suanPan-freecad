@@ -1090,7 +1090,7 @@ def test_planar_beam_emits_section_command_without_orientation() -> None:
     lines = result.deck.splitlines()
     assert "material Elastic1D 1 210000000000" in lines
     assert "section Rectangle2D 1 0.02 0.03 1 6 0" in lines
-    assert "element B21 1 1 2 1 6" in lines
+    assert "element B21 1 1 2 1" in lines
     assert not any(line.startswith("orientation ") for line in lines)
     section = result.manifest["sections"][0]
     assert section["command"] == "section.rectangle2d"
@@ -1103,11 +1103,98 @@ def test_spatial_beam_emits_orientation_and_section() -> None:
     lines = result.deck.splitlines()
     assert "section Rectangle3D 1 0.02 0.03 1 6 0 0" in lines
     assert "orientation B3DL 1 0 0 1" in lines
-    assert "element B31 1 1 2 1 1 6" in lines
+    assert "element B31 1 1 2 1 1" in lines
     orientation = result.manifest["orientations"][0]
     assert orientation["family"] == "beam_3d"
     assert orientation["vector"] == [0.0, 0.0, 1.0]
     assert result.manifest["cells"][0]["orientation"] == orientation["id"]
+
+
+def test_truss_element_options_are_emitted() -> None:
+    cases = (
+        (
+            2,
+            "truss.t2d2",
+            {"update_area": True, "log_strain": True, "rigidity": 12.5},
+            "element T2D2 1 1 2 1 9.999999999999999e-05 true true true 12.5",
+        ),
+        (
+            3,
+            "truss.t3d2",
+            {"update_area": True, "log_strain": True},
+            "element T3D2 1 1 2 1 9.999999999999999e-05 true true true",
+        ),
+    )
+    for dimension, formulation, parameters, expected in cases:
+        snapshot = line_snapshot(behavior="truss", analysis_dimension=dimension, nlgeom=True)
+        snapshot = replace(
+            snapshot,
+            analysis=replace(
+                snapshot.analysis,
+                element_parameters={formulation: parameters},
+            ),
+        )
+        result = compile_snapshot(snapshot, CATALOG)
+        assert not result.diagnostics
+        assert expected in result.deck.splitlines()
+        assert result.manifest["analysis"]["element_parameters"] == {formulation: parameters}
+        assert result.manifest["analysis"]["nlgeom"] is True
+
+
+@pytest.mark.parametrize(
+    ("dimension", "section_key", "element_parameters", "section_line", "element_line"),
+    [
+        (
+            2,
+            "rectangle_2d",
+            None,
+            "section Rectangle2D 1 0.02 0.03 1 4 0",
+            "element B21 1 1 2 1",
+        ),
+        (
+            2,
+            "rectangle_2d",
+            {"int_pt": 8},
+            "section Rectangle2D 1 0.02 0.03 1 4 0",
+            "element B21 1 1 2 1 8",
+        ),
+        (
+            3,
+            "rectangle_3d",
+            {"int_pt": 8},
+            "section Rectangle3D 1 0.02 0.03 1 4 0 0",
+            "element B31 1 1 2 1 1 8",
+        ),
+    ],
+)
+def test_beam_section_and_element_integration_points_are_independent(
+    dimension: int,
+    section_key: str,
+    element_parameters: dict[str, object] | None,
+    section_line: str,
+    element_line: str,
+) -> None:
+    snapshot = line_snapshot(
+        behavior="beam",
+        analysis_dimension=dimension,
+        section_key=section_key,
+    )
+    section = snapshot.sections[0]
+    snapshot = replace(
+        snapshot,
+        sections=(replace(section, parameters={**section.parameters, "int_pt": 4}),),
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters=(
+                {f"beam.b{dimension}1": element_parameters} if element_parameters else {}
+            ),
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    lines = result.deck.splitlines()
+    assert section_line in lines
+    assert element_line in lines
 
 
 def test_spatial_beam_nlgeom_uses_nonlinear_orientation_and_flag() -> None:

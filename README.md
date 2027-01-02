@@ -110,7 +110,12 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   their area from `ElementGeometry1D.TrussArea`; beams read `Rectangular` or `Circular` sections
   from `ElementGeometry1D`, which the catalog emits as the matching `*2D`/`*3D` section command.
   Spatial beams derive their orientation from `ElementRotation1D`; `Pipe`, `Elliptical`, and `Box`
-  sections are reported as unsupported rather than approximated.
+  sections are reported as unsupported rather than approximated. In geometrically nonlinear
+  analyses, trusses accept `update_area` (constant-volume area tracking) and `log_strain`
+  options, and `T2D2` accepts a positive flexural `rigidity` for its Euler buckling check
+  (`truss.t2d2.rigidity`, default `-1` disables it). Beams accept the number of along-length
+  integration points as `beam.b21.int_pt`/`beam.b31.int_pt` (default `6`, independent of the
+  section's cross-section integration-point count).
 
 ## Materials
 

@@ -1,11 +1,9 @@
 # suanPan–FreeCAD
 
-A modular solver integration between FreeCAD FEM and the [suanPan](https://github.com/TLCFEM/suanPan)
-finite-element application.
-
-The plugin translates a FreeCAD analysis into a deterministic suanPan input deck, runs the solver,
-reads its standard VTK XML multiblock result export, maps the exported point data back to the
-FreeCAD mesh, and publishes native FreeCAD FEM result objects.
+This FreeCAD FEM addon compiles an analysis into a deterministic
+[suanPan](https://github.com/TLCFEM/suanPan) input deck, runs the solver and publishes native
+FreeCAD results. Static and dynamic analyses use VTK multiblock snapshots. Frequency analyses
+use the HDF5 modal recorder.
 
 ## Requirements
 
@@ -40,9 +38,8 @@ The suanPan executable is looked up in this order:
 When **suanPan → Run suanPan analysis** finds no usable executable, it prompts for one and stores
 the selection on the solver object (or in the preference when the analysis has no solver object).
 
-The executable is probed before every run. A build without VTK support is rejected, because the
-result contract requires suanPan's VTK XML multiblock export. **suanPan → Check suanPan
-installation** runs a one-element deck and verifies that the resulting VTM dataset is readable.
+The plugin checks for a VTK-enabled executable before every run, including frequency analyses.
+**suanPan → Check suanPan installation** runs a one-element deck and reads its VTM dataset.
 
 ## Supported elements and formulations
 
@@ -230,21 +227,17 @@ resolved. The compiled manifest records the step kind, period, and the resolved 
 
 ### Frequency analysis
 
-Set `AnalysisType` to `frequency` to run an eigen (modal) analysis. `EigenModeCount` and
-`EigenModeType` map to the `step frequency <tag> <num_mode> [S|L]` command, and the solver stores
-the requested mode count and target in the compiled manifest. A frequency analysis needs a mass
-matrix, so every material must define a positive `Density`; a missing or non-positive density is
-reported as a diagnostic instead of silently producing zero modes. The step-time, load-step, and
-convergence controls are not used, but only the matrix storage switches are emitted.
+Set `AnalysisType` to `frequency` and give every material a positive `Density`.
+`EigenModeCount` and `EigenModeType` set the count and target in
+`step frequency <tag> <num_mode> [S|L]`. The manifest records both settings. Only matrix
+storage controls apply to this step.
 
-suanPan's `Modal` recorder writes `R1-Modal.h5` into the run directory. The plugin reads that HDF5
-file with a self-contained parser, so no `h5py` or system HDF5 library is required. One native
-`Fem::FemResultObjectPython` is published per mode, sharing a single result mesh; each object
-stores its one-based `Eigenmode`, its `EigenmodeFrequency` in Hz, and the mode shape as
-displacement. Mode shapes are normalized by modal mass, so their absolute magnitude is arbitrary
-and only the deformed shape is meaningful; `U` output is always recorded and stress/strain
-fields are not produced by an eigen analysis. Detached import of a completed eigen run recreates
-the same per-mode result objects.
+The plugin reads `R1-Modal.h5` without `h5py` or a system HDF5 library. Each mode gets a
+`Fem::FemResultObjectPython` with its one-based `Eigenmode`, `EigenmodeFrequency` in Hz and
+displacement field. All modes share one result mesh. The displacements describe a
+mass-normalized mode shape, so their magnitude does not predict physical deflection.
+Frequency analyses produce no stress or strain fields. Detached import recreates the same
+per-mode results.
 
 ### Dynamic analysis
 
@@ -312,13 +305,13 @@ and the dialog without adapter changes.
 
 #### Multipoint constraints
 
-The initial generic constraint is the multipoint constraint (`mpc`), which lowers to suanPan's
+A multipoint constraint (`mpc`) relates nodal degrees of freedom through the solver command
 
 ```text
 mpc <tag> <amplitude> <magnitude> <node> <dof> <weight> [<node> <dof> <weight> ...]
 ```
 
-command. It enforces the linear relation
+It enforces
 `sum(weight_i * u[node_i, dof_i]) = magnitude * amplitude_value` between two or more nodal
 degrees of freedom on existing nodes with active DOFs. The right-hand-side `magnitude` defaults
 to zero, and `amplitude` defaults to suanPan's ramp (`amplitude 0`) unless a tabular amplitude is
@@ -326,7 +319,8 @@ enabled. The host `Entries` rows accept comma-separated or whitespace-separated 
 fields accept canonical names (`UX`, `UY`, `UZ`, `ROTX`, `ROTY`, `ROTZ`), solver tokens (`1`-`6`),
 and common aliases such as `U1`-`U6` or `UR1`-`UR3`. Nodes must exist in the mesh, the DOF must be
 active on that node for its formulation, weights must be finite and nonzero, and a node/DOF pair
-may appear only once in a constraint. Generic constraints are emitted after supports and before
+may appear only once in a constraint. The editor keeps malformed rows visible for correction.
+Generic constraints are emitted after supports and before
 loads. Native FreeCAD `Fem::ConstraintPython` objects such as `Fem::ConstraintTie` are not treated
 as generic suanPan constraints.
 
@@ -545,7 +539,8 @@ run-<timestamp>/
   model.supan      deterministic input deck
   manifest.json    identity, unit, mapping, output, and completion records
   solver.log       complete terminal output
-  results/         VTM snapshots and referenced VTU leaf datasets
+  results/         VTM snapshots and VTU grids for static and dynamic runs
+  R1-Modal.h5      mode shapes and frequencies for frequency runs
 ```
 
 A successful process exit with all expected files moves the manifest to `collecting`.
@@ -580,11 +575,10 @@ imported = import_run_directory(document, analysis, "/path/to/run-directory")
 
 ## Architecture
 
-The [architecture audit](docs/architecture-audit.md) covers compiler performance, FreeCAD entry points, and remaining coupling.
+The compiler and result algorithms operate on immutable snapshots. Host adapters handle
+FreeCAD objects and unit conversion. The application coordinates execution and publication.
 
-The package is split into the following layers.
-
-| Layer | Responsibility | May import |
+| Layer | Responsibility | Main dependencies |
 | --- | --- | --- |
 | `suanpan_fem.framework` | immutable models, compilation, validation, result algorithms | standard library |
 | `suanpan_fem.catalog` | solver capability declarations | `framework` |
@@ -593,15 +587,12 @@ The package is split into the following layers.
 | `suanpan_fem.adapters.vtk` | VTK readers and normalization | `framework`, VTK |
 | `suanpan_fem.adapters.hdf5` | modal recorder decoding | `framework`, catalog types |
 | `suanpan_fem.application` | use-case orchestration, workspaces, process lifecycle | all of the above |
-| `suanpan_fem.gui` | workbench, commands, status panel | `application`, FreeCAD GUI |
+| `suanpan_fem.gui` | workbench, commands, status panel | `application`, FreeCAD adapters, catalog, framework, FreeCAD GUI |
 
-`framework` and `catalog` never import FreeCAD, Qt, or VTK. Extraction captures every value needed
-for a run in an immutable snapshot, so compilation, execution, mapping, and validation are
-FreeCAD-free and directly testable.
-
-The GUI and FreeCAD solver tasks both call `application.freecad.compile_live_run` to configure
-the backend, result readers and live publisher. Existing scripts can still import the public
-run functions from `adapters.freecad.hostrun`.
+The framework uses catalog types only for annotations. Both layers run without FreeCAD, Qt or
+VTK. The GUI and FreeCAD solver tasks call `application.freecad.compile_live_run` to configure
+the backend, readers and live publisher. Existing scripts can import the run functions from
+`adapters.freecad.hostrun`.
 
 ### Units and conventions
 
@@ -654,14 +645,12 @@ SUANPAN_EXECUTABLE=/path/to/suanPan \
 pytest tests/test_host_integration.py
 ```
 
-The FreeCAD adapter tests verify solver properties, shell and membrane extraction, plane-type
-injection, legacy face-mesh fallback, quadratic mesh extraction, line/truss/beam section and
-orientation extraction, model-input export to file and folder destinations, and
-quadratic/shell/line result publication; they need only `freecadcmd`:
+The FreeCAD adapter tests cover solver properties, dialogs, extraction, input export and
+result publication. Use Qt’s offscreen platform on machines without a display.
 
 ```bash
-SUANPAN_FREECADCMD=/path/to/freecadcmd \
-pytest tests/test_host_adapters.py
+QT_QPA_PLATFORM=offscreen SUANPAN_FREECADCMD=/path/to/freecadcmd \
+python -m pytest tests/test_host_adapters.py
 ```
 
 Solver-backed regression tests exercise the advertised elements, fields, and `nlgeom` variants for

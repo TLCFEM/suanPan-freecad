@@ -20,17 +20,19 @@ def recover(
     catalog: CapabilityCatalog,
 ) -> RecoveredResult:
     """Validate mapped fields against their declarations and package a recovered result."""
-    bag = DiagnosticBag()
-    bag.extend(mapped.diagnostics)
+    bag = DiagnosticBag(mapped.diagnostics)
+    formulations = {
+        cell["formulation"] for cell in manifest.get("cells", ()) if "formulation" in cell
+    }
     fields: dict[str, RecoveredField] = {}
     for key, field in mapped.fields.items():
-        declaration = catalog.outputs.get(key)
-        if declaration is None:
+        if key not in catalog.outputs:
             bag.error(
                 "recover.output.unknown",
                 f"mapped field {key!r} has no catalog declaration",
             )
             continue
+        declaration = catalog.output(key, formulations)
         values: dict[str, tuple[float, ...]] = {}
         for identity, item in field.values.items():
             if item.value is None and item.block_values:
@@ -59,7 +61,8 @@ def recover(
             values=values,
             grouping=field.grouping,
             recovery=field.recovery,
-            dimension=str(declaration.dimension),
+            dimension=str(declaration.dimension) if declaration.dimension is not None else "mixed",
+            component_units=declaration.component_units,
             frame=declaration.frame,
             block_values={
                 node: item.block_values for node, item in field.values.items() if item.block_values

@@ -2106,3 +2106,13 @@ def test_elastic_rejects_damage_and_plastic_fields(token):
 def test_static_analysis_rejects_dynamic_outputs(token):
     with pytest.raises(DiagnosticError, match="dynamic"):
         compile_snapshot(hexa8_snapshot(outputs=(token,)), CATALOG)
+
+
+@pytest.mark.parametrize(("dimension", "count"), [(2, 2), (3, 21)])
+def test_beam_rejects_counts_clamped_by_solver(dimension, count):
+    snapshot = line_snapshot(behavior="beam", analysis_dimension=dimension)
+    parameters = {f"beam.b{dimension}1": {"int_pt": count}}
+    analysis = replace(snapshot.analysis, element_parameters=parameters)
+    with pytest.raises(DiagnosticError) as info:
+        compile_snapshot(replace(snapshot, analysis=analysis), CATALOG)
+    assert "resolve.element_parameters.value" in {item.code for item in info.value.diagnostics}

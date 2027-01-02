@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..framework.units import DIMENSIONLESS, LENGTH, PRESSURE, TIME, Dimension
 
@@ -46,7 +46,7 @@ class OutputDefinition:
     storage_components: int
     components: tuple[str, ...]
     source_component_indices: tuple[int, ...]
-    dimension: Dimension
+    dimension: Dimension | None
     frame: str
     recovery: str
     supported_kinematics: tuple[str, ...]
@@ -57,6 +57,7 @@ class OutputDefinition:
     requires_continuity: bool = False
     material_laws: tuple[str, ...] = ()
     analysis_kinds: tuple[str, ...] = ()
+    component_units: tuple[str, ...] = ()
 
     def result_contract(self) -> dict[str, object]:
         """Describe the stored and recovered components shared by export and import."""
@@ -69,7 +70,8 @@ class OutputDefinition:
             "storage_components": self.storage_components,
             "source_component_indices": list(self.source_component_indices),
             "frame": self.frame,
-            "dimension": str(self.dimension),
+            "dimension": str(self.dimension) if self.dimension is not None else "mixed",
+            **({"component_units": list(self.component_units)} if self.component_units else {}),
             "recovery": self.recovery,
             "requires_continuity": self.requires_continuity,
         }
@@ -156,13 +158,13 @@ OUTPUT_GROUPS = {
         _motion("A", "Nodal acceleration (dynamic)", LENGTH / TIME**2),
     ),
     "Stress": (
-        _material("S", "Stress tensor", PRESSURE, tensor=True),
+        _material("S", "Stress tensor or local member forces/stress", PRESSURE, tensor=True),
         _material("SP", "Principal stresses", PRESSURE, principal=True),
         _material("MISES", "Von Mises stress", PRESSURE),
         _material("HYDRO", "Mean normal stress", PRESSURE),
     ),
     "Total strain": (
-        _material("E", "Total strain tensor", tensor=True),
+        _material("E", "Total strain tensor or local member deformation", tensor=True),
         _material("EP", "Principal total strains", principal=True),
         _material("EEQ", "Equivalent total strain"),
     ),
@@ -196,3 +198,44 @@ SCALAR_OUTPUTS = tuple(
 ADAPTIVE_GROUPING_OUTPUTS = tuple(
     key for key, field in OUTPUT_DEFINITIONS.items() if field.adaptive_grouping
 )
+
+
+def local_outputs(family: str, dimension: int) -> dict[str, OutputDefinition]:
+    """Keep local material and section records separate at shared nodes."""
+    if family == "shell":
+        components = {
+            key: (OUTPUT_DEFINITIONS[key].components, (unit,) * 6)
+            for key, unit in (("S", "Pa"), ("E", "1"))
+        }
+    elif family == "beam":
+        # Section::record returns resistance and deformation, in B21/B31 section order.
+        components = {
+            "S": (
+                ("AxialForce", "MomentZ", "MomentY")[:dimension],
+                ("N", "N m", "N m")[:dimension],
+            ),
+            "E": (
+                ("AxialStrain", "CurvatureZ", "CurvatureY")[:dimension],
+                ("1", "1/m", "1/m")[:dimension],
+            ),
+        }
+    elif family == "truss":
+        components = {"S": (("AxialStress",), ("Pa",)), "E": (("AxialStrain",), ("1",))}
+    else:
+        raise ValueError(f"unknown local output family {family!r}")
+    return {
+        key: replace(
+            OUTPUT_DEFINITIONS[key],
+            components=names,
+            source_component_indices=OUTPUT_DEFINITIONS[key].source_component_indices[: len(names)],
+            dimension=None if family == "beam" else OUTPUT_DEFINITIONS[key].dimension,
+            component_units=units,
+            grouping=OutputGrouping.ELEMENT,
+            adaptive_grouping=False,
+            frame="shell" if family == "shell" else "member",
+            recovery="element_node",
+            supported_kinematics=(family,),
+            description=", ".join(names),
+        )
+        for key, (names, units) in components.items()
+    }

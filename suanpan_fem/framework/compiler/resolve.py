@@ -672,5 +672,11 @@ def _resolve_outputs(
             else:
                 bag.warning("resolve.output.unsupported", message)
             continue
+        try:
+            catalog.output(request.key, contributing)
+        except ValueError as error:
+            report = bag.error if request.required else bag.warning
+            report("resolve.output.unsupported", str(error))
+            continue
         supported.append(request)
     return tuple(supported)

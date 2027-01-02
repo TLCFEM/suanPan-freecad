@@ -30,6 +30,8 @@ _OPTION_LABELS = {
 
 def _option_label(declaration: FieldDefinition) -> str:
     """Return a readable form label for an element option field."""
+    if declaration.key == "reduced_scheme" and declaration.choices:
+        return "Integration scheme"
     return _OPTION_LABELS.get(declaration.key, declaration.key.replace("_", " ").capitalize())
 
 
@@ -125,7 +127,13 @@ class ElementOptionsWidget(QtWidgets.QWidget):
             editors: dict[str, QtWidgets.QWidget] = {}
             for declaration in definition.option_fields:
                 editor = self._make_editor(declaration)
-                editor.setToolTip(_option_tooltip(declaration))
+                if declaration.key in definition.selector_defaults and isinstance(
+                    editor, ChoiceEditor
+                ):
+                    editor.insertItem(0, "Automatic", None)
+                    editor.setToolTip(declaration.doc)
+                else:
+                    editor.setToolTip(_option_tooltip(declaration))
                 editors[declaration.key] = editor
                 page_form.addRow(_option_label(declaration), editor)
             self._editors[definition.key] = editors
@@ -149,6 +157,9 @@ class ElementOptionsWidget(QtWidgets.QWidget):
         definition = FORMULATIONS[formulation_key]
         for declaration in definition.option_fields:
             editor = self._editors[formulation_key][declaration.key]
+            if declaration.key in definition.selector_defaults and isinstance(editor, ChoiceEditor):
+                editor.setCurrentIndex(0)
+                continue
             value = declaration.default if declaration.default is not REQUIRED else None
             self._set_editor_value(editor, declaration, value)
 
@@ -254,7 +265,10 @@ class ElementOptionsWidget(QtWidgets.QWidget):
             editors = self._editors[definition.key]
             for declaration in definition.option_fields:
                 value = self._editor_value(editors[declaration.key], declaration)
-                if value == declaration.default:
+                if declaration.key in definition.selector_defaults:
+                    if value is None:
+                        continue
+                elif value == declaration.default:
                     continue
                 values[f"{definition.key}.{declaration.key}"] = _format_option_value(value)
         return values

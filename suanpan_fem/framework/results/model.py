@@ -148,6 +148,7 @@ class RecoveredField:
     dimension: str = ""
     frame: str = "global"
     block_values: Mapping[str, Mapping[str, tuple[float, ...]]] = field(default_factory=dict)
+    component_units: tuple[str, ...] = ()
 
     @property
     def discontinuous(self) -> bool:

@@ -7,8 +7,9 @@ from dataclasses import dataclass, field
 
 from ..framework.fields import REQUIRED, CommandDefinition, FieldDefinition, ValueType
 from ..framework.units import AREA, LENGTH, Quantity
+from .commands import integration_points
 from .materials import CONTINUUM_MECHANICS
-from .outputs import DYNAMIC_OUTPUTS, MATERIAL_OUTPUTS
+from .outputs import DYNAMIC_OUTPUTS, MATERIAL_OUTPUTS, OutputDefinition, local_outputs
 
 __all__ = [
     "ALLMAN",
@@ -84,6 +85,7 @@ class FormulationDefinition:
     command: CommandDefinition
     traits: FormulationTraits
     description: str = ""
+    output_overrides: Mapping[str, OutputDefinition] = field(default_factory=dict)
     selector_fields: tuple[FieldDefinition, ...] = ()
     selector_defaults: Mapping[str, Mapping[object, object]] = field(default_factory=dict)
     command_variants: Mapping[object, CommandDefinition] = field(default_factory=dict)
@@ -217,7 +219,7 @@ def _element_command(
     if reduced_scheme:
         fields.append(_flag_field("reduced_scheme", reduced_default))
     if num_ip:
-        fields.append(FieldDefinition("num_ip", ValueType.INTEGER, required=False, default=3))
+        fields.append(integration_points("num_ip", 3, 2))
     if nlgeom:
         fields.append(_flag_field("nlgeom", False))
     if penalty:
@@ -351,6 +353,7 @@ def _shell(
         key=key,
         command=command,
         description=description,
+        output_overrides=local_outputs("shell", 3),
         traits=FormulationTraits(
             topology_key=topology_key,
             kinematic_family="shell",
@@ -433,7 +436,7 @@ def _beam_command(key: str, token: str, *, orientation: bool) -> CommandDefiniti
     ]
     if orientation:
         fields.append(FieldDefinition("orientation", ValueType.INTEGER))
-    fields.append(FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6))
+    fields.append(integration_points("int_pt", 6, 3))
     fields.append(_flag_field("nonlinear", False))
     return _line_element_command(key, token, tuple(fields))
 
@@ -450,6 +453,7 @@ def _truss(
         key=key,
         command=command,
         description=description,
+        output_overrides=local_outputs("truss", dimension),
         traits=FormulationTraits(
             topology_key="line2",
             kinematic_family="truss",
@@ -478,6 +482,7 @@ def _beam(
         key=key,
         command=command,
         description=description,
+        output_overrides=local_outputs("beam", dimension),
         traits=FormulationTraits(
             topology_key="line2",
             kinematic_family="beam",
@@ -617,7 +622,7 @@ GCMQ = _drilling_membrane(
             required=False,
             default="G",
             choices=_GCMQ_SCHEMES,
-            doc="Integration scheme: I for Irons, G for Gauss, or L for Lobatto",
+            doc="I for Irons, G for Gauss, L for Lobatto. Automatic uses G, or I if simplified.",
         ),
     ),
     selector_defaults={"int_scheme": {True: "I"}},

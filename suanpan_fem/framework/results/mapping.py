@@ -133,7 +133,21 @@ def map_datasets(
                     f"{key!r} incompatible with material laws {sorted(laws)}",
                 )
                 continue
+        try:
+            output = catalog.output(key, formulations)
+        except ValueError as error:
+            bag.error("map.output.unsupported", str(error))
+            continue
         contract = output.result_contract()
+        if output.component_units and (
+            declaration.get("component_units") != contract["component_units"]
+            or declaration.get("grouping") != output.grouping
+        ):
+            bag.error(
+                "map.output.contract",
+                f"invalid local units or grouping for {key!r}, rerun the analysis",
+            )
+            continue
         indices = declaration.get("source_component_indices")
         if (
             indices != contract["source_component_indices"]
@@ -188,6 +202,7 @@ def map_datasets(
 class _DatasetMap:
     block_points: Mapping[str, tuple[_NodeEntry, ...]]
     expected_nodes: frozenset[str]
+    block_elements: Mapping[str, str]
 
 
 def _map_field(
@@ -230,6 +245,7 @@ def _map_field(
                 f"{len(field.values)} tuples but the block has {len(entries)} points",
             )
             continue
+        source = mapping.block_elements.get(block.block_id, block.block_id)
         for entry, raw in zip(entries, field.values, strict=True):
             if not entry.framework_id:
                 continue
@@ -240,7 +256,7 @@ def _map_field(
             if not all(math.isfinite(value) for value in recovered):
                 bag.error("map.output.nonfinite", f"non-finite result for {key!r}")
                 break
-            values.setdefault(entry.framework_id, []).append((recovered, block.block_id))
+            values.setdefault(entry.framework_id, []).append((recovered, source))
     missing = mapping.expected_nodes - values.keys()
     if missing:
         bag.error(
@@ -257,12 +273,13 @@ def _map_field(
             continue
         merged = candidates[0][0]
         if any(not _values_close(merged, value) for value, _ in candidates[1:]):
-            conflicts += 1
+            if grouping != "element":
+                conflicts += 1
             merged = None
         collected[framework_id] = MappedValue(
             value=merged,
             blocks=tuple(by_block),
-            block_values=by_block if len(by_block) > 1 else {},
+            block_values=by_block if grouping == "element" or len(by_block) > 1 else {},
         )
     if conflicts:
         report = bag.error if output.requires_continuity else bag.warning
@@ -346,6 +363,8 @@ def _map_dataset(
                     f"source cell {source.framework_id!r} appears in more than one block",
                 )
                 continue
+            if grouping == "element" and len(entries) != len(source.connectivity):
+                bag.error("map.grouping.element", f"unexpected points in block {block.block_id!r}")
             mapped_cells.add(source.framework_id)
             block_cells.setdefault(block.block_id, []).append(source)
             for tag in tags:
@@ -359,6 +378,9 @@ def _map_dataset(
     _validate_grouping(dataset.path, grouping, block_cells, bag)
     return _DatasetMap(
         block_points=block_points,
+        block_elements={block: cells[0].framework_id for block, cells in block_cells.items()}
+        if grouping == "element"
+        else {},
         expected_nodes=frozenset(node for node in expected_nodes if node),
     )
 
@@ -448,6 +470,10 @@ def _validate_mesh(
             or not tags.issuperset(cell.connectivity)
         ):
             raise ValueError(f"invalid connectivity for source cell {cell.framework_id!r}")
+        if cell.formulation is None and (
+            "manifest_schema_version" in manifest or topology.domain_dimension == 1
+        ):
+            raise ValueError(f"missing formulation for source cell {cell.framework_id!r}")
         if cell.formulation is not None:
             traits = catalog.formulations[cell.formulation].traits
             if traits.topology_key != cell.topology:

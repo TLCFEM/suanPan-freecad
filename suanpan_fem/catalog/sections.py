@@ -103,65 +103,28 @@ TRUSS_AREA = SectionDefinition(
     description="Truss cross-sectional area",
 )
 
-RECTANGLE_2D = SectionDefinition(
-    key="rectangle_2d",
-    parameters=(
-        FieldDefinition("width", ValueType.QUANTITY, LENGTH, validators=(positive,)),
-        FieldDefinition("height", ValueType.QUANTITY, LENGTH, validators=(positive,)),
-        FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6),
-        FieldDefinition("eccentricity", ValueType.REAL, required=False, default=0.0),
-    ),
-    default_parameters={"int_pt": 6, "eccentricity": 0.0},
-    compatible_families=("beam",),
-    description="Rectangular planar beam section",
-    command=SECTION_RECTANGLE2D,
-    material_reference="material",
-)
 
-CIRCLE_2D = SectionDefinition(
-    key="circle_2d",
-    parameters=(
-        FieldDefinition("radius", ValueType.QUANTITY, LENGTH, validators=(positive,)),
-        FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6),
-        FieldDefinition("eccentricity", ValueType.REAL, required=False, default=0.0),
-    ),
-    default_parameters={"int_pt": 6, "eccentricity": 0.0},
-    compatible_families=("beam",),
-    description="Circular planar beam section",
-    command=SECTION_CIRCLE2D,
-    material_reference="material",
-)
+def _beam_section(key: str, description: str, command: CommandDefinition) -> SectionDefinition:
+    """Expose the solver's section fields except for allocated tags."""
+    parameters = tuple(item for item in command.fields if item.key not in {"tag", "material"})
+    return SectionDefinition(
+        key=key,
+        parameters=parameters,
+        default_parameters={item.key: item.default for item in parameters if not item.required},
+        compatible_families=("beam",),
+        description=description,
+        command=command,
+        material_reference="material",
+    )
 
-RECTANGLE_3D = SectionDefinition(
-    key="rectangle_3d",
-    parameters=(
-        FieldDefinition("width", ValueType.QUANTITY, LENGTH, validators=(positive,)),
-        FieldDefinition("height", ValueType.QUANTITY, LENGTH, validators=(positive,)),
-        FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6),
-        FieldDefinition("eccentricity_a", ValueType.REAL, required=False, default=0.0),
-        FieldDefinition("eccentricity_b", ValueType.REAL, required=False, default=0.0),
-    ),
-    default_parameters={"int_pt": 6, "eccentricity_a": 0.0, "eccentricity_b": 0.0},
-    compatible_families=("beam",),
-    description="Rectangular spatial beam section",
-    command=SECTION_RECTANGLE3D,
-    material_reference="material",
-)
 
-CIRCLE_3D = SectionDefinition(
-    key="circle_3d",
-    parameters=(
-        FieldDefinition("radius", ValueType.QUANTITY, LENGTH, validators=(positive,)),
-        FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6),
-        FieldDefinition("eccentricity_y", ValueType.REAL, required=False, default=0.0),
-        FieldDefinition("eccentricity_z", ValueType.REAL, required=False, default=0.0),
-    ),
-    default_parameters={"int_pt": 6, "eccentricity_y": 0.0, "eccentricity_z": 0.0},
-    compatible_families=("beam",),
-    description="Circular spatial beam section",
-    command=SECTION_CIRCLE3D,
-    material_reference="material",
+RECTANGLE_2D = _beam_section("rectangle_2d", "Rectangular planar beam section", SECTION_RECTANGLE2D)
+CIRCLE_2D = _beam_section("circle_2d", "Circular planar beam section", SECTION_CIRCLE2D)
+RECTANGLE_3D = _beam_section(
+    "rectangle_3d", "Rectangular spatial beam section", SECTION_RECTANGLE3D
 )
+CIRCLE_3D = _beam_section("circle_3d", "Circular spatial beam section", SECTION_CIRCLE3D)
+
 
 SECTIONS: dict[str, SectionDefinition] = {
     section.key: section

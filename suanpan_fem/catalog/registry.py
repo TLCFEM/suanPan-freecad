@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from itertools import product
 
@@ -142,9 +142,15 @@ class CapabilityCatalog:
         """Return an analysis declaration."""
         return self.analyses[key]
 
-    def output(self, key: str) -> OutputDefinition:
-        """Return an output declaration."""
-        return self.outputs[key]
+    def output(self, key: str, formulations: Iterable[str] = ()) -> OutputDefinition:
+        """Resolve a single compatible record layout for a solver output token."""
+        default = self.outputs[key]
+        layouts = {
+            self.formulation(name).output_overrides.get(key, default) for name in formulations
+        }
+        if len(layouts) > 1:
+            raise ValueError(f"output {key!r} mixes incompatible result layouts")
+        return next(iter(layouts), default)
 
     def command(self, key: str) -> CommandDefinition:
         """Return a standalone command declaration."""
@@ -828,7 +834,22 @@ class CapabilityCatalog:
 
     def _validate_outputs(self, bag: DiagnosticBag) -> None:
         kinds = {analysis.kind for analysis in self.analyses.values()}
-        for key, output in self.outputs.items():
+        declarations = list(self.outputs.items())
+        for formulation in self.formulations.values():
+            for key, override in formulation.output_overrides.items():
+                if key not in self.outputs or key not in formulation.traits.output_capabilities:
+                    bag.error(
+                        "catalog.output.override",
+                        f"unsupported override {key!r} on {formulation.key}",
+                    )
+                declarations.append((key, override))
+        for key, output in declarations:
+            if output.recovery == "element_node" and (
+                len(output.component_units) != len(output.components)
+                or output.grouping != "element"
+                or output.adaptive_grouping
+            ):
+                bag.error("catalog.output.local", f"invalid local record for {key!r}")
             for kind in output.analysis_kinds:
                 if kind not in kinds:
                     bag.error(
@@ -901,6 +922,8 @@ class CapabilityCatalog:
             )
         for key in sorted(self.formulations):
             traits = self.formulations[key].traits
+            for _, output in sorted(self.formulations[key].output_overrides.items()):
+                digest.update(f"{key}|{output.result_contract()}|{output.grouping}\n".encode())
             digest.update(
                 (
                     f"F|{key}|{traits.topology_key}|{traits.kinematic_family}|"

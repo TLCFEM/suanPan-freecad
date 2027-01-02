@@ -165,9 +165,10 @@ def build_manifest(
         for constraint in constraints
     ]
 
+    formulations = {cell.formulation_key for cell in model.cells}
     output_entries = [
         {
-            **catalog.output(output.key).result_contract(),
+            **catalog.output(output.key, formulations).result_contract(),
             "grouping": output.grouping,
             "relative_path": output.relative_path,
         }

@@ -1507,6 +1507,12 @@ def test_shell_formulations_export_displacement_stress_and_strain(
     assert outcome.recovered is not None
     fields = outcome.recovered.fields
     assert set(fields) == {"U", "S", "E"}
+    for key in ("S", "E"):
+        assert fields[key].frame == "shell"
+        assert fields[key].grouping == "element"
+        assert set(fields[key].block_values["2"]) == (
+            {"1", "3", "4"} if topology == "tria3" else {"1", "2"}
+        )
     for node in ("3", "6"):
         assert fields["U"].values[node][0] == pytest.approx(0.001, rel=1.0e-6)
     for node in ("1", "4"):
@@ -1521,6 +1527,7 @@ def _line_snapshot(
     dimension: int,
     *,
     nlgeom: bool = False,
+    tip_dof: str = "UX",
 ) -> DocumentSnapshot:
     coordinates = {"1": (0.0, 0.0, 0.0), "2": (1.0, 0.0, 0.0)}
     mesh = MeshSnapshot(
@@ -1562,14 +1569,14 @@ def _line_snapshot(
             "guide",
             "dirichlet",
             ("2",),
-            tuple((dof, 0.0) for dof in active if dof != "UX"),
+            tuple((dof, 0.0) for dof in active if dof != tip_dof),
             active,
         ),
         _support(
             "tip",
             "prescribed_displacement",
             ("2",),
-            (("UX", 0.001),),
+            ((tip_dof, 0.001),),
             active,
         ),
     )
@@ -1615,7 +1622,7 @@ def _line_snapshot(
         ("beam", 3, "beam.b31"),
     ],
 )
-def test_line_formulations_export_displacement_stress_and_strain(
+def test_line_formulations_export_displacement_and_local_member_records(
     tmp_path: Path, behavior: str, dimension: int, formulation: str
 ) -> None:
     outcome = _run(_line_snapshot(behavior, dimension), tmp_path)
@@ -1625,8 +1632,41 @@ def test_line_formulations_export_displacement_stress_and_strain(
     assert set(fields) == {"U", "S", "E"}
     assert fields["U"].values["1"][0] == pytest.approx(0.0, abs=1.0e-12)
     assert fields["U"].values["2"][0] == pytest.approx(0.001, rel=1.0e-6)
-    assert max(abs(value[0]) for value in fields["S"].values.values()) > 1.0e4
-    assert max(abs(value[0]) for value in fields["E"].values.values()) > 1.0e-5
+    stress, strain = fields["S"], fields["E"]
+    assert stress.frame == strain.frame == "member"
+    assert stress.grouping == strain.grouping == "element"
+    if behavior == "beam":
+        assert stress.components == ("AxialForce", "MomentZ", "MomentY")[:dimension]
+        assert strain.components == ("AxialStrain", "CurvatureZ", "CurvatureY")[:dimension]
+        assert stress.component_units == ("N", "N m", "N m")[:dimension]
+        assert strain.component_units == ("1", "1/m", "1/m")[:dimension]
+        expected = 210e9 * 0.001 * 0.02 * 0.03
+    else:
+        assert stress.components == ("AxialStress",)
+        assert stress.component_units == ("Pa",)
+        expected = 210e9 * 0.001
+    for node in ("1", "2"):
+        assert stress.block_values[node]["1"][0] == pytest.approx(expected)
+        assert strain.block_values[node]["1"][0] == pytest.approx(0.001)
+
+
+@pytest.mark.parametrize(
+    ("dimension", "tip_dof", "axis", "curvature", "inertia"),
+    [
+        (2, "UY", "Z", 0.006, 0.02 * 0.03**3 / 12),
+        (3, "UY", "Z", 0.006, 0.02 * 0.03**3 / 12),
+        (3, "UZ", "Y", -0.006, 0.03 * 0.02**3 / 12),
+    ],
+)
+def test_guided_beam_bending(tmp_path, dimension, tip_dof, axis, curvature, inertia):
+    # A 1 m beam with fixed end rotations has opposite end curvatures of magnitude 6δ/L².
+    snapshot = _line_snapshot("beam", dimension, tip_dof=tip_dof)
+    fields = _run(snapshot, tmp_path).recovered.fields
+    moment_index = fields["S"].components.index(f"Moment{axis}")
+    curvature_index = fields["E"].components.index(f"Curvature{axis}")
+    for node, value in (("1", curvature), ("2", -curvature)):
+        assert fields["E"].values[node][curvature_index] == pytest.approx(value)
+        assert fields["S"].values[node][moment_index] == pytest.approx(210e9 * inertia * value)
 
 
 def test_spatial_beam_nlgeom_reports_line_results(tmp_path: Path) -> None:

@@ -1341,9 +1341,10 @@ def _emit_output_commands(
     export_command = catalog.command("output.plot_save")
     material_ids = {cell.material_id for cell in model.cells}
     adaptive_grouping = "shared" if len(material_ids) <= 1 else "material"
+    formulations = {cell.formulation_key for cell in model.cells}
     outputs: list[CompiledOutput] = []
     for request in model.outputs:
-        output = catalog.output(request.key)
+        output = catalog.output(request.key, formulations)
         grouping = adaptive_grouping if output.adaptive_grouping else output.grouping
         relative_path = f"results/{output.solver_token}.vtm"
         values: dict[str, object] = {

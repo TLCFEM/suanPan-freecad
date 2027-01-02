@@ -81,7 +81,7 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   enabling `nlgeom` with them is rejected with a diagnostic rather than silently ignored.
 - **Output fields.** In **Execution and output**, check the fields to record at the final
   step. The solver stores the selected tokens in `Output` (default `U,S`). FreeCAD requires
-  displacement `U`. All formulations support stress `S` and total strain `E`. See
+  displacement `U`. The meaning of `S` and `E` depends on the element family. See
   [record fields](#record-fields) for the full selection. Frequency analyses
   use modal output and disable the table.
 - **Alternative membranes.** `Allman`, `GCMQ`, `GQ12`, `PS`, and `QE2` are available as
@@ -96,16 +96,16 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   `membrane.gcmq.simplified` (default off) to select the simplified `SGCMQ` formulation, which
   emits its `SGCMQI`, `SGCMQG`, or `SGCMQL` token with integration scheme default `I` and accepts
   an optional objective length as `membrane.gcmq.objective_length` (default `-1`, automatic). In
-  full mode the plain `GCMQ` command takes the integration scheme as an optional trailing
-  argument, while an explicit objective length selects the matching `GCMQI`, `GCMQG`, or `GCMQL`
-  form. These elements do not support pressure loads.
+  the editor, **Automatic** follows the formulation default. An explicit scheme stays selected
+  when switching formulations. In full mode, `GCMQ` takes the scheme as an optional trailing
+  argument. An explicit objective length selects `GCMQI`, `GCMQG` or `GCMQL`. These elements do not support pressure loads.
 - **Solids.** `C3D8` accepts an integration scheme as `solid.c3d8.reduced_scheme` (`G` full
-  8-point Gauss, default; `I` Irons; or `R` reduced with hourglass control) and an hourglass
-  penalty multiplier as `solid.c3d8.penalty` (default `1`). `C3D20` uses full integration by
+  8-point Gauss by default, `I` Irons or `R` reduced). Both `I` and `R` use the hourglass
+  penalty multiplier `solid.c3d8.penalty` (default `1`). `C3D20` uses full integration by
   default and accepts reduced integration through `solid.c3d20.reduced_scheme`.
 - **Shells.** `DKTS3`, `S4`, and `SGCMS` take their thickness from the assigned shell-thickness
   section and support linear and geometrically nonlinear kinematics. `DKTS3` also accepts the
-  through-thickness integration-point count as `shell.dkts3.num_ip` (default `3`).
+  through-thickness integration-point count as `shell.dkts3.num_ip` (2–20, default `3`).
 - **2D materials.** Membrane and shell formulations use suanPan's 2D material interface. The
   catalog compiles a 3D material model and wraps it with suanPan's `PlaneStress` or `PlaneStrain`
   material according to the model space (`plane stress` is `plane_type = 0`, `plane strain` is
@@ -118,8 +118,9 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   analyses, trusses accept `update_area` (constant-volume area tracking) and `log_strain`
   options, and `T2D2` accepts a positive flexural `rigidity` for its Euler buckling check
   (`truss.t2d2.rigidity`, default `-1` disables it). Beams accept the number of along-length
-  integration points as `beam.b21.int_pt`/`beam.b31.int_pt` (default `6`, independent of the
-  section's cross-section integration-point count).
+  integration points as `beam.b21.int_pt`/`beam.b31.int_pt` (3–20, default `6`). Cross-section
+  integration uses a separate count (default `6`). Valid ranges are 1–20 for `Rectangle2D`,
+  3–20 for `Rectangle3D` and 2–20 for circular sections.
 
 ## Materials
 
@@ -463,11 +464,10 @@ CalculiX writer cannot express.
    model without solving, use **suanPan → Export suanPan model input**. FreeCAD's standard
    **Solve → Run Solver** action is also supported and uses the same extraction, solver, and
    publication pipeline through the FEM solver framework.
-5. The result is published as a native `Fem::FemResultObjectPython` with displacement, stress,
-   strain when requested, von Mises, principal stresses, and statistics, exactly like other
-   FreeCAD solvers. Face results are published as shell/membrane result faces, volume results as
-   result volumes, and line results as result edges. A frequency analysis instead publishes one
-   result object per eigenmode with its mode number and frequency. Clear the solver's
+5. The result is published as a native `Fem::FemResultObjectPython` with displacement and
+   the requested fields. FreeCAD computes von Mises and principal stresses from stress tensors
+   on membranes and solids. Shells and edges retain local results. Frequency analyses publish
+   one result object per eigenmode with its mode number and frequency. Clear the solver's
    `KeepResults` property to remove earlier suanPan result objects after a newer run is published
    successfully.
 
@@ -509,11 +509,26 @@ material restrictions. Velocity and acceleration appear only for dynamic analyse
 | Plasticity | `PE`, `PEP`, `PEEQ`, `YF` | Plastic strain tensor, principal plastic strains, equivalent plastic strain, yield flag |
 | Damage | `DT`, `DC` | Tensile and compressive damage |
 
-All formulations support motion, stress tensor, and total strain tensor output. The remaining
-fields require membrane or solid elements. Elastic
-strain outputs require linear elastic, bilinear J2 or CDP materials. Plasticity outputs require
-bilinear J2 or CDP. Damage requires CDP. Every contributing material and formulation must
-support the selection.
+All formulations support motion, `S` and `E`. The table above describes membranes and solids.
+Elastic strain outputs require linear elastic, bilinear J2 or CDP materials. Plasticity outputs
+require bilinear J2 or CDP. Damage requires CDP. Every contributing material and formulation
+must support the selection.
+
+For shells and edges, **ElementData** stores local results in SI units. Each position in the
+value lists corresponds to the same position in `ElementIds` and `ElementNodes` (FreeCAD element
+and node numbers). Shared nodes have a separate entry for each incident element.
+
+| Element | `S` | `E` |
+| --- | --- | --- |
+| Truss | `AxialStress` (Pa) | `AxialStrain` (dimensionless) |
+| Planar beam | `AxialForce` (N), `MomentZ` (N·m) | `AxialStrain`, `CurvatureZ` (1/m) |
+| Spatial beam | Adds `MomentY` (N·m) | Adds `CurvatureY` (1/m) |
+| Shell | Local stress components, e.g. `SXX` (Pa) | Local strain components, e.g. `EXX` (dimensionless) |
+
+The shell X axis follows the first edge. The first three nodes define the normal. `DKTS3`
+samples the middle layer. `S4` and `SGCMS` average through the thickness before extrapolation.
+Choose motion alone if elements require incompatible layouts for `S` or `E`. Rerun older shell
+or line analyses whose manifests describe these fields as global tensors.
 
 When you request fields beyond `U`, `S` and `E`, the analysis also gets a FreeCAD post-processing
 pipeline named `suanPan_results_Fields` on the first run. Select the pipeline and choose
@@ -691,7 +706,7 @@ Current limitations:
   pressure amplitudes are ignored with a warning;
 - surface pressure is lowered to consistent nodal forces using facet shape functions and
   quadrature; quadratic facets therefore preserve the pressure resultant and moment;
-- stress and strain use a shared block for one material region and material-grouped blocks for
+- membrane and solid tensors use a shared block for one material region and separate blocks for
   several material regions; when blocks disagree, `RecoveredField.block_values[node_id]` retains
   the values by block ID and `values` omits that node. FreeCAD skips the whole discontinuous
   stress or strain field and reports a warning. Conflicting values in motion or

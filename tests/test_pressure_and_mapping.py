@@ -708,3 +708,63 @@ def test_one_material_cannot_be_split_across_projected_blocks():
     blocks = {"0": [_entry("1", "m")], "1": [_entry("2", "m")]}
     _validate_grouping("results/S.vtm", "material", blocks, bag)
     assert [item.code for item in bag.items] == ["map.grouping.material"]
+
+
+def test_beam_joint_preserves_member_identity_and_local_forces():
+    output = CATALOG.output("S", ["beam.b21"])
+    declaration = {
+        **output.result_contract(),
+        "key": "S",
+        "grouping": "element",
+        "relative_path": "S.vtm",
+    }
+    manifest = {
+        "nodes": [
+            {"tag": i, "framework_id": str(i), "coordinates": [float(i), 0.0, 0.0]}
+            for i in (1, 2, 3)
+        ],
+        "cells": [
+            {
+                "tag": i,
+                "framework_id": f"member-{i}",
+                "topology": "line2",
+                "formulation": "beam.b21",
+                "connectivity": [i, i + 1],
+            }
+            for i in (1, 2)
+        ],
+        "outputs": [declaration],
+    }
+    dataset = NormalizedDataset(
+        "S.vtm",
+        tuple(
+            NormalizedBlock(
+                block_id=f"block-{3 - i}",
+                block_name=None,
+                points=((float(i), 0.0, 0.0), (float(i + 1), 0.0, 0.0)),
+                cells=(DatasetCell(3, (0, 1)),),
+                point_fields={
+                    "S": FieldArray(
+                        "S",
+                        "PointData",
+                        tuple("012345"),
+                        ((float(i), 3.0, 0.0, 0.0, 0.0, 0.0),) * 2,
+                    )
+                },
+            )
+            for i in (2, 1)
+        ),
+    )
+    mapped, diagnostics = map_datasets((dataset,), manifest, CATALOG)
+    assert not diagnostics
+    field = recover(mapped, manifest, CATALOG).fields["S"]
+    assert "2" not in field.values
+    assert field.block_values["2"] == {"member-1": (1.0, 3.0), "member-2": (2.0, 3.0)}
+    for invalid in (
+        {"component_units": ["Pa", "Pa"]},
+        {"grouping": "shared"},
+        {**CATALOG.output("S").result_contract(), "component_units": None},
+    ):
+        changed = {**manifest, "outputs": [{**declaration, **invalid}]}
+        _, diagnostics = map_datasets((dataset,), changed, CATALOG)
+        assert diagnostics[0].code == "map.output.contract"

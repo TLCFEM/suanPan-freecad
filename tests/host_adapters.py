@@ -2787,6 +2787,20 @@ def _check_analysis_settings_dialog() -> None:
             dialog.element_options.formulation_combo.count() > 0,
             "element options must list catalog formulations",
         )
+        options = dialog.element_options
+        simplified = {"membrane.gcmq.simplified": "true"}
+        options.set_parameters(simplified)
+        scheme = options.option_editors["membrane.gcmq"]["int_scheme"]
+        _check(
+            scheme.currentData() is None and options.accept_values() == simplified,
+            "automatic integration must follow the formulation",
+        )
+        scheme.set_value("G")
+        explicit = {**simplified, "membrane.gcmq.int_scheme": "G"}
+        _check(options.accept_values() == explicit, "explicit Gauss selection was dropped")
+        options.set_parameters(explicit)
+        _check(scheme.currentData() == "G", "explicit Gauss selection was lost on reload")
+        options.set_parameters(solver.ElementParameters)
         dialog.element_options.select_formulation("membrane.cp4")
         cp4_editors = dialog.element_options.option_editors["membrane.cp4"]
         _check(
@@ -3121,6 +3135,45 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
             else:
                 raise AssertionError(f"accepted missing {key} values")
         publisher = FreeCADPublisher(document, analysis, "", keep_results=False)
+        if topology == "line2":
+            member = replace(
+                fields["S"],
+                components=("AxialForce", "MomentZ"),
+                recovery="element_node",
+                frame="member",
+                grouping="element",
+                component_units=("N", "N m"),
+                values={},
+                block_values={"1": {"cell-a": (126000.0, -3.0)}, "2": {"cell-a": (126000.0, 4.0)}},
+            )
+            beam = publisher.publish(
+                replace(recovered, fields={"U": fields["U"], "S": member}),
+                _Workspace(manifest_path),
+            )
+            _check(not beam.NodeStressXX, "section forces published as stresses")
+            _check(
+                beam.ElementNodes == [1, 2] and beam.ElementIds == [42] * 2,
+                "member end identifiers were lost",
+            )
+            _check(
+                beam.AxialForce == [126000.0] * 2 and beam.MomentZ == [-3.0, 4.0],
+                "member result values changed",
+            )
+        if topology == "quad4":
+            local = replace(
+                fields["S"],
+                frame="shell",
+                grouping="element",
+                recovery="element_node",
+                components=("SXX", "SYY", "SZZ", "SXY", "SXZ", "SYZ"),
+                component_units=("Pa",) * 6,
+                block_values={str(node): {"cell-a": (node * 1e6,) * 6} for node in tags},
+            )
+            shell = publisher.publish(
+                replace(recovered, fields={"U": fields["U"], "S": local}), _Workspace(manifest_path)
+            )
+            _check(not shell.NodeStressXX and shell.ElementNodes == tags, "incorrect shell frame")
+            _check([node * 1e6 for node in tags] == shell.SXX, "local shell stress was altered")
         if topology == "tetra4":
             import vtk  # noqa: F401
 
@@ -3182,7 +3235,7 @@ def _check_publication(topology: str, points: list[tuple[float, float, float]]) 
             _check(document.getObject(name) is None, "old scalar pipeline was retained")
         fem_mesh = result.Mesh.FemMesh
         _check(fem_mesh.NodeCount == count, f"{topology} result mesh has wrong node count")
-        if topology in {"tria6", "quad8"}:
+        if topology in {"tria6", "quad4", "quad8"}:
             _check(fem_mesh.FaceCount == 1, f"{topology} result mesh must contain one face")
             element_nodes = fem_mesh.getElementNodes(next(iter(fem_mesh.Faces)))
         elif topology == "line2":
@@ -3400,6 +3453,7 @@ def main() -> int:
             "tetra4", [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (0.0, 0.0, 10.0)]
         )
         _check_publication("tria6", _face_nodes("tria6"))
+        _check_publication("quad4", _face_nodes("quad4"))
         _check_publication("quad8", _face_nodes("quad8"))
         _check_publication("hexa20", _hexa20_nodes())
         _check_publication("line2", [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)])

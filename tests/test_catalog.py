@@ -782,3 +782,17 @@ def test_host_connectivity_round_trip(key):
     assert topology.connectivity_to_host(topology.connectivity_from_host(nodes)) == nodes
     with pytest.raises(ValueError, match="connectivity length"):
         topology.connectivity_to_host(nodes[:-1])
+
+
+def test_section_quadrature_limits():
+    for key, minimum in (
+        ("rectangle_2d", 1),
+        ("rectangle_3d", 3),
+        ("circle_2d", 2),
+        ("circle_3d", 2),
+    ):
+        count = CATALOG.section(key).parameter("int_pt")
+        assert count.validate(minimum - 1)
+        assert not count.validate(minimum)
+        assert not count.validate(20)
+        assert count.validate(21)

@@ -51,7 +51,8 @@ class FreeCADPublisher:
 
     def publish(self, recovered: RecoveredResult, workspace: object) -> object:
         """Validate the mesh fingerprint and create the result objects."""
-        fem_mesh, node_index = self._publication_mesh(workspace, recovered.fingerprint)
+        manifest = self._publication_manifest(workspace, recovered.fingerprint)
+        fem_mesh, node_index = _build_result_mesh(manifest)
         result_set = _result_set(recovered, node_index)
         base = self._unique_name()
         created: list[object] = []
@@ -70,6 +71,7 @@ class FreeCADPublisher:
             if result_obj.NodeStressXX:
                 result_obj = resulttools.add_von_mises(result_obj)
                 result_obj = resulttools.add_principal_stress_std(result_obj)
+            _publish_local_fields(result_obj, recovered, manifest)
             arrays = _publish_fields(result_obj, recovered, node_index)
             resulttools.fill_femresult_stats(result_obj)
             result_obj.recompute()
@@ -89,7 +91,9 @@ class FreeCADPublisher:
         """Create one native FreeCAD result object for every eigenmode."""
         if not modal.modes:
             raise PublicationError("the modal result contains no eigenmodes")
-        fem_mesh, node_index = self._publication_mesh(workspace, modal.fingerprint)
+        fem_mesh, node_index = _build_result_mesh(
+            self._publication_manifest(workspace, modal.fingerprint)
+        )
         base = self._unique_name()
         created: list[object] = []
         results: list[object] = []
@@ -121,9 +125,7 @@ class FreeCADPublisher:
             self._purge_previous(tuple(created))
         return tuple(results)
 
-    def _publication_mesh(
-        self, workspace: object, fingerprint: str
-    ) -> tuple[object, list[tuple[str, int]]]:
+    def _publication_manifest(self, workspace: object, fingerprint: str) -> Mapping[str, object]:
         if self.expected_fingerprint:
             if fingerprint != self.expected_fingerprint:
                 raise PublicationError("result mesh fingerprint does not match the prepared run")
@@ -145,7 +147,7 @@ class FreeCADPublisher:
         source = manifest.get("source_mesh")
         if isinstance(source, Mapping) and source.get("fingerprint", "") != fingerprint:
             raise PublicationError("result mesh fingerprint does not match the manifest")
-        return _build_result_mesh(manifest)
+        return manifest
 
     def _purge_previous(self, current: Sequence[object]) -> None:
         """Remove earlier suanPan result objects now that the new results are valid."""
@@ -264,7 +266,7 @@ def _result_set(
     result: dict[str, object] = {"disp": _displacements(displacement.values, node_index)}
     for key, name, scale in (("S", "stress", _MPA_PER_PA), ("E", "strain", 1.0)):
         field = recovered.fields.get(key)
-        if field is None or field.discontinuous:
+        if field is None or field.discontinuous or field.recovery == "element_node":
             continue
         tensors = {}
         for node, host in node_index:
@@ -274,6 +276,35 @@ def _result_set(
             tensors[host] = tuple(component * scale for component in tensor)
         result[name] = tensors
     return result
+
+
+def _publish_local_fields(
+    result: object, recovered: RecoveredResult, manifest: Mapping[str, object]
+) -> None:
+    """Store one row per element and node so adjacent local frames stay separate."""
+    fields = [field for field in recovered.fields.values() if field.recovery == "element_node"]
+    if not fields:
+        return
+    nodes = {node["tag"]: node for node in manifest["nodes"]}
+    rows = [(cell, nodes[tag]) for cell in manifest["cells"] for tag in cell["connectivity"]]
+    result.addProperty("App::PropertyIntegerList", "ElementIds", "ElementData")
+    result.addProperty("App::PropertyIntegerList", "ElementNodes", "ElementData")
+    result.ElementIds = [int(cell.get("host_index", cell["framework_id"])) for cell, _ in rows]
+    result.ElementNodes = [int(node["host_index"]) for _, node in rows]
+    for field in fields:
+        try:
+            records = [
+                field.block_values[str(node["framework_id"])][str(cell["framework_id"])]
+                for cell, node in rows
+            ]
+        except KeyError as error:
+            raise PublicationError(f"incomplete local {field.key} records") from error
+        for index, (name, unit) in enumerate(
+            zip(field.components, field.component_units, strict=True)
+        ):
+            description = f"Local {field.frame} {name} ({unit})"
+            result.addProperty("App::PropertyFloatList", name, "ElementData", description, True)
+            setattr(result, name, [record[index] for record in records])
 
 
 def _publish_fields(

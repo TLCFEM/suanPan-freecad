@@ -229,7 +229,19 @@ MATERIAL_YEOH = CommandDefinition(
 
 _SECTION_TAG = FieldDefinition("tag", ValueType.INTEGER)
 _SECTION_MATERIAL = FieldDefinition("material", ValueType.INTEGER)
-_INT_PT = FieldDefinition("int_pt", ValueType.INTEGER, required=False, default=6)
+
+
+def integration_points(key: str, default: int, minimum: int) -> FieldDefinition:
+    """Reject orders that suanPan would silently clamp before constructing the rule."""
+    return FieldDefinition(
+        key,
+        ValueType.INTEGER,
+        required=False,
+        default=default,
+        validators=(range_validator(minimum, 20),),
+        doc=f"Integration point count ({minimum} to 20)",
+    )
+
 
 SECTION_RECTANGLE2D = CommandDefinition(
     key="section.rectangle2d",
@@ -240,7 +252,7 @@ SECTION_RECTANGLE2D = CommandDefinition(
         FieldDefinition("width", ValueType.QUANTITY, LENGTH, validators=(positive,)),
         FieldDefinition("height", ValueType.QUANTITY, LENGTH, validators=(positive,)),
         _SECTION_MATERIAL,
-        _INT_PT,
+        integration_points("int_pt", 6, 1),
         FieldDefinition("eccentricity", ValueType.REAL, required=False, default=0.0),
     ),
 )
@@ -253,7 +265,7 @@ SECTION_CIRCLE2D = CommandDefinition(
         _SECTION_TAG,
         FieldDefinition("radius", ValueType.QUANTITY, LENGTH, validators=(positive,)),
         _SECTION_MATERIAL,
-        _INT_PT,
+        integration_points("int_pt", 6, 2),
         FieldDefinition("eccentricity", ValueType.REAL, required=False, default=0.0),
     ),
 )
@@ -267,7 +279,7 @@ SECTION_RECTANGLE3D = CommandDefinition(
         FieldDefinition("width", ValueType.QUANTITY, LENGTH, validators=(positive,)),
         FieldDefinition("height", ValueType.QUANTITY, LENGTH, validators=(positive,)),
         _SECTION_MATERIAL,
-        _INT_PT,
+        integration_points("int_pt", 6, 3),
         FieldDefinition("eccentricity_a", ValueType.REAL, required=False, default=0.0),
         FieldDefinition("eccentricity_b", ValueType.REAL, required=False, default=0.0),
     ),
@@ -281,7 +293,7 @@ SECTION_CIRCLE3D = CommandDefinition(
         _SECTION_TAG,
         FieldDefinition("radius", ValueType.QUANTITY, LENGTH, validators=(positive,)),
         _SECTION_MATERIAL,
-        _INT_PT,
+        integration_points("int_pt", 6, 2),
         FieldDefinition("eccentricity_y", ValueType.REAL, required=False, default=0.0),
         FieldDefinition("eccentricity_z", ValueType.REAL, required=False, default=0.0),
     ),

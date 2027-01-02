@@ -990,7 +990,7 @@ def test_two_material_region_stress_is_exported_in_grouped_blocks(tmp_path: Path
     assert {item.name for item in blocks} == {"Material 1", "Material 2"}
 
 
-def test_cp3_triangle_uniaxial_advertises_displacement_and_stress(tmp_path: Path) -> None:
+def test_cp3_triangle_uniaxial_advertises_displacement_stress_and_strain(tmp_path: Path) -> None:
     coordinates = {
         "1": (0.0, 0.0, 0.0),
         "2": (1.0, 0.0, 0.0),
@@ -1003,17 +1003,21 @@ def test_cp3_triangle_uniaxial_advertises_displacement_and_stress(tmp_path: Path
         _support("y0", "dirichlet", ("1", "2"), (("UY", 0.0),), active),
         _support("x1", "prescribed_displacement", ("2",), (("UX", 0.001),), active),
     )
-    snapshot = _membrane_snapshot("tria3", coordinates, cells, supports, outputs=("U", "S"))
+    snapshot = _membrane_snapshot("tria3", coordinates, cells, supports, outputs=("U", "S", "E"))
     outcome = _run(snapshot, tmp_path)
     assert outcome.recovered is not None
     fields = outcome.recovered.fields
-    assert set(fields) == {"U", "S"}
+    assert set(fields) == {"U", "S", "E"}
     assert fields["U"].values["2"][0] == pytest.approx(0.001, rel=1.0e-9)
     for node in ("1", "3"):
         assert fields["U"].values[node][0] == pytest.approx(0.0, abs=1.0e-12)
     for value in fields["S"].values.values():
         assert value[0] == pytest.approx(210.0e6, rel=1.0e-6)
         assert value[1:] == pytest.approx((0.0,) * 5, abs=1.0)
+    for value in fields["E"].values.values():
+        assert value[0] == pytest.approx(0.001, rel=1.0e-6)
+        assert value[1] == pytest.approx(-0.0003, rel=1.0e-5)
+        assert value[2] == pytest.approx(-0.0003, rel=1.0e-5)
 
 
 @pytest.mark.parametrize("nlgeom", [False, True])

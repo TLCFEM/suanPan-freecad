@@ -739,7 +739,7 @@ def test_hyperelastic_material_wraps_2d_model() -> None:
 
 
 _ELEMENT_CASES = (
-    ("tria3", 2, None, ("U", "S"), "element CP3 1 1 2 3 2 0.01"),
+    ("tria3", 2, None, ("U", "S", "E"), "element CP3 1 1 2 3 2 0.01"),
     ("tria3", 3, None, ("U", "S", "E"), "element DKTS3 1 1 2 3 2 0.01"),
     ("tria6", 2, None, ("U", "S", "E"), "element CP6 1 1 2 3 4 5 6 2 0.01"),
     ("quad4", 2, None, ("U", "S"), "element CP4 1 1 2 3 4 2 0.01"),

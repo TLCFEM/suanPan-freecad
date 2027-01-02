@@ -416,6 +416,7 @@ CP3 = _membrane(
     "tria3",
     _element_command("element.cp3", "CP3", thickness=True),
     description="3-node linear triangular membrane element",
+    outputs=("U", "S", "E"),
 )
 
 CP4 = _membrane(

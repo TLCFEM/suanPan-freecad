@@ -376,7 +376,7 @@ def test_matrix_storage_switches() -> None:
 
 def test_declared_output_support_matches_kinematics() -> None:
     expected = {
-        "membrane.cp3": ("U", "S"),
+        "membrane.cp3": ("U", "S", "E"),
         "membrane.cp4": ("U", "S"),
         "membrane.cp6": ("U", "S", "E"),
         "membrane.cp8": ("U", "S", "E"),

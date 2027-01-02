@@ -85,7 +85,7 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
 - **Output fields.** In **Execution and output**, check the fields to record at the final
   step. The solver stores the selected tokens in `Output` (default `U,S`). FreeCAD requires
   displacement `U`. All formulations support stress `S`. Strain `E` is available except on
-  `CP3` and `CP4`. See [record fields](#record-fields) for the full selection. Frequency analyses
+  `CP4`. See [record fields](#record-fields) for the full selection. Frequency analyses
   use modal output and disable the table.
 - **Alternative membranes.** `Allman`, `GCMQ`, `SGCMQ`, `GQ12`, `PS`, and `QE2` are available as
   non-default formulations for planar face meshes; the default remains `CP3`/`CP4`. Select one with
@@ -490,8 +490,8 @@ material restrictions. Velocity and acceleration appear only for dynamic analyse
 | Plasticity | `PE`, `PEP`, `PEEQ`, `YF` | Plastic strain tensor, principal plastic strains, equivalent plastic strain, yield flag |
 | Damage | `DT`, `DC` | Tensile and compressive damage |
 
-All formulations support motion and stress tensor output. All except `CP3` and `CP4` support
-the total strain tensor. The remaining fields require membrane or solid elements. Elastic
+All formulations support motion and stress tensor output. All except `CP4` support the total
+strain tensor. The remaining fields require membrane or solid elements. Elastic
 strain outputs require linear elastic, bilinear J2 or CDP materials. Plasticity outputs require
 bilinear J2 or CDP. Damage requires CDP. Every contributing material and formulation must
 support the selection.

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 
 import FreeCAD
 
 from ...catalog.registry import CATALOG
 from ...framework.diagnostics import DiagnosticBag
-from ...framework.identity import EntityRef, OriginRef
+from ...framework.identity import EntityRef
 from ...framework.model import CellRecord, MeshSnapshot, NodeRecord
+from .identity import object_origin
 
 __all__ = [
     "MeshExtraction",
@@ -73,20 +75,6 @@ class MeshExtraction:
         return self.snapshot.dimension
 
 
-def _origin(document: str, obj: object, subelement: str | None = None) -> OriginRef:
-    return OriginRef(
-        document=document,
-        object_id=int(getattr(obj, "ID", 0) or 0),
-        label=str(getattr(obj, "Label", "")),
-        object_type=str(getattr(obj, "TypeId", "")),
-        subelement=subelement,
-    )
-
-
-def _node_key(node_id: int) -> str:
-    return str(node_id)
-
-
 def extract_mesh(
     mesh_obj: object,
     document: str,
@@ -100,12 +88,13 @@ def extract_mesh(
     extraction fails.
     """
     bag = DiagnosticBag()
+    mesh_origin = object_origin(document, mesh_obj)
     fem_mesh = getattr(mesh_obj, "FemMesh", None)
     if fem_mesh is None:
         bag.error(
             "freecad.mesh.missing",
             "the selected mesh object has no FemMesh",
-            _origin(document, mesh_obj),
+            mesh_origin,
         )
         return None, bag.items
 
@@ -128,7 +117,7 @@ def extract_mesh(
         bag.error(
             "freecad.mesh.empty",
             "the mesh contains no volume, face, or edge elements",
-            _origin(document, mesh_obj),
+            mesh_origin,
         )
         return None, bag.items
 
@@ -139,6 +128,8 @@ def extract_mesh(
     used_nodes: set[int] = set()
 
     for element_id in sorted(element_ids):
+        cell_key = str(element_id)
+        origin = replace(mesh_origin, subelement=cell_key)
         host_nodes = tuple(int(node) for node in fem_mesh.getElementNodes(element_id))
         topology_key = element_topology(shape, len(host_nodes))
         if topology_key is None:
@@ -146,7 +137,7 @@ def extract_mesh(
                 "freecad.mesh.unsupported",
                 f"element {element_id} has {len(host_nodes)} nodes and no supported "
                 f"{shape.lower()} topology",
-                _origin(document, mesh_obj, str(element_id)),
+                origin,
             )
             continue
         missing = [node for node in host_nodes if node not in all_nodes]
@@ -154,19 +145,18 @@ def extract_mesh(
             bag.error(
                 "freecad.mesh.node",
                 f"element {element_id} references missing nodes {missing}",
-                _origin(document, mesh_obj, str(element_id)),
+                origin,
             )
             continue
         topology = CATALOG.topology(topology_key)
         canonical_nodes = topology.connectivity_from_host(host_nodes)
-        cell_key = str(element_id)
         cells.append(
             CellRecord(
-                EntityRef("cell", cell_key, _origin(document, mesh_obj, str(element_id))),
+                EntityRef("cell", cell_key, origin),
                 topology_key,
                 element_id,
-                tuple(_node_key(node) for node in canonical_nodes),
-                _origin(document, mesh_obj, str(element_id)),
+                tuple(map(str, canonical_nodes)),
+                origin,
             )
         )
         topology_by_cell[cell_key] = topology_key
@@ -176,23 +166,25 @@ def extract_mesh(
         bag.error(
             "freecad.mesh.no_supported",
             "the mesh contains no supported elements",
-            _origin(document, mesh_obj),
+            mesh_origin,
         )
         return None, bag.items
 
     nodes: list[NodeRecord] = []
     for node_id in sorted(used_nodes):
         point = all_nodes[node_id]
+        key = str(node_id)
+        origin = replace(mesh_origin, subelement=key)
         nodes.append(
             NodeRecord(
-                EntityRef("node", _node_key(node_id), _origin(document, mesh_obj, str(node_id))),
+                EntityRef("node", key, origin),
                 (
                     float(point.x) * factor,
                     float(point.y) * factor,
                     float(point.z) * factor,
                 ),
                 node_id,
-                _origin(document, mesh_obj, str(node_id)),
+                origin,
             )
         )
 

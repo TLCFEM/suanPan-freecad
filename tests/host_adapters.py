@@ -573,6 +573,15 @@ def _check_dynamic_configuration() -> None:
             "GSSSS deck parameters are wrong",
         )
 
+        for bad_parameters in ({"r1": "inf"}, {"unknown": "1"}, {"R1": "0.5", "r1": "0.6"}):
+            solver.IntegratorParameters = bad_parameters
+            document.recompute()
+            _, diagnostics = extract_snapshot(document, analysis)
+            _check(
+                "freecad.integrator.parameter" in {item.code for item in diagnostics},
+                f"invalid integrator parameters accepted: {bad_parameters}",
+            )
+
         solver.IntegratorParameters = {"r1": "not-a-number"}
         document.recompute()
         _, diagnostics = extract_snapshot(document, analysis)
@@ -2211,7 +2220,7 @@ def _check_amplitude_dialog() -> None:
         _check(dialog.table.rowCount() == 2, "dialog did not populate default rows")
         dialog._add_row()
         _check(dialog.table.rowCount() == 3, "dialog add-row failed")
-        dialog._remove_rows()
+        dialog.table.remove_selected()
         _check(dialog.table.rowCount() == 2, "dialog remove-row failed")
 
         with tempfile.TemporaryDirectory(prefix="suanpan-amplitude-file-") as temporary:
@@ -2228,7 +2237,7 @@ def _check_amplitude_dialog() -> None:
         _check(dialog.enable.isChecked(), "loading an amplitude file did not enable it")
         _check(
             [
-                (dialog._cell_text(row, 0), dialog._cell_text(row, 1))
+                (dialog.table.cell_text(row, 0), dialog.table.cell_text(row, 1))
                 for row in range(dialog.table.rowCount())
             ]
             == [("0", "0"), ("0.5", "0.25"), ("1", "0.5")],
@@ -2641,9 +2650,22 @@ def _check_constraint_dialog() -> None:
             terms_editor.rows() == ("2, U2, -1.0", "3, UY, 1.5"),
             "dialog did not load the constraint terms",
         )
+        original_rows = terms_editor.rows()
+        terms_editor.set_rows([*original_rows, "4, UX", "5, UY, 1, extra"])
+        _check(
+            terms_editor.rows() == (*original_rows, "4, UX, ", "5, UY, 1, extra"),
+            "malformed terms must remain editable",
+        )
+        try:
+            terms_editor.terms()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("incomplete constraint term was accepted")
+        terms_editor.set_rows(original_rows)
         terms_editor._add_term()
         _check(terms_editor.rows()[-1] == ", UX, 1", "dialog add-term failed")
-        terms_editor._remove_terms()
+        terms_editor.table.remove_selected()
         _check(len(terms_editor.rows()) == 2, "dialog remove-term failed")
         magnitude_editor.setText("0.5")
         dialog._accept()
@@ -2867,13 +2889,9 @@ def _check_analysis_settings_dialog() -> None:
             "Yeoh parameter fields are incomplete",
         )
         dialog.material_law.setCurrentIndex(dialog.material_law.findData("linear_elastic"))
-        linear_editors["young_modulus"].setText("200000")
-        linear_editors["density"].setText("8000")
+        linear_editors["young_modulus"].setText("2e5")
+        linear_editors["density"].setText("8000 kg/m^3")
 
-        _check(
-            dialog.analysis_type.currentData() == "static",
-            "dialog did not load the solver analysis type",
-        )
         _check(
             dialog.analysis_type.currentData() == "static",
             "dialog did not load the solver analysis type",
@@ -2926,8 +2944,8 @@ def _check_analysis_settings_dialog() -> None:
         dialog.max_substeps.setText("50")
         dialog.sparse_matrix.setChecked(True)
         dialog.symmetric_matrix.setChecked(True)
-        dialog.integrator_parameters_editor._append_row("alpha", "0.3")
-        dialog.integrator_parameters_editor._append_row("beta", "0.6")
+        dialog.integrator_parameters_editor.table.append_row("alpha", "0.3")
+        dialog.integrator_parameters_editor.table.append_row("beta", "0.6")
         dialog._accept()
         _check(
             dialog.result() == QtWidgets.QDialog.DialogCode.Accepted,

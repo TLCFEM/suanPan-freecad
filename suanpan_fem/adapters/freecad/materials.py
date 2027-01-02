@@ -25,6 +25,7 @@ from ...framework.units import (
     pascal,
     square_metre,
 )
+from .identity import object_origin
 
 __all__ = [
     "extract_materials",
@@ -33,15 +34,6 @@ __all__ = [
     "read_material_definition",
     "write_material_definition",
 ]
-
-
-def _origin(document: str, obj: object) -> OriginRef:
-    return OriginRef(
-        document=document,
-        object_id=int(getattr(obj, "ID", 0) or 0),
-        label=str(getattr(obj, "Label", "")),
-        object_type=str(getattr(obj, "TypeId", "")),
-    )
 
 
 def _quantity(value: object, unit: str) -> float:
@@ -878,7 +870,7 @@ _MANAGED_MATERIAL_KEYS = frozenset(
 def read_material_definition(obj: object) -> tuple[str, dict[str, object]]:
     """Return the catalog material law and SI parameters stored on a FreeCAD object."""
     document = getattr(getattr(obj, "Document", None), "Name", "")
-    origin = _origin(str(document), obj)
+    origin = object_origin(str(document), obj)
     bag = DiagnosticBag()
     resolved = _material_law_and_parameters(obj, None, origin, bag)
     if resolved is None:
@@ -1039,7 +1031,7 @@ def extract_materials(
         obj = femobj.get("Object")
         if obj is None:
             continue
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         resolved = _material_law_and_parameters(obj, plane_type, origin, bag)
         if resolved is None:
             continue
@@ -1092,7 +1084,7 @@ def extract_materials(
                 "remaining region",
             )
         obj, law, parameters = deferred[0]
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         assignment_id = EntityRef("material", str(getattr(obj, "Name", "material")), origin)
         assignments.append(
             MaterialAssignment(
@@ -1149,7 +1141,7 @@ def _extract_shell_sections(
         obj = femobj.get("Object")
         if obj is None:
             continue
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         thickness = metre.quantity(FreeCAD.Units.Quantity(obj.Thickness).getValueAs("m"))
         parameters = {"thickness": thickness}
         if _reference_pairs(obj):
@@ -1184,7 +1176,7 @@ def _extract_shell_sections(
                 f"{len(deferred)} section objects have empty references",
             )
         obj = deferred[0]
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         thickness = metre.quantity(FreeCAD.Units.Quantity(obj.Thickness).getValueAs("m"))
         assignment_id = EntityRef("section", str(getattr(obj, "Name", "section")), origin)
         assignments.append(
@@ -1224,7 +1216,7 @@ def _extract_line_sections(
         obj = femobj.get("Object")
         if obj is None:
             continue
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         resolved = _line_section_parameters(obj, dimension, line_behavior, bag, origin)
         if resolved is None:
             continue
@@ -1261,7 +1253,7 @@ def _extract_line_sections(
                 f"{len(deferred)} line-section objects have empty references",
             )
         obj = deferred[0]
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         resolved = _line_section_parameters(obj, dimension, line_behavior, bag, origin)
         if resolved is not None:
             section_key, parameters = resolved
@@ -1411,7 +1403,9 @@ def extract_orientations(
     assignments: list[OrientationAssignment] = []
     for index, vector in enumerate(sorted(groups), start=1):
         cell_keys = groups[vector]
-        origin = _origin(document, rotation_object) if rotation_object else line_cells[0].origin
+        origin = (
+            object_origin(document, rotation_object) if rotation_object else line_cells[0].origin
+        )
         assignments.append(
             OrientationAssignment(
                 EntityRef("orientation", f"rotation{index}", origin),

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from PySide6 import QtCore, QtWidgets
 
+from ..adapters.freecad.parameters import parse_scalar
 from ..catalog.materials import MATERIALS, MaterialLawDefinition
 from ..framework.fields import REQUIRED, FieldDefinition, ValueType
 from ..framework.units import (
@@ -18,6 +19,7 @@ from ..framework.units import (
     kilogram_per_cubic_metre,
     megapascal,
 )
+from .editors import ChoiceEditor
 
 __all__ = ["MaterialSelectionWidget", "materials_for_solver"]
 
@@ -171,27 +173,17 @@ def _format_value(declaration: FieldDefinition, value: object) -> str:
     return str(value)
 
 
-def _parse_float(text: str, label: str) -> float:
-    """Parse a finite real number."""
-    try:
-        number = float(text)
-    except ValueError as error:
-        raise ValueError(f"{label} must be a finite number") from error
-    if not math.isfinite(number):
-        raise ValueError(f"{label} must be a finite number")
-    return number
-
-
 def _parse_quantity(text: str, declaration: FieldDefinition, label: str) -> Quantity:
     """Parse a quantity in its display unit or with an explicit unit."""
     raw = text.strip()
     if not raw:
         raise ValueError(f"{label} is required")
-    has_unit = any(character.isalpha() for character in raw)
-    if has_unit:
+    try:
+        value = float(raw)
+    except ValueError:
         unit_text = _FREECAD_UNITS.get(declaration.dimension, "")
         if not unit_text:
-            raise ValueError(f"{label} must be a unitless number")
+            raise ValueError(f"{label} must be a unitless number") from None
         try:
             import FreeCAD
 
@@ -199,10 +191,11 @@ def _parse_quantity(text: str, declaration: FieldDefinition, label: str) -> Quan
         except Exception as error:
             raise ValueError(f"{label} must be a quantity") from error
     else:
-        value = _parse_float(raw, label)
         unit = _DISPLAY_UNITS.get(declaration.dimension)
         if unit is not None:
             value *= unit.factor
+    if not math.isfinite(value):
+        raise ValueError(f"{label} must be a finite number")
     if declaration.dimension is not None:
         return Quantity(value, declaration.dimension)
     return Quantity(value)
@@ -242,21 +235,10 @@ def _parse_field(
         if not values:
             raise ValueError(f"{label} must not be empty")
         return values
-    if kind is ValueType.REAL:
-        return _parse_float(raw, label)
-    if kind is ValueType.INTEGER:
-        try:
-            return int(raw)
-        except ValueError as error:
-            raise ValueError(f"{label} must be an integer") from error
-    if kind is ValueType.FLAG:
-        lowered = raw.lower()
-        if lowered in {"1", "true", "yes", "on"}:
-            return True
-        if lowered in {"0", "false", "no", "off"}:
-            return False
-        raise ValueError(f"{label} must be true or false")
-    return raw
+    value = parse_scalar(raw, declaration)
+    if value is None:
+        raise ValueError(f"{label} requires a valid {kind.value}")
+    return value
 
 
 def _is_number(text: str) -> bool:
@@ -266,27 +248,6 @@ def _is_number(text: str) -> bool:
     except ValueError:
         return False
     return math.isfinite(value)
-
-
-class _ChoiceEditor(QtWidgets.QComboBox):
-    """Combo box storing a material field's declared choice values."""
-
-    def __init__(self, choices: tuple[object, ...]) -> None:
-        super().__init__()
-        for choice in choices:
-            self.addItem(str(choice), choice)
-
-    def set_value(self, value: object) -> None:
-        """Select *value*, matching its text when necessary."""
-        index = self.findData(value)
-        if index < 0:
-            index = self.findText(str(value))
-        if index >= 0:
-            self.setCurrentIndex(index)
-
-    def value(self) -> object:
-        """Return the selected choice value."""
-        return self.currentData()
 
 
 class MaterialSelectionWidget(QtWidgets.QWidget):
@@ -373,7 +334,7 @@ class MaterialSelectionWidget(QtWidgets.QWidget):
         if declaration.value_type is ValueType.FLAG:
             return QtWidgets.QCheckBox()
         if declaration.value_type is ValueType.CHOICE or declaration.choices:
-            return _ChoiceEditor(tuple(declaration.choices))
+            return ChoiceEditor(tuple(declaration.choices))
         return QtWidgets.QLineEdit()
 
     def _reset_page(self, key: str) -> None:
@@ -393,7 +354,7 @@ class MaterialSelectionWidget(QtWidgets.QWidget):
         value: object,
     ) -> None:
         """Set one editor's value from a parsed parameter value."""
-        if isinstance(editor, _ChoiceEditor):
+        if isinstance(editor, ChoiceEditor):
             if value is not None:
                 editor.set_value(value)
         elif isinstance(editor, QtWidgets.QCheckBox):
@@ -410,7 +371,7 @@ class MaterialSelectionWidget(QtWidgets.QWidget):
         declaration: FieldDefinition,
     ) -> tuple[object, str]:
         """Return an editor's raw value and its formatted text."""
-        if isinstance(editor, _ChoiceEditor):
+        if isinstance(editor, ChoiceEditor):
             value = editor.value()
             return value, str(value)
         if isinstance(editor, QtWidgets.QCheckBox):
@@ -585,7 +546,7 @@ class MaterialSelectionWidget(QtWidgets.QWidget):
         for declaration in definition.user_parameters:
             editor = editors[declaration.key]
             raw, text = self._editor_text(editor, declaration)
-            if isinstance(editor, (_ChoiceEditor, QtWidgets.QCheckBox)):
+            if isinstance(editor, (ChoiceEditor, QtWidgets.QCheckBox)):
                 value = raw
             else:
                 if not text.strip() and not declaration.required:

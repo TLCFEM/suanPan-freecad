@@ -16,7 +16,6 @@ from ...catalog.conditions import dof_name
 from ...catalog.constraints import CONSTRAINT_KEYS, CONSTRAINT_TYPES
 from ...catalog.registry import CATALOG
 from ...framework.diagnostics import DiagnosticBag
-from ...framework.fields import ValueType
 from ...framework.identity import EntityRef
 from ...framework.model import (
     AmplitudeDefinition,
@@ -24,7 +23,9 @@ from ...framework.model import (
     ConstraintTerm,
     MeshSnapshot,
 )
-from .conditions import _extract_amplitude, _origin
+from .conditions import _extract_amplitude
+from .identity import object_origin
+from .parameters import parse_scalar
 
 __all__ = [
     "CONSTRAINT_TYPES",
@@ -32,12 +33,17 @@ __all__ = [
     "GenericConstraint",
     "GenericConstraintProxy",
     "Proxy",
+    "constraint_entries",
+    "constraint_parameters",
     "create",
     "create_constraint",
     "create_generic_constraint",
     "extract_constraints",
     "is_generic_constraint",
+    "parse_term",
     "resolve_constraint_key",
+    "split_term",
+    "term_rows",
 ]
 
 _DEFAULT_TYPE = CONSTRAINT_KEYS[0]
@@ -287,7 +293,8 @@ def is_generic_constraint(obj: object) -> bool:
     return hasattr(obj, "ConstraintType")
 
 
-def _property_map(obj: object) -> dict[str, object]:
+def constraint_parameters(obj: object) -> dict[str, object]:
+    """Merge current and legacy parameter properties, preferring current values."""
     combined: dict[str, object] = {}
     for name in ("Parameters", "ConstraintParameters"):
         raw = getattr(obj, name, None)
@@ -300,56 +307,51 @@ def _property_map(obj: object) -> dict[str, object]:
     return combined
 
 
-def _entry_rows(obj: object) -> list[str]:
+def constraint_entries(obj: object) -> list[str]:
+    """Read the first populated current or legacy term list."""
     for name in ("Entries", "Terms"):
         raw = getattr(obj, name, None)
-        if raw is None:
-            continue
-        if isinstance(raw, str):
-            values = [raw]
-        else:
-            try:
-                values = [str(item) for item in raw]
-            except TypeError:
-                values = [str(raw)]
-        if values and any(item.strip() for item in values):
-            return values
+        if raw is not None:
+            rows = term_rows(raw)
+            if any(row.strip() for row in rows):
+                return rows
     return []
 
 
-def _parse_bool(raw: object) -> bool | None:
-    if isinstance(raw, bool):
-        return raw
-    token = str(raw).strip().lower()
-    if token in {"true", "1", "yes", "on"}:
-        return True
-    if token in {"false", "0", "no", "off"}:
-        return False
-    return None
+def term_rows(raw: object) -> list[str]:
+    """Read term rows stored as a string-list property or a parameter string."""
+    if isinstance(raw, str):
+        return [part.strip() for part in raw.replace(";", "\n").splitlines() if part.strip()]
+    if isinstance(raw, tuple | list):
+        return [str(item) for item in raw]
+    return [str(raw)]
 
 
-def _parse_parameter(raw: object, declaration: object) -> object | None:
-    kind = getattr(declaration, "value_type", None)
+def split_term(row: str) -> tuple[str, str, str]:
+    """Split a term into editable cells, preserving missing and excess columns."""
+    parts = row.split(",", 2) if "," in row else row.split(None, 2)
+    node, dof, weight = [*parts, "", "", ""][:3]
+    return node.strip(), dof.strip(), weight.strip()
+
+
+def parse_term(row: str) -> ConstraintTerm:
+    """Parse one node, degree of freedom and finite weight."""
+    node, dof_text, weight_text = split_term(row)
+    if not node or not dof_text or not weight_text or "," in weight_text:
+        raise ValueError("must be formatted as 'node, dof, weight'")
+    with contextlib.suppress(ValueError):
+        node = str(int(node))
     try:
-        if kind is ValueType.FLAG:
-            return _parse_bool(raw)
-        if kind is ValueType.INTEGER:
-            if isinstance(raw, bool):
-                return None
-            if isinstance(raw, int):
-                return raw
-            return int(str(raw).strip())
-        if kind in (ValueType.REAL, ValueType.QUANTITY):
-            if isinstance(raw, bool):
-                return None
-            if isinstance(raw, int | float):
-                return float(raw)
-            return float(str(raw).strip())
-        if kind in (ValueType.TEXT, ValueType.KEYWORD, ValueType.CHOICE):
-            return str(raw).strip()
-    except (TypeError, ValueError):
-        return None
-    return str(raw).strip()
+        dof = dof_name(dof_text)
+    except KeyError as error:
+        raise ValueError(f"references unsupported degree of freedom {dof_text!r}") from error
+    try:
+        weight = float(weight_text)
+    except ValueError as error:
+        raise ValueError(f"has a non-numeric weight {weight_text!r}") from error
+    if not math.isfinite(weight):
+        raise ValueError("weight must be finite")
+    return ConstraintTerm(node, dof, weight)
 
 
 def _parse_terms(
@@ -358,59 +360,18 @@ def _parse_terms(
     origin: object,
     obj: object,
 ) -> tuple[ConstraintTerm, ...]:
-    if isinstance(raw, str):
-        rows = [part for part in raw.replace(";", "\n").splitlines() if part.strip()]
-    elif isinstance(raw, tuple | list):
-        rows = [str(row) for row in raw]
-    else:
-        rows = [str(raw)]
     terms: list[ConstraintTerm] = []
-    for index, row in enumerate(rows, start=1):
-        text = str(row).strip()
-        if not text:
-            continue
-        parts = [part.strip() for part in text.split(",")] if "," in text else text.split()
-        if len(parts) != 3 or any(not part for part in parts):
-            bag.error(
-                "freecad.constraint.entry",
-                f"constraint {getattr(obj, 'Label', index)!r} entry {index} must be formatted "
-                "as 'node, dof, weight'",
-                origin,
-            )
-            continue
-        node_text, dof_text, weight_text = parts
-        try:
-            node = str(int(node_text))
-        except ValueError:
-            node = node_text.strip()
-        try:
-            dof = dof_name(dof_text)
-        except KeyError:
-            bag.error(
-                "freecad.constraint.entry",
-                f"constraint {getattr(obj, 'Label', index)!r} entry {index} references "
-                f"unsupported degree of freedom {dof_text!r}",
-                origin,
-            )
+    for index, row in enumerate(term_rows(raw), start=1):
+        if not row.strip():
             continue
         try:
-            weight = float(weight_text)
-        except ValueError:
+            terms.append(parse_term(row))
+        except ValueError as error:
             bag.error(
                 "freecad.constraint.entry",
-                f"constraint {getattr(obj, 'Label', index)!r} entry {index} has a non-numeric "
-                f"weight {weight_text!r}",
+                f"constraint {getattr(obj, 'Label', index)!r} entry {index} {error}",
                 origin,
             )
-            continue
-        if not math.isfinite(weight):
-            bag.error(
-                "freecad.constraint.entry",
-                f"constraint {getattr(obj, 'Label', index)!r} entry {index} weight must be finite",
-                origin,
-            )
-            continue
-        terms.append(ConstraintTerm(node, dof, weight))
     return tuple(terms)
 
 
@@ -438,7 +399,7 @@ def extract_constraints(
     _ = mesh
 
     for index, obj in enumerate(_constraint_objects(analysis), start=1):
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         label = str(getattr(obj, "Label", getattr(obj, "Name", index)))
         raw_type = getattr(obj, "ConstraintType", "")
         key = resolve_constraint_key(raw_type)
@@ -451,7 +412,7 @@ def extract_constraints(
             continue
         definition = CATALOG.constraints[key]
 
-        raw_parameters = _property_map(obj)
+        raw_parameters = constraint_parameters(obj)
         known = {name.lower(): name for name in definition.parameter_names}
         parameters: dict[str, object] = {}
         for raw_name, raw_value in raw_parameters.items():
@@ -463,7 +424,7 @@ def extract_constraints(
             if name in definition.term_fields:
                 parameters[name] = _parse_terms(raw_value, bag, origin, obj)
                 continue
-            parsed = _parse_parameter(raw_value, declaration)
+            parsed = parse_scalar(raw_value, declaration)
             if parsed is None:
                 bag.error(
                     "freecad.constraint.parameter",
@@ -479,7 +440,7 @@ def extract_constraints(
             if name in parameters:
                 continue
             if name in definition.term_fields:
-                rows = _entry_rows(obj)
+                rows = constraint_entries(obj)
                 terms = _parse_terms(rows, bag, origin, obj)
                 if not terms and not rows:
                     bag.error(

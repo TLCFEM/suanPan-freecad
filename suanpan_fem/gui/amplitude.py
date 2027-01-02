@@ -12,6 +12,7 @@ from ..framework.amplitude import (
     parse_amplitude_text,
 )
 from ..framework.units import format_number
+from .editors import RowTable
 
 __all__ = ["AmplitudeDialog"]
 
@@ -46,20 +47,9 @@ class AmplitudeDialog(QtWidgets.QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        self.table = QtWidgets.QTableWidget(0, 2, self)
-        self.table.setHorizontalHeaderLabels(["Time (s)", "Magnitude"])
-        self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.AllEditTriggers)
+        self.table = RowTable("Time (s)", "Magnitude")
         layout.addWidget(self.table)
-
-        row_buttons = QtWidgets.QHBoxLayout()
-        add_button = QtWidgets.QPushButton("Add row")
-        add_button.clicked.connect(self._add_row)
-        row_buttons.addWidget(add_button)
-        remove_button = QtWidgets.QPushButton("Remove selected")
-        remove_button.clicked.connect(self._remove_rows)
-        row_buttons.addWidget(remove_button)
+        row_buttons = self.table.controls("Add row", self._add_row)
         load_button = QtWidgets.QPushButton("Load from file...")
         load_button.clicked.connect(self._load_from_file)
         row_buttons.addWidget(load_button)
@@ -91,36 +81,17 @@ class AmplitudeDialog(QtWidgets.QDialog):
         self.table.setRowCount(0)
         for raw in items:
             time_text, value_text = _split_row(raw)
-            self._append_row(time_text, value_text)
-
-    def _append_row(self, time_text: str, value_text: str) -> None:
-        row = self.table.rowCount()
-        self.table.insertRow(row)
-        self.table.setItem(row, 0, QtWidgets.QTableWidgetItem(time_text))
-        self.table.setItem(row, 1, QtWidgets.QTableWidgetItem(value_text))
+            self.table.append_row(time_text, value_text)
 
     def _add_row(self) -> None:
         time_text = "0"
         if self.table.rowCount():
-            previous = self._cell_text(self.table.rowCount() - 1, 0)
+            previous = self.table.cell_text(self.table.rowCount() - 1, 0)
             try:
                 time_text = format_number(float(previous) + 1.0)
             except ValueError:
                 time_text = "0"
-        self._append_row(time_text, "0")
-        row = self.table.rowCount() - 1
-        self.table.setCurrentCell(row, 0)
-        self.table.editItem(self.table.item(row, 0))
-
-    def _remove_rows(self) -> None:
-        rows = sorted(
-            {index.row() for index in self.table.selectionModel().selectedRows()},
-            reverse=True,
-        )
-        if not rows and self.table.rowCount():
-            rows = [self.table.rowCount() - 1]
-        for row in rows:
-            self.table.removeRow(row)
+        self.table.append_row(time_text, "0", edit=True)
 
     def _load_from_file(self) -> None:
         selected, _ = QtWidgets.QFileDialog.getOpenFileName(
@@ -156,8 +127,8 @@ class AmplitudeDialog(QtWidgets.QDialog):
     def _accept(self) -> None:
         rows: list[str] = []
         for row in range(self.table.rowCount()):
-            time_text = self._cell_text(row, 0)
-            value_text = self._cell_text(row, 1)
+            time_text = self.table.cell_text(row, 0)
+            value_text = self.table.cell_text(row, 1)
             if not time_text and not value_text:
                 continue
             rows.append(f"{time_text}, {value_text}")
@@ -176,10 +147,6 @@ class AmplitudeDialog(QtWidgets.QDialog):
         self._enabled = enabled
         self._values = format_amplitude_values(points)
         self.accept()
-
-    def _cell_text(self, row: int, column: int) -> str:
-        item = self.table.item(row, column)
-        return "" if item is None else item.text().strip()
 
 
 def _split_row(raw: str) -> tuple[str, str]:

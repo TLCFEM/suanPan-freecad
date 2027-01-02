@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 
 from PySide6 import QtCore, QtWidgets
 
+from ..adapters.freecad.parameters import parse_scalar
 from ..catalog.formulations import FORMULATIONS, FormulationDefinition
 from ..framework.fields import REQUIRED, FieldDefinition, ValueType
 from ..framework.units import Quantity, format_number
+from .editors import ChoiceEditor
 
 __all__ = ["ElementOptionsWidget"]
 
@@ -43,43 +44,6 @@ def _format_option_value(value: object) -> str:
     return str(value)
 
 
-def _parse_option_text(declaration: FieldDefinition, text: str) -> object:
-    """Parse a text value according to an element field declaration."""
-    raw = text.strip()
-    kind = declaration.value_type
-    if kind is ValueType.FLAG:
-        lowered = raw.lower()
-        if lowered in {"true", "1", "yes", "on"}:
-            return True
-        if lowered in {"false", "0", "no", "off"}:
-            return False
-        raise ValueError(f"{declaration.key!r} must be true or false")
-    if kind is ValueType.INTEGER:
-        try:
-            return int(raw)
-        except ValueError as error:
-            raise ValueError(f"{declaration.key!r} must be an integer") from error
-    if kind is ValueType.REAL:
-        try:
-            number = float(raw)
-        except ValueError as error:
-            raise ValueError(f"{declaration.key!r} must be a finite number") from error
-        if not math.isfinite(number):
-            raise ValueError(f"{declaration.key!r} must be a finite number")
-        return number
-    if kind is ValueType.QUANTITY:
-        try:
-            number = float(raw)
-        except ValueError as error:
-            raise ValueError(f"{declaration.key!r} must be a finite quantity") from error
-        if not math.isfinite(number):
-            raise ValueError(f"{declaration.key!r} must be a finite quantity")
-        return Quantity(number, declaration.dimension)
-    if kind in (ValueType.CHOICE, ValueType.KEYWORD, ValueType.TEXT):
-        return raw
-    raise ValueError(f"{declaration.key!r} uses unsupported value type {kind.value!r}")
-
-
 def _option_tooltip(declaration: FieldDefinition) -> str:
     """Return a tooltip describing an element option field."""
     parts = [declaration.doc or f"Catalog element option {declaration.key!r}."]
@@ -89,27 +53,6 @@ def _option_tooltip(declaration: FieldDefinition) -> str:
         parts.append("Choices: " + ", ".join(str(choice) for choice in declaration.choices) + ".")
     parts.append("Optional; reset to the default to omit the override.")
     return " ".join(parts)
-
-
-class _ChoiceEditor(QtWidgets.QComboBox):
-    """Combo box storing an element option's declared choices."""
-
-    def __init__(self, choices: tuple[object, ...]) -> None:
-        super().__init__()
-        for choice in choices:
-            self.addItem(str(choice), choice)
-
-    def set_value(self, value: object) -> None:
-        """Select *value* by data or text."""
-        index = self.findData(value)
-        if index < 0:
-            index = self.findText(str(value))
-        if index >= 0:
-            self.setCurrentIndex(index)
-
-    def value(self) -> object:
-        """Return the selected choice."""
-        return self.currentData()
 
 
 class ElementOptionsWidget(QtWidgets.QWidget):
@@ -198,7 +141,7 @@ class ElementOptionsWidget(QtWidgets.QWidget):
         if declaration.value_type is ValueType.FLAG:
             return QtWidgets.QCheckBox()
         if declaration.value_type is ValueType.CHOICE or declaration.choices:
-            return _ChoiceEditor(tuple(declaration.choices))
+            return ChoiceEditor(tuple(declaration.choices))
         return QtWidgets.QLineEdit()
 
     def _reset_page(self, formulation_key: str) -> None:
@@ -216,7 +159,7 @@ class ElementOptionsWidget(QtWidgets.QWidget):
         value: object,
     ) -> None:
         """Set one editor from a parsed option value."""
-        if isinstance(editor, _ChoiceEditor):
+        if isinstance(editor, ChoiceEditor):
             if value is not None:
                 editor.set_value(value)
         elif isinstance(editor, QtWidgets.QCheckBox):
@@ -233,7 +176,7 @@ class ElementOptionsWidget(QtWidgets.QWidget):
         declaration: FieldDefinition,
     ) -> object:
         """Read and validate one editor value, treating blank input as the default."""
-        if isinstance(editor, _ChoiceEditor):
+        if isinstance(editor, ChoiceEditor):
             value = editor.value()
         elif isinstance(editor, QtWidgets.QCheckBox):
             value = editor.isChecked()
@@ -243,7 +186,11 @@ class ElementOptionsWidget(QtWidgets.QWidget):
                 if declaration.default is REQUIRED:
                     raise ValueError(f"{_option_label(declaration)} is required")
                 return declaration.default
-            value = _parse_option_text(declaration, text)
+            value = parse_scalar(text, declaration)
+            if value is None:
+                raise ValueError(
+                    f"{_option_label(declaration)} requires a valid {declaration.value_type.value}"
+                )
         else:
             raise ValueError(f"{_option_label(declaration)} has an unsupported editor")
         problems = declaration.validate(value)
@@ -280,18 +227,11 @@ class ElementOptionsWidget(QtWidgets.QWidget):
             if editor is None:
                 self._preserved[key] = str(raw_value)
                 continue
-            try:
-                if isinstance(editor, _ChoiceEditor):
-                    value = str(raw_value).strip()
-                    if value not in declaration.choices:
-                        raise ValueError
-                elif isinstance(editor, QtWidgets.QCheckBox):
-                    value = _parse_option_text(declaration, str(raw_value))
-                else:
-                    value = _parse_option_text(declaration, str(raw_value))
-                self._set_editor_value(editor, declaration, value)
-            except ValueError:
+            value = parse_scalar(raw_value, declaration)
+            if value is None or (declaration.choices and value not in declaration.choices):
                 self._preserved[key] = str(raw_value)
+                continue
+            self._set_editor_value(editor, declaration, value)
 
     def selected_formulation(self) -> str | None:
         """Return the selected formulation key, if any."""

@@ -10,7 +10,7 @@ from femmesh import meshtools
 
 from ...framework.amplitude import parse_amplitude_rows
 from ...framework.diagnostics import DiagnosticBag
-from ...framework.identity import EntityRef, OriginRef
+from ...framework.identity import EntityRef
 from ...framework.model import (
     AmplitudeDefinition,
     DofValue,
@@ -21,6 +21,7 @@ from ...framework.model import (
     SurfaceLoad,
     Vector3,
 )
+from .identity import object_origin
 
 __all__ = ["boundary_facets", "extract_loads", "extract_supports"]
 
@@ -35,16 +36,6 @@ _ROTATIONS = (
     ("ROTY", "rotyFree", "yRotation"),
     ("ROTZ", "rotzFree", "zRotation"),
 )
-
-
-def _origin(document: str, obj: object, subelement: str | None = None) -> OriginRef:
-    return OriginRef(
-        document=document,
-        object_id=int(getattr(obj, "ID", 0) or 0),
-        label=str(getattr(obj, "Label", "")),
-        object_type=str(getattr(obj, "TypeId", "")),
-        subelement=subelement,
-    )
 
 
 def _node_key(node_id: object) -> str:
@@ -73,7 +64,7 @@ def _extract_amplitude(
     if not bool(getattr(obj, "EnableAmplitude", False)):
         return None
     key = str(getattr(obj, "Name", ""))
-    origin = _origin(document, obj)
+    origin = object_origin(document, obj)
     if not key:
         bag.error(
             "freecad.amplitude.name",
@@ -114,21 +105,22 @@ def extract_supports(
         obj = femobj.get("Object")
         if obj is None:
             continue
+        origin = object_origin(document, obj)
         nodes = _resolve_nodes(femobj, known)
         if not nodes:
             bag.error(
                 "freecad.support.empty",
                 f"fixed constraint {getattr(obj, 'Label', index)!r} resolves to no mesh nodes",
-                _origin(document, obj),
+                origin,
             )
             continue
         supports.append(
             SupportCondition(
-                EntityRef("support", str(getattr(obj, "Name", index)), _origin(document, obj)),
+                EntityRef("support", str(getattr(obj, "Name", index)), origin),
                 "dirichlet",
                 nodes,
                 tuple(DofValue(dof, 0.0) for dof in active),
-                _origin(document, obj),
+                origin,
                 tuple(active),
             )
         )
@@ -137,13 +129,14 @@ def extract_supports(
         obj = femobj.get("Object")
         if obj is None:
             continue
+        origin = object_origin(document, obj)
         nodes = _resolve_nodes(femobj, known)
         if not nodes:
             bag.error(
                 "freecad.support.empty",
                 f"displacement constraint {getattr(obj, 'Label', index)!r} resolves to no "
                 "mesh nodes",
-                _origin(document, obj),
+                origin,
             )
             continue
         values = _prescribed_values(obj, active)
@@ -154,11 +147,11 @@ def extract_supports(
         trivial = amplitude is None and all(item.value == 0 for item in values)
         supports.append(
             SupportCondition(
-                EntityRef("support", str(getattr(obj, "Name", index)), _origin(document, obj)),
+                EntityRef("support", str(getattr(obj, "Name", index)), origin),
                 "dirichlet" if trivial else "prescribed_displacement",
                 nodes,
                 tuple(values),
-                _origin(document, obj),
+                origin,
                 tuple(active),
                 amplitude,
             )
@@ -215,7 +208,7 @@ def _extract_forces(
         obj = femobj.get("Object")
         if obj is None:
             continue
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         direction = _direction(obj)
         length = direction.norm()
         if not math.isfinite(length) or length == 0:
@@ -255,10 +248,10 @@ def _extract_forces(
         amplitude = _extract_amplitude(obj, document, bag, amplitudes)
         conditions.append(
             LoadCondition(
-                EntityRef("load", str(getattr(obj, "Name", index)), _origin(document, obj)),
+                EntityRef("load", str(getattr(obj, "Name", index)), origin),
                 "nodal_force",
                 tuple(nodal),
-                _origin(document, obj),
+                origin,
                 amplitude=amplitude,
             )
         )
@@ -310,7 +303,7 @@ def _extract_pressures(
         obj = femobj.get("Object")
         if obj is None:
             continue
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         if bool(getattr(obj, "EnableAmplitude", False)):
             bag.warning(
                 "freecad.amplitude.unsupported",
@@ -340,7 +333,7 @@ def _extract_pressures(
                             cell_id,
                             ordered,
                             signed,
-                            _origin(document, obj, name),
+                            object_origin(document, obj, name),
                         )
                     )
                     matched = True
@@ -349,7 +342,7 @@ def _extract_pressures(
                         "freecad.pressure.region",
                         f"pressure {getattr(obj, 'Label', index)!r} face {name} matches no "
                         "boundary facet",
-                        _origin(document, obj, name),
+                        object_origin(document, obj, name),
                     )
         if not surface_loads:
             bag.error("freecad.pressure.empty", "pressure resolves to no mesh facets", origin)

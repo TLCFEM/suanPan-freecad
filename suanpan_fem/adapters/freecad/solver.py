@@ -8,9 +8,15 @@ from femsolver import run, solverbase
 
 from ...catalog.analysis import ANALYSIS_TYPES
 from ...catalog.convergers import CONVERGER_TYPES, CONVERGERS, DEFAULT_CONVERGER
-from ...catalog.formulations import FORMULATIONS
-from ...catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES
+from ...catalog.integrators import INTEGRATOR_TYPES
 from . import tasks
+from .settings import (
+    DEFAULTS,
+    EIGEN_MODE_TYPES,
+    LINE_BEHAVIORS,
+    MEMBRANE_FORMULATIONS,
+    MODEL_SPACES,
+)
 
 __all__ = [
     "ANALYSIS_TYPES",
@@ -25,12 +31,6 @@ __all__ = [
     "create",
 ]
 
-MODEL_SPACES = ("3D", "plane stress", "plane strain")
-LINE_BEHAVIORS = ("beam", "truss")
-MEMBRANE_FORMULATIONS = (
-    "default",
-    *sorted(key for key in FORMULATIONS if key.startswith("membrane.")),
-)
 ICON = str(Path(__file__).resolve().parents[2] / "resources" / "icons" / "suanpan.svg")
 
 # Property groups form a tiered editor: analysis procedure, element selection, numerical step
@@ -61,16 +61,6 @@ _CONVERGENCE_PROPERTIES = (
 _DYNAMIC_PROPERTIES = ("Integrator", "IntegratorParameters")
 _EIGEN_PROPERTIES = ("EigenModeCount", "EigenModeType")
 
-_DEFAULT_STEP_TIME = 1.0
-_DEFAULT_MIN_STEP_SIZE = 1.0e-8
-_DEFAULT_MAX_STEP_SIZE = 0.0
-_DEFAULT_INITIAL_STEP_SIZE = 0.0
-_DEFAULT_MAX_SUBSTEPS = 1000
-_DEFAULT_TOLERANCE = 1.0e-10
-_DEFAULT_MAX_ITERATIONS = 20
-_DEFAULT_EIGEN_MODE_COUNT = 4
-EIGEN_MODE_TYPES = ("S", "L")
-
 _PROPERTY_TYPES = {
     "bool": "App::PropertyBool",
     "enum": "App::PropertyEnumeration",
@@ -94,13 +84,15 @@ def _add(
     kind: str,
     name: str,
     description: str,
-    value: object,
     group: str,
     *,
     choices: tuple[str, ...] = (),
     locked: bool = False,
+    value: object | None = None,
 ) -> None:
     """Create one solver property in *group*, preserving restored values."""
+    if value is None:
+        value = DEFAULTS[name]
     if hasattr(obj, name):
         if choices:
             current = getattr(obj, name)
@@ -153,7 +145,6 @@ class Proxy(solverbase.Proxy):
             "enum",
             "AnalysisType",
             "Analysis procedure executed by suanPan",
-            "static",
             GROUP_ANALYSIS,
             choices=ANALYSIS_TYPES,
             locked=True,
@@ -163,7 +154,6 @@ class Proxy(solverbase.Proxy):
             "enum",
             "ModelSpace",
             "Geometric model space: 3D uses solids for volume meshes and shells for face meshes",
-            MODEL_SPACES[0],
             GROUP_ELEMENT,
             choices=MODEL_SPACES,
         )
@@ -173,7 +163,6 @@ class Proxy(solverbase.Proxy):
             "LineBehavior",
             "Interpret line elements as beams with rotational degrees of freedom or as "
             "two-node trusses",
-            LINE_BEHAVIORS[0],
             GROUP_ELEMENT,
             choices=LINE_BEHAVIORS,
         )
@@ -183,7 +172,6 @@ class Proxy(solverbase.Proxy):
             "MembraneFormulation",
             "Element formulation for planar face meshes in plane stress or plane strain; "
             "default selects CP3 or CP4 by topology",
-            MEMBRANE_FORMULATIONS[0],
             GROUP_ELEMENT,
             choices=MEMBRANE_FORMULATIONS,
         )
@@ -192,7 +180,6 @@ class Proxy(solverbase.Proxy):
             "bool",
             "nlgeom",
             "Use geometrically nonlinear kinematics; disabled runs linear small-strain analysis",
-            False,
             GROUP_ELEMENT,
         )
         _add(
@@ -201,7 +188,6 @@ class Proxy(solverbase.Proxy):
             "ElementParameters",
             "Element option overrides keyed by '<formulation>.<option>', for example "
             "membrane.cp4.reduced_scheme",
-            {},
             GROUP_ELEMENT,
         )
         _add(
@@ -209,7 +195,6 @@ class Proxy(solverbase.Proxy):
             "float",
             "StepTime",
             "Analysis step period in seconds (suanPan pseudo-time for a static step)",
-            _DEFAULT_STEP_TIME,
             GROUP_STEP,
         )
         _add(
@@ -217,7 +202,6 @@ class Proxy(solverbase.Proxy):
             "bool",
             "FixedStepSize",
             "Use a constant step size instead of adaptive substepping",
-            False,
             GROUP_STEP,
         )
         _add(
@@ -225,7 +209,6 @@ class Proxy(solverbase.Proxy):
             "float",
             "InitialStepSize",
             "Initial step size in seconds; zero follows the step time",
-            _DEFAULT_INITIAL_STEP_SIZE,
             GROUP_STEP,
         )
         _add(
@@ -233,7 +216,6 @@ class Proxy(solverbase.Proxy):
             "float",
             "MinimumStepSize",
             "Smallest step size in seconds before the analysis aborts",
-            _DEFAULT_MIN_STEP_SIZE,
             GROUP_STEP,
         )
         _add(
@@ -241,7 +223,6 @@ class Proxy(solverbase.Proxy):
             "float",
             "MaximumStepSize",
             "Largest step size in seconds; zero follows the step time",
-            _DEFAULT_MAX_STEP_SIZE,
             GROUP_STEP,
         )
         _add(
@@ -249,7 +230,6 @@ class Proxy(solverbase.Proxy):
             "integer",
             "MaxSubsteps",
             "Maximum number of substeps in one analysis step",
-            _DEFAULT_MAX_SUBSTEPS,
             GROUP_STEP,
         )
         _add(
@@ -257,7 +237,6 @@ class Proxy(solverbase.Proxy):
             "bool",
             "SparseMatrix",
             "Use sparse matrix storage; disabled uses dense banded storage",
-            False,
             GROUP_SOLVER,
         )
         _add(
@@ -265,7 +244,6 @@ class Proxy(solverbase.Proxy):
             "bool",
             "SymmetricMatrix",
             "Store only the symmetric part of the system matrix",
-            False,
             GROUP_SOLVER,
         )
         _add(
@@ -273,7 +251,6 @@ class Proxy(solverbase.Proxy):
             "enum",
             "ConvergerType",
             "Scalar convergence test used between iterations",
-            DEFAULT_CONVERGER,
             GROUP_CONVERGENCE,
             choices=CONVERGER_TYPES,
         )
@@ -282,7 +259,6 @@ class Proxy(solverbase.Proxy):
             "float",
             "ConvergenceTolerance",
             "Convergence test tolerance; unused by FixedNumber",
-            _DEFAULT_TOLERANCE,
             GROUP_CONVERGENCE,
         )
         _add(
@@ -290,7 +266,6 @@ class Proxy(solverbase.Proxy):
             "integer",
             "MaxIterations",
             "Maximum iterations per substep",
-            _DEFAULT_MAX_ITERATIONS,
             GROUP_CONVERGENCE,
         )
         _add(
@@ -298,7 +273,6 @@ class Proxy(solverbase.Proxy):
             "bool",
             "ConvergerPrint",
             "Print convergence information for every iteration",
-            True,
             GROUP_CONVERGENCE,
         )
         _add(
@@ -306,11 +280,10 @@ class Proxy(solverbase.Proxy):
             "file",
             "Executable",
             "Path to the suanPan executable; empty searches the environment and PATH",
-            "",
             GROUP_OUTPUT,
         )
         # Older documents store the selection as an index into four presets.
-        output = getattr(obj, "Output", "U,S")
+        output = getattr(obj, "Output", DEFAULTS["Output"])
         if (
             hasattr(obj, "Output")
             and obj.getTypeIdOfProperty("Output") == "App::PropertyEnumeration"
@@ -321,15 +294,14 @@ class Proxy(solverbase.Proxy):
             "string",
             "Output",
             "Comma-separated final-state VTK fields (displacement U is required)",
-            output,
             GROUP_OUTPUT,
+            value=output,
         )
         _add(
             obj,
             "bool",
             "KeepResults",
             "Retain result objects from earlier runs in the analysis",
-            True,
             GROUP_OUTPUT,
         )
         _add(
@@ -337,7 +309,6 @@ class Proxy(solverbase.Proxy):
             "integer",
             "EigenModeCount",
             "Number of eigenpairs requested by a frequency analysis",
-            _DEFAULT_EIGEN_MODE_COUNT,
             GROUP_EIGEN,
         )
         _add(
@@ -345,7 +316,6 @@ class Proxy(solverbase.Proxy):
             "enum",
             "EigenModeType",
             "Eigenvalue target: S for smallest magnitude, L for largest magnitude",
-            "S",
             GROUP_EIGEN,
             choices=EIGEN_MODE_TYPES,
         )
@@ -354,7 +324,6 @@ class Proxy(solverbase.Proxy):
             "enum",
             "Integrator",
             "Time integrator for a dynamic analysis",
-            DEFAULT_INTEGRATOR,
             GROUP_DYNAMIC,
             choices=INTEGRATOR_TYPES,
         )
@@ -363,7 +332,6 @@ class Proxy(solverbase.Proxy):
             "map",
             "IntegratorParameters",
             "Integrator parameter map; keys and defaults are declared by the integrator catalog",
-            {},
             GROUP_DYNAMIC,
         )
         _update_visibility(obj)

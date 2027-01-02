@@ -8,25 +8,26 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 
+from ..adapters.freecad.parameters import parse_scalar
+from ..adapters.freecad.settings import (
+    DEFAULTS,
+    EIGEN_MODE_TYPES,
+    LINE_BEHAVIORS,
+    MEMBRANE_FORMULATIONS,
+    MODEL_SPACES,
+)
 from ..catalog.analysis import ANALYSIS_TYPES
-from ..catalog.convergers import CONVERGER_TYPES, CONVERGERS, DEFAULT_CONVERGER
+from ..catalog.convergers import CONVERGER_TYPES, CONVERGERS
 from ..catalog.formulations import FORMULATIONS
-from ..catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATOR_TYPES, INTEGRATORS
+from ..catalog.integrators import INTEGRATOR_TYPES, INTEGRATORS
 from ..catalog.outputs import OUTPUT_DEFINITIONS, OUTPUT_GROUPS
-from ..framework.fields import ValueType
 from ..framework.units import format_number
+from .editors import RowTable
 from .element import ElementOptionsWidget
 from .material import MaterialSelectionWidget, materials_for_solver
 
 __all__ = ["AnalysisSettingsDialog", "SolverSettingsDialog"]
 
-MODEL_SPACES = ("3D", "plane stress", "plane strain")
-LINE_BEHAVIORS = ("beam", "truss")
-MEMBRANE_FORMULATIONS = (
-    "default",
-    *sorted(key for key in FORMULATIONS if key.startswith("membrane.")),
-)
-EIGEN_MODE_TYPES = ("S", "L")
 MODEL_SPACE_DESCRIPTIONS = {
     "3D": "Volume meshes use solid elements; face meshes use shell elements",
     "plane stress": "Planar face meshes use 2D membrane elements in plane stress",
@@ -39,34 +40,6 @@ LINE_BEHAVIOR_DESCRIPTIONS = {
 DEFAULT_MEMBRANE_DESCRIPTION = (
     "Automatic membrane selection: triangular meshes use CP3, quadrilateral meshes use CP4"
 )
-
-_DEFAULTS: dict[str, object] = {
-    "AnalysisType": ANALYSIS_TYPES[0],
-    "ModelSpace": MODEL_SPACES[0],
-    "LineBehavior": LINE_BEHAVIORS[0],
-    "MembraneFormulation": MEMBRANE_FORMULATIONS[0],
-    "nlgeom": False,
-    "ElementParameters": {},
-    "StepTime": 1.0,
-    "FixedStepSize": False,
-    "InitialStepSize": 0.0,
-    "MinimumStepSize": 1.0e-8,
-    "MaximumStepSize": 0.0,
-    "MaxSubsteps": 1000,
-    "SparseMatrix": False,
-    "SymmetricMatrix": False,
-    "ConvergerType": DEFAULT_CONVERGER,
-    "ConvergenceTolerance": 1.0e-10,
-    "MaxIterations": 20,
-    "ConvergerPrint": True,
-    "Executable": "",
-    "Output": "U,S",
-    "KeepResults": True,
-    "EigenModeCount": 4,
-    "EigenModeType": "S",
-    "Integrator": DEFAULT_INTEGRATOR,
-    "IntegratorParameters": {},
-}
 
 
 def _set_choice(combo: QtWidgets.QComboBox, value: object) -> None:
@@ -162,36 +135,6 @@ def _parse_integer(editor: QtWidgets.QLineEdit, label: str) -> int:
         raise ValueError(f"{label} must be an integer") from error
 
 
-def _parse_parameter_value(text: str, declaration: object) -> object | None:
-    """Parse one integrator parameter value according to its catalog declaration."""
-    kind = getattr(declaration, "value_type", None)
-    if kind is ValueType.INTEGER:
-        try:
-            return int(text)
-        except ValueError:
-            return None
-    if kind is ValueType.REAL:
-        try:
-            value = float(text)
-        except ValueError:
-            return None
-        return value if math.isfinite(value) else None
-    if kind is ValueType.FLAG:
-        token = text.strip().lower()
-        if token in {"true", "1", "yes", "on"}:
-            return True
-        if token in {"false", "0", "no", "off"}:
-            return False
-        return None
-    if kind in (ValueType.TEXT, ValueType.KEYWORD, ValueType.CHOICE):
-        return text
-    try:
-        value = float(text)
-    except ValueError:
-        return None
-    return value if math.isfinite(value) else None
-
-
 class _ParameterEditor(QtWidgets.QWidget):
     """Two-column key/value table for dynamic integrator parameters."""
 
@@ -199,20 +142,9 @@ class _ParameterEditor(QtWidgets.QWidget):
         super().__init__(parent)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.table = QtWidgets.QTableWidget(0, 2, self)
-        self.table.setHorizontalHeaderLabels(["Parameter", "Value"])
-        self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.AllEditTriggers)
+        self.table = RowTable("Parameter", "Value")
         layout.addWidget(self.table)
-
-        buttons = QtWidgets.QHBoxLayout()
-        add_button = QtWidgets.QPushButton("Add parameter")
-        add_button.clicked.connect(self._add_parameter)
-        buttons.addWidget(add_button)
-        remove_button = QtWidgets.QPushButton("Remove selected")
-        remove_button.clicked.connect(self._remove_parameters)
-        buttons.addWidget(remove_button)
+        buttons = self.table.controls("Add parameter", self._add_parameter)
         buttons.addStretch(1)
         layout.addLayout(buttons)
 
@@ -222,40 +154,17 @@ class _ParameterEditor(QtWidgets.QWidget):
         if not isinstance(parameters, Mapping):
             return
         for name, value in parameters.items():
-            self._append_row(str(name), str(value))
-
-    def _append_row(self, name: str, value: str) -> None:
-        row = self.table.rowCount()
-        self.table.insertRow(row)
-        self.table.setItem(row, 0, QtWidgets.QTableWidgetItem(name))
-        self.table.setItem(row, 1, QtWidgets.QTableWidgetItem(value))
+            self.table.append_row(str(name), str(value))
 
     def _add_parameter(self) -> None:
-        self._append_row("", "")
-        row = self.table.rowCount() - 1
-        self.table.setCurrentCell(row, 0)
-        self.table.editItem(self.table.item(row, 0))
-
-    def _remove_parameters(self) -> None:
-        rows = sorted(
-            {index.row() for index in self.table.selectionModel().selectedRows()},
-            reverse=True,
-        )
-        if not rows and self.table.rowCount():
-            rows = [self.table.rowCount() - 1]
-        for row in rows:
-            self.table.removeRow(row)
-
-    def _cell_text(self, row: int, column: int) -> str:
-        item = self.table.item(row, column)
-        return "" if item is None else item.text().strip()
+        self.table.append_row("", "", edit=True)
 
     def parameters(self) -> dict[str, str]:
         """Return the edited parameter mapping, validating names and duplicates."""
         result: dict[str, str] = {}
         for row in range(self.table.rowCount()):
-            name = self._cell_text(row, 0)
-            value = self._cell_text(row, 1)
+            name = self.table.cell_text(row, 0)
+            value = self.table.cell_text(row, 1)
             if not name and not value:
                 continue
             if not name:
@@ -403,7 +312,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
     def _build_step_page(self) -> None:
         _page, form = self._add_page("step", "Step control")
         self.step_time = _text_field(
-            _DEFAULTS["StepTime"],
+            DEFAULTS["StepTime"],
             "Analysis step period in seconds (suanPan pseudo-time for a static step)",
         )
         form.addRow("Step time (s)", self.step_time)
@@ -413,25 +322,25 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         form.addRow("Fixed step size", self.fixed_step_size)
 
         self.initial_step_size = _text_field(
-            _DEFAULTS["InitialStepSize"],
+            DEFAULTS["InitialStepSize"],
             "Initial step size in seconds; zero follows the step time",
         )
         form.addRow("Initial step size (s)", self.initial_step_size)
 
         self.minimum_step_size = _text_field(
-            _DEFAULTS["MinimumStepSize"],
+            DEFAULTS["MinimumStepSize"],
             "Smallest step size in seconds before the analysis aborts",
         )
         form.addRow("Minimum step size (s)", self.minimum_step_size)
 
         self.maximum_step_size = _text_field(
-            _DEFAULTS["MaximumStepSize"],
+            DEFAULTS["MaximumStepSize"],
             "Largest step size in seconds; zero follows the step time",
         )
         form.addRow("Maximum step size (s)", self.maximum_step_size)
 
         self.max_substeps = _text_field(
-            _DEFAULTS["MaxSubsteps"],
+            DEFAULTS["MaxSubsteps"],
             "Maximum number of substeps in one analysis step",
         )
         form.addRow("Maximum substeps", self.max_substeps)
@@ -476,12 +385,12 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
         form.addRow(self.converger_description)
 
         self.convergence_tolerance = _text_field(
-            _DEFAULTS["ConvergenceTolerance"],
+            DEFAULTS["ConvergenceTolerance"],
             "Convergence test tolerance",
         )
         form.addRow("Tolerance", self.convergence_tolerance)
         self.max_iterations = _text_field(
-            _DEFAULTS["MaxIterations"],
+            DEFAULTS["MaxIterations"],
             "Maximum iterations per substep",
         )
         form.addRow("Maximum iterations", self.max_iterations)
@@ -518,7 +427,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
     def _build_eigen_page(self) -> None:
         _page, form = self._add_page("eigen", "Eigen")
         self.eigen_mode_count = _text_field(
-            _DEFAULTS["EigenModeCount"],
+            DEFAULTS["EigenModeCount"],
             "Number of eigenpairs requested by a frequency analysis",
         )
         form.addRow("Mode count", self.eigen_mode_count)
@@ -591,7 +500,7 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
 
     def _populate(self, solver: object) -> None:
         def value(name: str) -> object:
-            return getattr(solver, name, _DEFAULTS[name])
+            return getattr(solver, name, DEFAULTS[name])
 
         _set_choice(self.analysis_type, value("AnalysisType"))
         _set_choice(self.model_space, value("ModelSpace"))
@@ -787,21 +696,19 @@ class AnalysisSettingsDialog(QtWidgets.QDialog):
             return parameters
         key = str(self.integrator.currentData())
         definition = INTEGRATORS.get(key)
+        if definition is None:
+            raise ValueError(f"Unknown integrator {key!r}")
         parsed: dict[str, object] = {}
         for name, text in parameters.items():
-            declaration = (
-                definition.parameter(name)
-                if definition is not None and name in definition.parameter_names
-                else None
-            )
-            value = _parse_parameter_value(text, declaration)
+            if name not in definition.parameter_names:
+                raise ValueError(f"unknown integrator parameter {name!r}")
+            value = parse_scalar(text, definition.parameter(name))
             if value is None:
                 raise ValueError(f"integrator parameter {name!r} has an invalid value {text!r}")
             parsed[name] = value
-        if definition is not None:
-            problems = definition.validate_parameters(parsed)
-            if problems:
-                raise ValueError("; ".join(problems))
+        problems = definition.validate_parameters(parsed)
+        if problems:
+            raise ValueError("; ".join(problems))
         return parameters
 
     def _accept(self) -> None:

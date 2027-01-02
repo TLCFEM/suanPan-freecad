@@ -13,8 +13,7 @@ from ...catalog.convergers import CONVERGERS, DEFAULT_CONVERGER
 from ...catalog.formulations import FORMULATIONS, FormulationDefinition
 from ...catalog.integrators import DEFAULT_INTEGRATOR, INTEGRATORS
 from ...framework.diagnostics import DiagnosticBag
-from ...framework.fields import ValueType
-from ...framework.identity import EntityRef, OriginRef
+from ...framework.identity import EntityRef
 from ...framework.model import (
     AnalysisMemberRecord,
     AnalysisSettings,
@@ -27,6 +26,9 @@ from ...framework.model import (
 )
 from ...framework.units import TIME, Quantity
 from . import conditions, constraints, materials, mesh
+from .identity import object_origin
+from .parameters import parse_scalar
+from .settings import LINE_BEHAVIORS, MODEL_SPACES
 
 __all__ = ["ExtractionError", "extract_snapshot", "select_mesh"]
 
@@ -37,9 +39,6 @@ _TRUSS_2D_DOFS = ("UX", "UY")
 _TRUSS_3D_DOFS = ("UX", "UY", "UZ")
 _BEAM_2D_DOFS = ("UX", "UY", "ROTZ")
 _BEAM_3D_DOFS = ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
-_MODEL_SPACES = ("3D", "plane stress", "plane strain")
-_LINE_BEHAVIORS = ("beam", "truss")
-
 _SUPPORTED_TYPES = (
     "Fem::FemMeshObject",
     "App::MaterialObject",
@@ -61,15 +60,6 @@ _IGNORED_TYPES = (
 
 class ExtractionError(RuntimeError):
     """Raised when a document cannot be converted into a snapshot."""
-
-
-def _origin(document: str, obj: object) -> OriginRef:
-    return OriginRef(
-        document=document,
-        object_id=int(getattr(obj, "ID", 0) or 0),
-        label=str(getattr(obj, "Label", "")),
-        object_type=str(getattr(obj, "TypeId", "")),
-    )
 
 
 def _host_version() -> str:
@@ -125,7 +115,7 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
         bag.warning(
             "freecad.mesh.sets",
             f"could not resolve mesh sets with FreeCAD helpers: {mesh_error}",
-            _origin(document_id, mesh_obj),
+            object_origin(document_id, mesh_obj),
             hint="material and condition references are still read from each analysis member",
         )
 
@@ -209,7 +199,7 @@ def extract_snapshot(document: object, analysis: object) -> tuple[DocumentSnapsh
 
     formulation_assignments: tuple[FormulationAssignment, ...] = ()
     if membrane_formulation is not None and solver is not None:
-        origin = _origin(document_id, solver)
+        origin = object_origin(document_id, solver)
         formulation_assignments = (
             FormulationAssignment(
                 EntityRef("formulation", str(getattr(solver, "Name", "solver")), origin),
@@ -244,7 +234,7 @@ def _analysis_space(
     mesh_obj: object,
 ) -> tuple[str, int]:
     raw = getattr(solver, "ModelSpace", None) if solver is not None else None
-    if raw in _MODEL_SPACES:
+    if raw in MODEL_SPACES:
         model_space = str(raw)
     elif extraction.dimension == 3:
         model_space = "3D"
@@ -256,7 +246,7 @@ def _analysis_space(
             "freecad.model_space.mesh",
             f"ModelSpace {model_space!r} requires a planar mesh, but the selected mesh has "
             "non-planar elements",
-            _origin(document, mesh_obj),
+            object_origin(document, mesh_obj),
         )
         return "3D", 3
     if extraction.dimension == 2 and model_space != "3D":
@@ -266,7 +256,7 @@ def _analysis_space(
 
 def _line_behavior(solver: object | None) -> str:
     raw = getattr(solver, "LineBehavior", None) if solver is not None else None
-    return str(raw) if raw in _LINE_BEHAVIORS else "beam"
+    return str(raw) if raw in LINE_BEHAVIORS else "beam"
 
 
 def _membrane_formulation(
@@ -280,7 +270,7 @@ def _membrane_formulation(
     raw = getattr(solver, "MembraneFormulation", None) if solver is not None else None
     if raw in (None, "", "default"):
         return None
-    origin = _origin(document, solver)
+    origin = object_origin(document, solver)
     if _is_line(extraction) or extraction.dimension != 2 or analysis_dimension != 2:
         bag.error(
             "freecad.formulation.membrane",
@@ -487,52 +477,21 @@ def _integrator_settings(
                 "integrator parameter names must not be empty",
             )
             continue
-        declaration = (
-            definition.parameter(name)
-            if definition is not None and name in definition.parameter_names
-            else None
-        )
-        parsed = _parse_declared_parameter(raw_value, declaration)
+        if name in parameters:
+            bag.error("freecad.integrator.parameter", f"integrator parameter {name!r} is repeated")
+            continue
+        if definition is None or name not in definition.parameter_names:
+            bag.error("freecad.integrator.parameter", f"unknown integrator parameter {name!r}")
+            continue
+        parsed = parse_scalar(raw_value, definition.parameter(name))
         if parsed is None:
             bag.error(
                 "freecad.integrator.parameter",
-                f"integrator parameter {name!r} must have a numeric value",
+                f"integrator parameter {name!r} has an invalid value {raw_value!r}",
             )
             continue
         parameters[name] = parsed
     return key, parameters
-
-
-def _parse_declared_parameter(
-    raw_value: object,
-    declaration: object,
-) -> object | None:
-    kind = getattr(declaration, "value_type", None)
-    try:
-        if kind is ValueType.INTEGER:
-            if isinstance(raw_value, bool):
-                return None
-            return int(raw_value) if isinstance(raw_value, int) else int(str(raw_value).strip())
-        if kind is ValueType.REAL:
-            if isinstance(raw_value, bool):
-                return None
-            return float(raw_value)
-        if kind is ValueType.FLAG:
-            if isinstance(raw_value, bool):
-                return raw_value
-            token = str(raw_value).strip().lower()
-            if token in {"true", "1", "yes", "on"}:
-                return True
-            if token in {"false", "0", "no", "off"}:
-                return False
-            return None
-        if kind in (ValueType.TEXT, ValueType.KEYWORD, ValueType.CHOICE):
-            return str(raw_value)
-        if isinstance(raw_value, bool):
-            return None
-        return float(raw_value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _element_parameters(
@@ -589,7 +548,7 @@ def _element_parameters(
                 f"element parameter {key!r} is repeated",
             )
             continue
-        value = _parse_declared_parameter(raw_value, declaration)
+        value = parse_scalar(raw_value, declaration)
         if value is None:
             bag.error(
                 "freecad.element.parameter",
@@ -642,7 +601,7 @@ def _member_records(
 ) -> tuple[AnalysisMemberRecord, ...]:
     records: list[AnalysisMemberRecord] = []
     for index, obj in enumerate(getattr(analysis, "Group", ()) or (), start=1):
-        origin = _origin(document, obj)
+        origin = object_origin(document, obj)
         label = str(getattr(obj, "Label", ""))
         object_type = str(getattr(obj, "TypeId", ""))
         if obj is solver or constraints.is_generic_constraint(obj):

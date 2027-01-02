@@ -57,6 +57,8 @@ def validate(
     orientations = {orientation.id: orientation for orientation in model.orientations}
     for cell in model.cells:
         formulation = catalog.formulation(cell.formulation_key)
+        parameters = model.snapshot.analysis.element_parameters.get(cell.formulation_key, {})
+        command = formulation.command_for_parameters(parameters) or formulation.command
         if cell.material_id not in materials:
             bag.error(
                 "validate.cell.material",
@@ -72,7 +74,7 @@ def validate(
                 "validate.cell.section",
                 f"cell {cell.cell_id!r} references unknown section {cell.section_id!r}",
             )
-        if "orientation" in formulation.command.field_names:
+        if "orientation" in command.field_names:
             if cell.orientation_id is None:
                 bag.error(
                     "validate.cell.orientation",

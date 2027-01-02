@@ -619,7 +619,7 @@ def _resolve_outputs(
     formulations: Mapping[str, str],
     bag: DiagnosticBag,
 ) -> tuple[OutputRequest, ...]:
-    contributing = {catalog.formulation(key) for key in formulations.values()}
+    contributing = {key: catalog.formulation(key) for key in formulations.values()}
     analysis = catalog.analyses.get(snapshot.analysis.procedure)
     laws = {item.law_key for item in snapshot.materials if item.cell_ids}
     supported: list[OutputRequest] = []
@@ -644,7 +644,7 @@ def _resolve_outputs(
             continue
         missing = sorted(
             formulation.key
-            for formulation in contributing
+            for formulation in contributing.values()
             if request.key not in formulation.traits.output_capabilities
         )
         incompatible = (

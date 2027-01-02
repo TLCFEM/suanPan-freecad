@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ..framework.diagnostics import Diagnostic, DiagnosticBag
-from ..framework.fields import CommandDefinition, ValueType
+from ..framework.fields import REQUIRED, CommandDefinition, ValueType
 from ..framework.units import TIME
 from .analysis import ANALYSES, AnalysisDefinition, AnalysisKind, ControlDefinition
 from .commands import AMPLITUDE_TABULAR, NODE_COMMAND, PLOT_SAVE_COMMAND
@@ -219,6 +219,70 @@ class CapabilityCatalog:
                         f"formulation {key!r} kinematic family "
                         f"{formulation.traits.kinematic_family!r} is incompatible with section "
                         f"{family!r}",
+                    )
+            if formulation.selector_field is None:
+                if formulation.command_variants:
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} declares command variants without a selector field",
+                    )
+                continue
+            selector = formulation.selector_field
+            if selector.key in formulation.command.field_names:
+                bag.error(
+                    "catalog.formulation.variant",
+                    f"formulation {key!r} selector field {selector.key!r} collides with a "
+                    "command field",
+                )
+            if not formulation.command_variants:
+                bag.error(
+                    "catalog.formulation.variant",
+                    f"formulation {key!r} declares a selector field without command variants",
+                )
+                continue
+            if not selector.choices:
+                bag.error(
+                    "catalog.formulation.variant",
+                    f"formulation {key!r} selector field {selector.key!r} has no choices",
+                )
+            if selector.default is REQUIRED or selector.default not in formulation.command_variants:
+                bag.error(
+                    "catalog.formulation.variant",
+                    f"formulation {key!r} selector default {selector.default!r} has no command "
+                    "variant",
+                )
+            for choice in selector.choices:
+                if choice not in formulation.command_variants:
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} selector choice {choice!r} has no command variant",
+                    )
+            for choice, variant in formulation.command_variants.items():
+                if choice not in selector.choices:
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} command variant {choice!r} is not a selector choice",
+                    )
+                if variant.tag_namespace != formulation.command.tag_namespace:
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} command variant {choice!r} uses a different "
+                        "tag namespace",
+                    )
+                if variant.field_names != formulation.command.field_names:
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} command variant {choice!r} has different fields "
+                        "from the default command",
+                    )
+                if (
+                    len(variant.tokens) != len(formulation.command.tokens)
+                    or variant.tokens[:-1] != formulation.command.tokens[:-1]
+                ):
+                    bag.error(
+                        "catalog.formulation.variant",
+                        f"formulation {key!r} command variant {choice!r} does not match the "
+                        "default command token prefix",
                     )
 
     def _validate_materials(self, bag: DiagnosticBag) -> None:

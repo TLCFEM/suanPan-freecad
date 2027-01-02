@@ -909,6 +909,7 @@ def test_element_parameters_override_optional_element_fields() -> None:
         ({"membrane.cp4": {"missing": True}}, "resolve.element_parameters.field"),
         ({"membrane.cp4": {"penalty": "large"}}, "resolve.element_parameters.value"),
         ({"membrane.cp4": {"reduced_scheme": 1}}, "resolve.element_parameters.value"),
+        ({"membrane.sgcmq": {"int_scheme": "X"}}, "resolve.element_parameters.value"),
     ],
 )
 def test_invalid_element_parameters_are_diagnosed(parameters, code: str) -> None:
@@ -961,6 +962,45 @@ def test_gcmq_rejects_unknown_integration_scheme() -> None:
 def test_sgcmq_objective_length_default_is_automatic() -> None:
     command = CATALOG.formulation("membrane.sgcmq").command
     assert command.field("objective_length").default == -1.0
+
+
+def test_sgcmq_declares_token_selected_integration_schemes() -> None:
+    formulation = CATALOG.formulation("membrane.sgcmq")
+    selector = formulation.selector_field
+    assert selector is not None
+    assert (selector.key, selector.default, selector.choices) == (
+        "int_scheme",
+        "I",
+        ("I", "G", "L"),
+    )
+    assert {
+        choice: variant.tokens[-1] for choice, variant in formulation.command_variants.items()
+    } == {"I": "SGCMQI", "G": "SGCMQG", "L": "SGCMQL"}
+    assert tuple(field.key for field in formulation.option_fields) == (
+        "int_scheme",
+        "objective_length",
+    )
+
+
+@pytest.mark.parametrize(
+    ("scheme", "token"),
+    [("I", "SGCMQI"), ("G", "SGCMQG"), ("L", "SGCMQL")],
+)
+def test_sgcmq_scheme_selects_token_variant(scheme: str, token: str) -> None:
+    snapshot = element_snapshot("quad4", formulation_key="membrane.sgcmq")
+    snapshot = replace(
+        snapshot,
+        analysis=replace(
+            snapshot.analysis,
+            element_parameters={"membrane.sgcmq": {"int_scheme": scheme, "objective_length": 0.5}},
+        ),
+    )
+    result = compile_snapshot(snapshot, CATALOG)
+    assert not result.diagnostics
+    assert f"element {token} 1 1 2 3 4 2 0.01 0.5" in result.deck.splitlines()
+    assert result.manifest["analysis"]["element_parameters"] == {
+        "membrane.sgcmq": {"int_scheme": scheme, "objective_length": 0.5}
+    }
 
 
 def test_shell_uses_plane_stress_wrapper_by_default() -> None:

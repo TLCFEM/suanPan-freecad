@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from ..framework.fields import REQUIRED, CommandDefinition, FieldDefinition, ValueType
 from ..framework.units import AREA, LENGTH, Quantity
@@ -84,6 +85,8 @@ class FormulationDefinition:
     command: CommandDefinition
     traits: FormulationTraits
     description: str = ""
+    selector_field: FieldDefinition | None = None
+    command_variants: Mapping[str, CommandDefinition] = field(default_factory=dict)
 
     @property
     def solver_token(self) -> str:
@@ -95,13 +98,30 @@ class FormulationDefinition:
         """Return optional element parameters that users may override by name.
 
         Structural fields, section-supplied thickness, and the analysis-wide nonlinear switch
-        are not per-formulation element options.
+        are not per-formulation element options. A token-selecting field, when declared, is an
+        option even though it is encoded in the element type token rather than as an argument.
         """
-        return tuple(
+        selector = (self.selector_field,) if self.selector_field is not None else ()
+        return selector + tuple(
             declaration
             for declaration in self.command.fields
             if not declaration.required and declaration.key not in _OPTION_EXCLUDED_FIELDS
         )
+
+    def command_for(self, selector: object) -> CommandDefinition | None:
+        """Return the command variant selected by *selector*, or ``None`` if unknown."""
+        if self.selector_field is None:
+            return self.command
+        if not isinstance(selector, str):
+            return None
+        return self.command_variants.get(selector)
+
+    def command_for_parameters(self, parameters: Mapping[str, object]) -> CommandDefinition | None:
+        """Return the command selected by an element-parameter mapping."""
+        if self.selector_field is None:
+            return self.command
+        selector = parameters.get(self.selector_field.key, self.selector_field.default)
+        return self.command_for(selector)
 
 
 def _thickness_field(*, required: bool = False) -> FieldDefinition:
@@ -234,11 +254,15 @@ def _drilling_membrane(
     command: CommandDefinition,
     *,
     description: str = "",
+    selector_field: FieldDefinition | None = None,
+    command_variants: Mapping[str, CommandDefinition] | None = None,
 ) -> FormulationDefinition:
     return FormulationDefinition(
         key=key,
         command=command,
         description=description,
+        selector_field=selector_field,
+        command_variants=command_variants or {},
         traits=FormulationTraits(
             topology_key=topology_key,
             kinematic_family="membrane",
@@ -478,20 +502,35 @@ GCMQ = _drilling_membrane(
     description="4-node quadrilateral membrane with drilling rotation (GCMQ)",
 )
 
-SGCMQ = _drilling_membrane(
-    "membrane.sgcmq",
-    "quad4",
-    _membrane_element_command(
-        "element.sgcmq",
-        "SGCMQI",
+
+def _sgcmq_command(scheme: str) -> CommandDefinition:
+    return _membrane_element_command(
+        f"element.sgcmq.{scheme.lower()}",
+        f"SGCMQ{scheme}",
         FieldDefinition(
             "objective_length",
             ValueType.REAL,
             required=False,
             default=-1.0,
         ),
+    )
+
+
+_SGCMQ_SCHEMES = ("I", "G", "L")
+
+SGCMQ = _drilling_membrane(
+    "membrane.sgcmq",
+    "quad4",
+    _sgcmq_command("I"),
+    description="4-node quadrilateral membrane with drilling rotation (SGCMQ)",
+    selector_field=FieldDefinition(
+        "int_scheme",
+        ValueType.CHOICE,
+        required=False,
+        default="I",
+        choices=_SGCMQ_SCHEMES,
     ),
-    description="4-node quadrilateral membrane with drilling rotation (SGCMQI)",
+    command_variants={scheme: _sgcmq_command(scheme) for scheme in _SGCMQ_SCHEMES},
 )
 
 GQ12 = _drilling_membrane(

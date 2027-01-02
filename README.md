@@ -94,8 +94,10 @@ trusses or beams, while `ModelSpace` picks the planar or spatial form.
   supports optional reduced integration (`membrane.cp4.reduced_scheme`) and an hourglass penalty
   multiplier (`membrane.cp4.penalty`, default `1`). `GCMQ` accepts an optional integration scheme
   (`I` for Irons, `G` for Gauss, or `L` for Lobatto, default `G`, overridable as
-  `membrane.gcmq.int_scheme`). The solver exposes `SGCMQ` through its Irons-integration token
-  `SGCMQI`. These elements do not support pressure loads.
+  `membrane.gcmq.int_scheme`). `SGCMQ` selects its `SGCMQI`, `SGCMQG`, or `SGCMQL` token through
+  `membrane.sgcmq.int_scheme` (default `I`) and accepts an optional objective length as
+  `membrane.sgcmq.objective_length` (default `-1`, automatic). These elements do not support
+  pressure loads.
 - **2D materials.** Membrane and shell formulations use suanPan's 2D material interface. The
   catalog compiles a 3D material model and wraps it with suanPan's `PlaneStress` or `PlaneStrain`
   material according to the model space (`plane stress` is `plane_type = 0`, `plane strain` is

@@ -270,7 +270,19 @@ def _emit_element_commands(
     for cell in model.cells:
         formulation = catalog.formulation(cell.formulation_key)
         topology = catalog.topology(cell.topology_key)
-        command = formulation.command
+        parameters = model.snapshot.analysis.element_parameters.get(cell.formulation_key, {})
+        command = formulation.command_for_parameters(parameters)
+        if command is None:
+            selector = (
+                parameters.get(formulation.selector_field.key, formulation.selector_field.default)
+                if formulation.selector_field is not None
+                else None
+            )
+            bag.error(
+                "lower.element.variant",
+                f"formulation {formulation.key!r} selects unknown variant {selector!r}",
+            )
+            continue
         record = mesh.records.get(cell.cell_id)
         if record is None:
             bag.error(
@@ -325,10 +337,7 @@ def _emit_element_commands(
         for name, value in cell.section_parameters.items():
             if name in command.field_names and name not in reserved:
                 values[name] = value
-        element_parameters = model.snapshot.analysis.element_parameters.get(
-            cell.formulation_key, {}
-        )
-        for name, value in element_parameters.items():
+        for name, value in parameters.items():
             if name in command.field_names and name not in reserved:
                 values[name] = value
         if model.snapshot.analysis.nlgeom:
